@@ -73,6 +73,7 @@ namespace NexusEngine {
 		/** \brief 拡張commandの失敗も既存のログと通知へ表示する */
 		void Report(const Result<void>& result);
         /** \brief 候補Registryを事前検証し、Reload成功後に履歴と型情報を差し替える */
+        [[nodiscard]] Result<void> StartPreparedCSharp(CSharpRuntimeSettings settings);
         [[nodiscard]] Result<void> ReloadCSharp(const std::filesystem::path& assembly, ManagedReloadState* outcome = nullptr);
         SourceCreationService& SourceCreation();
         std::shared_ptr<ContentBrowserServices> ContentServices();
@@ -82,6 +83,7 @@ namespace NexusEngine {
         /** \brief 起動時の拡張から所有Threadの完了監視を追加する。描画を省略しても毎frame処理する
          * \param poller Workspaceより短い寿命のcallback。監視中の追加・Workspace破棄・再入は禁止する
          */
+        bool AttachGeneratedScript(std::string_view type, std::span<const PersistentId> targets, size_t generation);
         void AddFramePoller(std::function<void()> poller) { if(poller) framePollers_.push_back(std::move(poller)); }
         /** \brief 既存Commandの継続状態からBuildと両Reloadの競合を判定する。UI Thread専用 */
         [[nodiscard]] bool IsProjectOperationActive() const {

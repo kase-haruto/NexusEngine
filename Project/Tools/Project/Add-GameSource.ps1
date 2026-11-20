@@ -89,6 +89,10 @@ if($Kind -cin @('Class','Header','Source')) {
 }
 if($module.language -ceq 'CSharp') {
  if($Name -cin @('OnCreate','OnEnable','OnUpdate','OnDisable','OnDestroy')) { throw 'Behaviour name conflicts with a generated member.' }
+ # SDK型と同名のBehaviourを生成すると、このファイルや同じnamespaceの短い型参照を隠す。
+ if($Name -cin @('ScriptBehaviour','ScriptType','ScriptTypeAttribute','Expose','ExposeAttribute')) {
+  throw 'Choose a Behaviour name that does not match a Nexus.Managed scripting type.'
+ }
  $namespace=if($Namespace) { $Namespace.Replace('::','.') } else { 'NexusGameScripts.M'+(Get-NexusModuleCodeIdentifier $ModuleId) }
  # 旧生成のModule.Behaviour等と衝突しない系列を使う。保存済みScript IDは書き換えない。
  $text=[IO.File]::ReadAllText((Join-Path $templates 'Behaviour/CSharp.cs.in')).Replace('@NAMESPACE@',$namespace).Replace('@CLASS@',$Name).Replace('@TYPE_ID@',$ModuleId+'.behaviours.'+$Name)
@@ -96,7 +100,11 @@ if($module.language -ceq 'CSharp') {
   $text=Rename-NexusSourceIdentifier ([IO.File]::ReadAllText($cloneFile)) $CloneClass $Name
   $text=[regex]::Replace($text,'(ScriptType(?:Attribute)?\(")[^"]+("\))',('$1'+$ModuleId+'.behaviours.'+$Name+'$2'))
  }
- if($BaseClass) { $text=$text.Replace('global::Nexus.Managed.ScriptBehaviour',$BaseClass.Replace('::','.')) }
+ if($BaseClass) {
+  # 新旧の雛形または複製元で、対象クラスの既定基底型だけを置き換える。
+  $basePattern='(?m)(\bclass\s+'+[regex]::Escape($Name)+'\s*:\s*)(?:global::Nexus\.Managed\.)?ScriptBehaviour\b'
+  $text=[regex]::Replace($text,$basePattern,('${1}'+$BaseClass.Replace('::','.')))
+ }
  $file=Join-Path $directory ($Name+'.cs'); if(Test-Path -LiteralPath $file) { throw 'Source already exists.' }
  $temporary=$file+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
  try { [IO.File]::WriteAllText($temporary,$text,[Text.UTF8Encoding]::new($false)); [IO.File]::Move($temporary,$file) }

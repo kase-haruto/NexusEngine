@@ -123,14 +123,11 @@ void ContentBrowserPanel::DrawSourceCreation(const EditorContext &context) {
     if (ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted(context.text.Text(sourceCpp_ ? "source.create.cpp" : "source.create.csharp").c_str());
         ImGui::TextWrapped("%s", context.text.Text("source.create.help").c_str());
-        if (sourceModules_.empty()) {
-            ImGui::TextWrapped("%s", context.text.Text("source.create.noModule").c_str());
-            if (ImGui::Button(context.text.Text("source.create.modules").c_str()) &&
-                context.commands.Execute("project.development")) {
-                ImGui::CloseCurrentPopup();
-            }
-        } else {
+        if (!sourceModules_.empty()) {
             const auto &module = sourceModules_[static_cast<size_t>(sourceModule_)];
+            if (module.createModule) {
+                ImGui::TextWrapped("%s", context.text.Text("source.create.autoModule").c_str());
+            }
             ImGui::SetNextItemWidth(360);
             if (ImGui::BeginCombo(context.text.Text("source.create.module").c_str(), module.id.c_str())) {
                 for (size_t index = 0; index < sourceModules_.size(); ++index) {

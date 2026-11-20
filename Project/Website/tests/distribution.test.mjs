@@ -36,8 +36,15 @@ test('packaging refuses traversal and absolute package paths', () => {
 });
 test('documentation removes executable HTML and rewrites internal markdown links', () => {
   const html = renderDoc('# Title\n\n[Guide](GamepadInputREADME.md)\n\n<script>alert(1)</script>\n\n[x](javascript:alert(1))');
-  assert.match(html, /<h1>Title<\/h1>/); assert.match(html, /href="GamepadInputREADME.html"/);
+  assert.match(html, /<h1 id="title">Title<\/h1>/); assert.match(html, /href="GamepadInputREADME.html"/);
   assert.doesNotMatch(html, /<script|javascript:/);
+});
+test('documentation headings support Japanese contents links and disambiguate duplicate titles', () => {
+  const html = renderDoc('[入力へ](#7-入力)\n\n## 7. 入力\n\n## 7. 入力\n\n## <script>alert(1)</script>');
+  assert.match(decodeURI(html), /href="#7-入力"/);
+  assert.match(html, /id="7-入力"/);
+  assert.match(html, /id="7-入力-1"/);
+  assert.doesNotMatch(html, /<script|onclick=/);
 });
 test('hosting deploys only static assets and has no usage-billed storage bindings', async () => {
   const config = JSON.parse(await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8'));

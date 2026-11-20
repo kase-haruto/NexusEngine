@@ -28,13 +28,15 @@ public:
     CSharpRuntimeSettings settings; //< 稼働中Bootstrap / APIの明示配置。CLRは所有しない
     std::optional<Process> process; //< ownTree付き。Workspace破棄で自分のCompileだけを中止する
     std::filesystem::path candidate, log; //< 世代別出力と新規ログ。稼働中DLLを置換しない
+    bool beforePlay = false;
+    size_t generation = 0;
     uint64_t epoch = 0; //< Stop / 再Playを跨いだ自動適用を拒否する
     std::chrono::steady_clock::time_point deadline; //< 無限待機でReload操作を固定しない
     ~ManagedReloadBuild() { try { if(process) static_cast<void>(process->Terminate()); } catch(...) {} }
     /** \brief 成果物を上書きしないCompileを開始する。Source自体や安定APIは変更しない */
-    Result<void> Start(EditorWorkspace& workspace) {
-        if(process || !workspace.Session().IsPlaying() || workspace.IsProjectOperationActive() || workspace.Commands().IsChecked("project.runStandalone"))
-            return std::unexpected(Error(ErrorCategory::Framework, 235, "Reload requires Play and idle project operations."));
+    Result<void> Start(EditorWorkspace& workspace, bool preparePlay = false) {
+        if(process || workspace.Session().IsPlaying() == preparePlay || workspace.IsProjectOperationActive() || workspace.Commands().IsChecked("project.runStandalone"))
+            return std::unexpected(Error(ErrorCategory::Framework, 235, "C# compilation requires the requested Play state and idle project operations."));
         status = State::CompileError;
         auto uuid = CreateUuid(); if(!uuid) return std::unexpected(uuid.error());
         auto directory = ResolveProjectPath(project->Root(), std::filesystem::path("Intermediate/ManagedReload") / *uuid);
@@ -55,6 +57,8 @@ public:
             project->Root(), true, log, true);
         if(!child) return std::unexpected(child.error());
         process = std::move(*child); epoch = workspace.Session().PlayEpoch();
+        beforePlay = preparePlay;
+        generation = workspace.Session().Generation();
         status = State::Compiling;
         deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
         NEXUS_LOG_INFO("ManagedReload", "Compiling GameScripts. Running assembly is unchanged until successful compilation."); return {};
@@ -62,7 +66,10 @@ public:
     /** \brief 非同期Compileの成功とPlay世代一致を確認後、一度だけReloadを適用する */
     Result<void> Poll(EditorWorkspace& workspace) {
         if(!process) return {};
-        if(!workspace.Session().IsPlaying() || workspace.Session().PlayEpoch() != epoch) {
+        const bool valid = beforePlay
+            ? !workspace.Session().IsPlaying() && workspace.Session().Generation() == generation
+            : workspace.Session().IsPlaying() && workspace.Session().PlayEpoch() == epoch;
+        if(!valid) {
             // Stop / 再Play後は旧Compileを続けず、候補の適用権限と子processを同時に捨てる。
             status = State::Cancelled; static_cast<void>(process->Terminate()); process.reset();
             return std::unexpected(Error(ErrorCategory::Framework, 235, "Managed Reload cancelled because Play changed. Candidate was not applied."));
@@ -77,6 +84,14 @@ public:
         const auto code = **state; process.reset();
         status = State::CompileError;
         if(code != 0) return std::unexpected(Error(ErrorCategory::Framework, 235, "GameScripts compilation failed; running assembly retained. Log: " + ProjectJson::Utf8(log)));
+        if(beforePlay) {
+            // 成功した候補だけでPlayを開始する。失敗したソースで旧DLLを起動しない。
+            auto prepared = settings;
+            prepared.gameAssembly = candidate;
+            auto result = workspace.StartPreparedCSharp(std::move(prepared));
+            status = result ? State::Succeeded : State::CompatibilityError;
+            return result;
+        }
         if(!workspace.Session().IsPlaying() || workspace.Session().PlayEpoch() != epoch)
             return std::unexpected(Error(ErrorCategory::Framework, 235, "Play changed during Compile. Candidate was not applied."));
         status = State::Reloading;
@@ -109,6 +124,22 @@ void RegisterManagedReloadCommands(EditorWorkspace& workspace, std::shared_ptr<c
     // Stable IDの状態照会だけを共有し、他の機能へProcessやManaged参照を公開しない。
     reload.isChecked = [build] { return build->process.has_value() || build->status == ManagedReloadBuild::State::Reloading; };
     workspace.Commands().Register("project.reloadCSharp", std::move(reload));
+    workspace.Commands().Register("project.prepareCSharpPlay", {
+        [build, &workspace] { workspace.Report(build->Start(workspace, true)); },
+        [build, &workspace] { return !workspace.Session().IsPlaying() && !build->process; }
+    });
+    workspace.Commands().Register("project.cancelCSharpPlay", {
+        [build, &workspace] {
+            auto stopped = build->process->Terminate();
+            if(!stopped) {
+                workspace.Report(std::unexpected(stopped.error()));
+                return;
+            }
+            build->process.reset();
+            build->status = ManagedReloadBuild::State::Cancelled;
+        },
+        [build] { return build->beforePlay && build->process.has_value(); }
+    });
     workspace.Menu().RegisterTool({"Reload C#", "project.reloadCSharp"});
     workspace.Toolbar().RegisterButton("project.reloadCSharp", "Reload C#", "project.reloadCSharp", 130);
     workspace.SetReloadPoller([build, &workspace] { workspace.Report(build->Poll(workspace)); });

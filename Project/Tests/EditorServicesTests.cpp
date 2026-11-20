@@ -1339,6 +1339,12 @@ void ExecutionModeRouting() {
         assert(commands.Execute("play.mode.editor"));
         assert(commands.Execute("play.start") && f.session.IsPlaying() && starts == 1);
         assert(commands.Execute("play.stop"));
+        // C#付きのEditor内Playは、事前ビルドの完了まで起動を待つ。
+        bool pending = false;
+        commands.Register("project.prepareCSharpPlay", {[&] { pending = true; }});
+        commands.Register("project.cancelCSharpPlay", {[&] { pending = false; }, [&] { return pending; }});
+        assert(commands.Execute("play.start") && pending && !f.session.IsPlaying());
+        assert(commands.Execute("play.stop"));
         workspace.Shutdown();
     }
     ImGui::DestroyContext();

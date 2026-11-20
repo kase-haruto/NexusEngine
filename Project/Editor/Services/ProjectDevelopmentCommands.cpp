@@ -31,6 +31,8 @@ struct ProjectDevelopmentJob {
     std::string status = "Idle"; //< UI threadが表示する結果文字列
     SourceCreationService* sourceCreation = nullptr; //< Workspace所有。結果配送はUI threadで行う
     std::filesystem::path pendingSource;
+    SourceCreationTarget pendingTarget;
+    std::string pendingType;
     std::filesystem::path log; //< 子processごとに新規作成するログ
     ~ProjectDevelopmentJob() { cancel.request_stop(); if(future.valid()) future.wait(); }
     /** \brief 完了を所有Threadで回収する。futureの例外も既存Consoleへ値として通知する */
@@ -40,6 +42,11 @@ struct ProjectDevelopmentJob {
                 auto result = future.get();
                 if(sourceCreation && !pendingSource.empty()) {
                     if(result) {
+                        if(!pendingTarget.entities.empty() &&
+                           !workspace.AttachGeneratedScript(pendingType, pendingTarget.entities, pendingTarget.generation)) {
+                            workspace.Report(std::unexpected(Error(ErrorCategory::Resource, 281,
+                                "Script created, but the original entities could not be updated. Attach it after building.")));
+                        }
                         sourceCreation->Complete(pendingSource);
                     } else {
                         sourceCreation->Complete(std::unexpected(result.error()));
@@ -58,13 +65,13 @@ struct ProjectDevelopmentJob {
         }
     }
     /** \brief 描画上の無効化に加えて実行直前にも競合を確認する。Worldはworkerへ渡さない */
-    void Start(EditorWorkspace& workspace, std::string action, std::vector<std::wstring> arguments = {}) {
+    void Start(EditorWorkspace& workspace, std::string action, std::vector<std::wstring> arguments = {}, std::vector<std::wstring> setup = {}) {
         if(future.valid() || workspace.Session().IsPlaying() || workspace.Commands().IsChecked("project.runStandalone") || workspace.IsProjectOperationActive()) return;
         try {
             auto id = CreateUuid(); if(!id) { status = id.error().GetMessageText(); workspace.Report(std::unexpected(id.error())); return; }
             log = project->Root() / "Build/Logs/Project" / (*id + ".log"); std::filesystem::create_directories(log.parent_path());
             cancel = std::stop_source{}; status = "Working...";
-            future = std::async(std::launch::async, [project = project, engine = engine, options = options, action, arguments = std::move(arguments), log = log, stop = cancel.get_token()]() mutable -> Result<void> {
+            future = std::async(std::launch::async, [project = project, engine = engine, options = options, action, arguments = std::move(arguments), setup = std::move(setup), log = log, stop = cancel.get_token()]() mutable -> Result<void> {
             try {
                 auto current = ProjectService::Open(project->File()); if(!current) return std::unexpected(current.error());
                 project = std::make_shared<const ProjectContext>(std::move(*current));
@@ -76,18 +83,28 @@ struct ProjectDevelopmentJob {
                     auto result = ProjectBuild::Build(*project, engine, ProjectHostKind::Editor, log, stop, options);
                     if(!result) return std::unexpected(result.error()); return {};
                 }
-                wchar_t system[32768]{}; if(!GetSystemDirectoryW(system, static_cast<UINT>(std::size(system)))) throw std::runtime_error("Cannot locate PowerShell.");
-                std::vector<std::wstring> command{L"-NoProfile", L"-ExecutionPolicy", L"Bypass", L"-File", (engine.sdk / "Tools/Project" / (action + ".ps1")).wstring(), L"-ProjectFile", project->File().wstring(), L"-EngineManifest", engine.manifest.wstring()};
-                command.insert(command.end(), arguments.begin(), arguments.end());
-                auto process = Process::Start(std::filesystem::path(system) / "WindowsPowerShell/v1.0/powershell.exe", command, project->Root(), true, log, true);
-                if(!process) return std::unexpected(process.error());
-                const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(30);
-                for(;;) {
-                    auto state = process->Poll(); if(!state) return std::unexpected(state.error());
-                    if(*state) { if(**state) return std::unexpected(Error(ErrorCategory::Framework, 246, "Project operation failed. Log: " + ProjectJson::Utf8(log))); return {}; }
-                    if(action == "Package-Game" && (stop.stop_requested() || std::chrono::steady_clock::now() > deadline)) { static_cast<void>(process->Terminate()); return std::unexpected(Error(ErrorCategory::Framework, 246, "Package cancelled; only its new staging may remain.")); }
-                    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                const auto run = [&](const std::string& script, const std::vector<std::wstring>& args) -> Result<void> {
+                    wchar_t system[32768]{}; if(!GetSystemDirectoryW(system, static_cast<UINT>(std::size(system)))) throw std::runtime_error("Cannot locate PowerShell.");
+                    std::vector<std::wstring> command{L"-NoProfile", L"-ExecutionPolicy", L"Bypass", L"-File", (engine.sdk / "Tools/Project" / (script + ".ps1")).wstring(), L"-ProjectFile", project->File().wstring(), L"-EngineManifest", engine.manifest.wstring()};
+                    command.insert(command.end(), args.begin(), args.end());
+                    auto process = Process::Start(std::filesystem::path(system) / "WindowsPowerShell/v1.0/powershell.exe", command, project->Root(), true, log, true);
+                    if(!process) return std::unexpected(process.error());
+                    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(30);
+                    for(;;) {
+                        auto state = process->Poll(); if(!state) return std::unexpected(state.error());
+                        if(*state) { if(**state) return std::unexpected(Error(ErrorCategory::Framework, 246, "Project operation failed. Log: " + ProjectJson::Utf8(log))); return {}; }
+                        if(script == "Package-Game" && (stop.stop_requested() || std::chrono::steady_clock::now() > deadline)) { static_cast<void>(process->Terminate()); return std::unexpected(Error(ErrorCategory::Framework, 246, "Package cancelled; only its new staging may remain.")); }
+                        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                    }
+                };
+                if(!setup.empty()) {
+                    // モジュール生成が成功してから、同じJobでソースを生成する。
+                    auto added = run("Add-GameModule", setup);
+                    if(!added) {
+                        return added;
+                    }
                 }
+                return run(action, arguments);
             } catch(const std::exception& exception) { return std::unexpected(Error(ErrorCategory::Framework, 246, exception.what())); }
               catch(...) { return std::unexpected(Error(ErrorCategory::Framework, 246, "Unknown project operation failure.")); }
             });
@@ -166,6 +183,11 @@ void RegisterProjectDevelopmentCommands(EditorWorkspace& workspace, std::shared_
                    !workspace.Commands().IsChecked("project.runStandalone") && !workspace.IsProjectOperationActive();
         },
         [&workspace, job](const SourceCreationRequest &request) -> Result<void> {
+            std::vector<std::wstring> setup;
+            if(request.createModule) {
+                setup = {L"-ModuleId", ProjectJson::Path(request.module).wstring(), L"-Language",
+                         request.cpp ? L"Cpp" : L"CSharp"};
+            }
             job->Start(workspace, "Add-GameSource",
                        {L"-ModuleId", ProjectJson::Path(request.module).wstring(), L"-Name",
                         ProjectJson::Path(request.name).wstring(), L"-Kind",
@@ -175,11 +197,13 @@ void RegisterProjectDevelopmentCommands(EditorWorkspace& workspace, std::shared_
                         ProjectJson::Path(request.options.baseHeader).wstring(), L"-RelativeDirectory",
                         ProjectJson::Path(request.options.directory).wstring(), L"-CloneFrom",
                         ProjectJson::Path(request.options.cloneFrom).wstring(), L"-CloneClass",
-                        ProjectJson::Path(request.options.cloneClass).wstring()});
+                        ProjectJson::Path(request.options.cloneClass).wstring()}, std::move(setup));
             if (!job->future.valid()) {
                 return std::unexpected(Error(ErrorCategory::Resource, 281, job->status));
             }
             job->pendingSource = request.file;
+            job->pendingTarget = request.target;
+            job->pendingType = request.module + ".behaviours." + request.name;
             return {};
         });
     workspace.Panels().Register(std::make_unique<ProjectDevelopmentPanel>(workspace, job), false);
@@ -187,6 +211,10 @@ void RegisterProjectDevelopmentCommands(EditorWorkspace& workspace, std::shared_
     // Panelを開く操作は許可したまま、Job寿命だけを他の開始条件へ公開する。
     development.isChecked = [job] { return job->future.valid(); };
     workspace.Commands().Register("project.development", std::move(development));
+    workspace.Commands().Register("project.buildGeneratedScript", {
+        [job, &workspace] { job->Start(workspace, "Build"); },
+        [&workspace] { return workspace.SourceCreation().CanCreate(); }
+    });
     workspace.Menu().RegisterTool({"Project Modules / Build / Package", "project.development"});
     workspace.AddFramePoller([job, &workspace] { job->Poll(workspace); });
     workspace.Toolbar().RegisterSection({"project.operations", 215, 7, [job](const auto&, const auto&) { if(job->future.valid()) ImGui::TextUnformatted("Project operation..."); }});

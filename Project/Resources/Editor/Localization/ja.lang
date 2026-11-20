@@ -437,8 +437,7 @@ source.create.cpp "C++ Behaviour（.h / .cpp）"
 source.create.title "ソースを作成"
 source.create.projectRequired "ゲームプロジェクトを開くと作成できます。"
 source.create.help "空のBehaviourを作成します。保存先は選択したモジュールの直下です。作成後はBuildし、C#はReload、C++はEditorを再起動して型を読み込みます。"
-source.create.noModule "この言語のモジュールがありません。Project画面で対応するモジュールを追加してください。"
-source.create.modules "Project画面を開く"
+source.create.autoModule "この言語の開発設定を初回作成時に自動で追加します。"
 source.create.module "所属モジュール"
 source.create.name "クラス名（拡張子なし）"
 source.create.destination "保存先"
@@ -601,3 +600,9 @@ cb.noReferences "登録済みのプロジェクト内に既知の参照元はあ
 cb.sharedCollection "共有（Project Config）"
 
 cb.importOrigin "インポート元"
+
+script.createNew "新しいC#スクリプト"
+script.createAttach "作成して追加"
+script.pendingBuild "型が未登録（ビルド後にEditorを開き直してください）"
+
+script.build "スクリプトをビルド"

@@ -17,15 +17,22 @@ struct SourceCreationModule {
     std::string id;
     std::filesystem::path directory;
     bool cpp = false;
+    bool createModule = false;
 };
 struct SourceCreationOptions {
     std::string kind = "Behaviour", nameSpace, baseClass, baseHeader, directory, cloneFrom, cloneClass;
+};
+struct SourceCreationTarget {
+    std::vector<PersistentId> entities;
+    size_t generation = 0;
 };
 struct SourceCreationRequest {
     std::string module, name;
     bool cpp = false;
     std::filesystem::path file; //< 検証済みModule内の生成先
     SourceCreationOptions options;
+    bool createModule = false;
+    SourceCreationTarget target;
 };
 /** Browserと既存Project jobの値による接続。生成・登録はAdd-GameSourceへ委譲する。 */
 class SourceCreationService final {
@@ -37,7 +44,7 @@ public:
     Result<std::vector<SourceCreationModule>> Modules(bool cpp) const;
     Result<void> Create(const SourceCreationModule& module, std::string_view name);
     Result<void> Create(const SourceCreationModule &module, std::string_view name,
-                        const SourceCreationOptions &options);
+                        const SourceCreationOptions &options, SourceCreationTarget target = {});
     void Complete(Result<std::filesystem::path> result);
     uint64_t Revision() const noexcept;
     const std::filesystem::path& CreatedFile() const noexcept;

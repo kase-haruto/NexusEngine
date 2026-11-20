@@ -19,9 +19,20 @@ export function within(root, value) {
 }
 const escapeHtml = value => value.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function renderDoc(markdown) {
-  return sanitizeHtml(marked.parse(markdown), {
+  // 入門ガイドの目次から各節へ移動できるよう、見出しに安定したIDを付ける。
+  // 文字列は必ずエスケープし、本文と同じサニタイズ経路を通す。
+  const headingIds = new Map();
+  const renderer = new marked.Renderer();
+  renderer.heading = function ({ tokens, depth, text }) {
+      const base = text.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s+/g, '-') || 'section';
+      const count = headingIds.get(base) || 0;
+      headingIds.set(base, count + 1);
+      const id = count ? `${base}-${count}` : base;
+      return `<h${depth} id="${escapeHtml(id)}">${this.parser.parseInline(tokens)}</h${depth}>\n`;
+  };
+  return sanitizeHtml(marked.parse(markdown, { renderer }), {
     allowedTags: sanitizeHtml.defaults.allowedTags.concat(['h1','h2','img']),
-    allowedAttributes: { a: ['href','title'], img: ['src','alt'], code: ['class'] },
+    allowedAttributes: { a: ['href','title'], img: ['src','alt'], code: ['class'], h1: ['id'], h2: ['id'], h3: ['id'], h4: ['id'], h5: ['id'], h6: ['id'] },
     allowedSchemes: ['https','http','mailto'],
     transformTags: { a: (tag, attrs) => ({ tagName: tag, attribs: { ...attrs, href: (attrs.href || '').replace(/\.md(?=#|$)/, '.html') } }) }
   });
@@ -85,13 +96,13 @@ async function build() {
   await mkdir(resolve(root, 'dist/data'), { recursive: true });
   await cp(resolve(root, 'public'), resolve(root, 'dist'), { recursive: true });
   const docsRoot = resolve(repository, 'Project/Docs');
-  const aliases = { 'HybridProjectREADME.md': 'project', 'GameApiReference.md': 'api', 'MonoRuntimeREADME.md': 'mono', 'GamepadInputREADME.md': 'gamepad' };
+  const aliases = { 'HybridProjectREADME.md': 'project', 'GameApiReference.md': 'api', 'MonoRuntimeREADME.md': 'mono', 'GamepadInputREADME.md': 'gamepad', 'CSharpScriptingGuide.md': 'csharp-scripting' };
   await mkdir(resolve(root, 'dist/docs'), { recursive: true });
   for (const name of await readdir(docsRoot)) {
     if (!name.endsWith('.md')) continue;
     const markdown = await readFile(resolve(docsRoot, name), 'utf8');
     const title = escapeHtml(markdown.match(/^#\s+(.+)/m)?.[1] || name);
-    const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} | NexusEngine</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="/mark.svg"></head><body><header><a class="brand" href="/"><img src="/mark.svg" width="32" height="32" alt="">NEXUS<span>ENGINE</span></a><a href="/#learn">ドキュメント一覧へ ↗</a></header><main class="wrap doc-page"><p class="doc-notice">エンジンの開発ドキュメント / 現行ソースの資料です。公開SDKとの対応は各バージョンの変更点もご確認ください。</p><article class="doc-content">${renderDoc(markdown)}</article></main></body></html>`;
+    const html = `<!doctype html><html lang="ja" class="docs-root"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} | NexusEngine</title><link rel="stylesheet" href="/style.css"><link rel="icon" href="/mark.svg"></head><body><header><a class="brand" href="/"><img src="/mark.svg" width="32" height="32" alt="">NEXUS<span>ENGINE</span></a><a href="/#learn">ドキュメント一覧へ ↗</a></header><main class="wrap doc-page"><p class="doc-notice">エンジンの開発ドキュメント / 現行ソースの資料です。公開SDKとの対応は各バージョンの変更点もご確認ください。</p><article class="doc-content">${renderDoc(markdown)}</article></main></body></html>`;
     await writeFile(resolve(root, 'dist/docs', name.replace(/\.md$/, '.html')), html);
     if (aliases[name]) await writeFile(resolve(root, 'dist/docs', aliases[name] + '.html'), html);
   }

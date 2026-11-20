@@ -29,6 +29,15 @@
 #include <Windows.h>
 
 namespace NexusEngine {
+bool EditorWorkspace::AttachGeneratedScript(std::string_view type, std::span<const PersistentId> targets,
+                                             size_t generation) {
+    // 別Level、Play中、または削除済みEntityには非同期完了を適用しない。
+    if(session_.Generation() != generation || session_.IsPlaying()) {
+        return false;
+    }
+    return sceneEdits_.AttachGeneratedScript(type, targets);
+}
+
 SourceCreationService& EditorWorkspace::SourceCreation() {
     if(!sourceCreation_) {
         sourceCreation_ = std::make_shared<SourceCreationService>();
@@ -54,6 +63,36 @@ EditorWorkspace::~EditorWorkspace() noexcept {
     contentBrowser_.reset();
     if(logSink_) Logger::Get().RemoveSink(logSink_);
 }
+Result<void> EditorWorkspace::StartPreparedCSharp(CSharpRuntimeSettings settings) {
+    // ビルド候補が既存の登録型と競合しないことを、現在の登録を変える前に確認する。
+    auto file = settings.gameAssembly;
+    file.replace_extension(".metadata.json");
+    auto metadata = ManagedScriptMetadata::Load(file);
+    if(!metadata) {
+        return std::unexpected(metadata.error());
+    }
+    auto candidate = types_;
+    if(const auto& old = session_.GetManagedScriptMetadata()) {
+        old->Unregister(candidate);
+    }
+    if(!(*metadata)->Register(candidate) || !session_.SetCSharpRuntime(std::move(settings))) {
+        return std::unexpected(Error(ErrorCategory::Framework, 235, "Could not apply the compiled C# scripts."));
+    }
+    properties_.Commit();
+    if(properties_.IsDirty()) {
+        session_.MarkDirty();
+    }
+    properties_.Reset(session_.GetLevel());
+    types_ = std::move(candidate);
+    if(!session_.StartPlay()) {
+        if(session_.GetPlayError()) {
+            return std::unexpected(*session_.GetPlayError());
+        }
+        return std::unexpected(Error(ErrorCategory::Framework, 235, "Could not start Play."));
+    }
+    return {};
+}
+
 Result<void> EditorWorkspace::ReloadCSharp(const std::filesystem::path& assembly, ManagedReloadState* outcome) {
     // Metadata検証でRuntimeへ到達しない失敗も、前回の結果と取り違えない。
     if(outcome) *outcome = ManagedReloadState::CompatibilityError;
@@ -467,6 +506,9 @@ void EditorWorkspace::RegisterCommands() {
     commands_.Register("play.mode.window",std::move(windowMode));
     commands_.Register("play.start", {[this, sceneResult] {
         if(playMode_ == PlayMode::SeparateWindow) { commands_.Execute("project.runStandalone"); return; }
+        if(commands_.Execute("project.prepareCSharpPlay")) {
+            return;
+        }
         properties_.Commit();
         if(!session_.StartPlay()) {
             if(session_.GetPlayError()) notifications_.Push(session_.GetPlayError()->GetMessageText(), true);
@@ -481,8 +523,13 @@ void EditorWorkspace::RegisterCommands() {
     commands_.Register("play.pause",std::move(pause));
     commands_.Register("play.stop", {[this] {
         if(session_.IsPlaying()) session_.StopPlay();
-        else commands_.Execute("project.stopStandalone");
-    }, [this] { return session_.IsPlaying() || commands_.CanExecute("project.stopStandalone"); }});
+        else if(!commands_.Execute("project.cancelCSharpPlay")) {
+            commands_.Execute("project.stopStandalone");
+        }
+    }, [this] {
+        return session_.IsPlaying() || commands_.CanExecute("project.cancelCSharpPlay") ||
+            commands_.CanExecute("project.stopStandalone");
+    }});
     commands_.Register("edit.preferences", {[this] { panels_.Open("Preferences"); }, {}});
     commands_.Register("focus.details", {[this] { panels_.Open("Details"); ImGui::SetWindowFocus(text_.Label("panel.details", "Details").c_str()); }, {}});
     commands_.Register("window.reset", {[this] { layout_.Reset(); }, {}});
@@ -588,7 +635,7 @@ void EditorWorkspace::Draw() {
     const EditorContext context{
         session_,        session_.Selection(), properties_,   types_,         drawers_,          text_,
         commands_,       sceneEdits_,          &assetEditor_, sources_.get(), &collisionLayers_, assets_.get(),
-        &curveDocument_, contentBrowser_.get()};
+        &curveDocument_, contentBrowser_.get(), &SourceCreation()};
     // Panelを閉じた後にProject履歴へUndoを送り続けないよう、実際のfocusを毎frame確認する。
     collisionLayers_.focused = false;
     viewport_.SetCameraPreviewVisible(false);

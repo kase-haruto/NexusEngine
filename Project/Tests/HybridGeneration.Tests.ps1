@@ -57,9 +57,16 @@ Require ($binding.Contains('{"CrowdAgent", 10}')) 'Native System ID length does 
 $facade=[IO.File]::ReadAllText((Join-Path $game 'Source/Managed/CrowdAgent.cs'))
 Require ($facade.Contains('BindNativeFunction("CrowdSimulation", "CrowdAgent"')) 'Module ID was replaced by the System name.'
 Require ($facade.Contains('global::Nexus.Managed.Entity')) 'Facade can shadow its SDK parameter types.'
-& $sourceTool -ProjectFile $file -EngineManifest $manifest -ModuleId Managed -Name ScriptBehaviour
-$behaviour=[IO.File]::ReadAllText((Join-Path $game 'Source/Managed/ScriptBehaviour.cs'))
-Require ($behaviour.Contains('class ScriptBehaviour : global::Nexus.Managed.ScriptBehaviour')) 'Generated Behaviour inherited from itself.'
+$collisionRejected=$false
+try { & $sourceTool -ProjectFile $file -EngineManifest $manifest -ModuleId Managed -Name ScriptBehaviour }
+catch { $collisionRejected=$true }
+Require $collisionRejected 'Generated Behaviour can shadow its SDK base class.'
+& $sourceTool -ProjectFile $file -EngineManifest $manifest -ModuleId Managed -Name ReadableBehaviour
+$behaviour=[IO.File]::ReadAllText((Join-Path $game 'Source/Managed/ReadableBehaviour.cs'))
+Require ($behaviour.Contains('using Nexus.Managed;') -and $behaviour.Contains('class ReadableBehaviour : ScriptBehaviour') -and $behaviour.Contains('[Expose(') -and $behaviour.Contains('Debug.Log(')) 'C# template is missing its short SDK names or logging example.'
+& $sourceTool -ProjectFile $file -EngineManifest $manifest -ModuleId Managed -Name CustomDerived -BaseClass 'Gameplay.CustomBase'
+$custom=[IO.File]::ReadAllText((Join-Path $game 'Source/Managed/CustomDerived.cs'))
+Require ($custom.Contains('class CustomDerived : Gameplay.CustomBase')) 'Custom C# base class was not applied.'
 foreach($callback in @('OnCreate','OnEnable','OnUpdate','OnFixedUpdate','OnDisable','OnDestroy')) {
  Require ($behaviour.Contains('protected override void '+$callback+'(')) ('Missing C# lifecycle stub: '+$callback)
 }
