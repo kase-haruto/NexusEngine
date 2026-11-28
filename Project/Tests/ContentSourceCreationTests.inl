@@ -145,10 +145,16 @@ void ContentSourceCreationIntegration() {
         frame();
         assert(requests.size() == before);
         assert(!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId));
-        if (!cpp) {
-            io.AddInputCharactersUTF8("EnemyAttack");
+        // 名前入力が一覧フォルダー切り替え後にもフォーカスを取得することを確認する。
+        for (int attempt = 0; attempt < 4 && !ImGui::IsAnyItemActive(); ++attempt) {
             frame();
         }
+        assert(ImGui::GetActiveID() == ImHashStr("##PendingSourceName", 0, child()->ID));
+        if (!cpp) {
+            io.AddInputCharactersUTF8("EnemyAttack");
+        }
+        // InputTextの確定キーはフォーカス取得の次のframeでroutingされる。
+        frame();
         io.AddKeyEvent(ImGuiKey_Enter, true);
         frame();
         io.AddKeyEvent(ImGuiKey_Enter, false);

@@ -905,9 +905,11 @@ void CacheAndWorkspaceIntegration() {
         io.AddMouseButtonEvent(ImGuiMouseButton_Right, false); frame(); frame();
         auto& popups = ImGui::GetCurrentContext()->OpenPopupStack;
         assert(!popups.empty() && popups.back().Window);
+        ImGui::FocusWindow(popups.back().Window);
         ImGui::ActivateItemByID(popups.back().Window->GetID(menuText.Text("edit.create").c_str()));
         frame(); frame();
         assert(popups.Size == 2 && popups.back().Window);
+        ImGui::FocusWindow(popups.back().Window);
         ImGui::ActivateItemByID(popups.back().Window->GetID("###scene.entity"));
         frame(); frame();
         assert(f.session.GetLevel()->GetScene()->GetEntityCount() == 10001);

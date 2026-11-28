@@ -309,11 +309,14 @@ void ContentBrowserPanel::DrawPendingSource(const EditorContext &context) {
         ImGui::SetWindowFocus();
         ImGui::SetScrollY(0);
         ImGui::SetKeyboardFocusHere();
-        focusSourceName_ = false;
     }
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
     const bool accept = ImGui::InputText("##PendingSourceName", sourceName_.data(), sourceName_.size(),
                                         ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_EnterReturnsTrue);
+    // ポップアップを閉じた直後はフォーカスの復元と重なるため、入力が有効になるまで要求する。
+    if (ImGui::IsItemActive()) {
+        focusSourceName_ = false;
+    }
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("%s", context.text.Text("source.create.renameHint").c_str());
     }
