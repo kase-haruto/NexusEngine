@@ -6,8 +6,9 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Source-Identifiers.ps1')
 $root=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ProjectFile))
 # Module追加と同じlockを、Project読取からsource公開まで保持する。宣言と生成先の食い違いを防ぐ。
-$lock=[IO.File]::Open((Join-Path $root '.nexus.modules.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+$lock=$null
 try {
+$lock=[IO.File]::Open((Join-Path $root '.nexus.modules.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
 $project=Get-Content -Raw -Encoding UTF8 -LiteralPath $ProjectFile | ConvertFrom-Json
 $engine=Get-Content -Raw -Encoding UTF8 -LiteralPath $EngineManifest | ConvertFrom-Json; $templates=Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($EngineManifest))) $engine.paths.templates
 # Behaviour雛形は共通Root、Demo由来のSystem雛形はSamplesから取得する。
@@ -35,7 +36,10 @@ if($RelativeDirectory) {
   if((Test-Path -LiteralPath $cursor) -and ((Get-Item -Force -LiteralPath $cursor).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Source cannot traverse a reparse point.' }
   $cursor=[IO.Path]::GetDirectoryName($cursor)
  }
- [IO.Directory]::CreateDirectory($directory) | Out-Null
+ $RelativeDirectory=$directory.Substring($moduleDirectory.Length+1)
+ if($RelativeDirectory -match '[<>:"|?*\x00-\x1f]' -or $RelativeDirectory.Split('\') -match '[. ]$') {
+  throw 'Invalid Module-relative source directory.'
+ }
 }
 $cloneFile=$null
 if($CloneFrom) {
@@ -78,13 +82,21 @@ if($Kind -cin @('Class','Header','Source')) {
  }
  foreach($path in $writes.Keys) { if(Test-Path -LiteralPath $path) { throw 'Source already exists.' } }
  $created=@()
+ $staged=@{}
  try {
+  # ファイルをすべて書き切ってから公開し、片方の書き込み失敗でペアが公開されることを防ぐ。
+  [IO.Directory]::CreateDirectory($directory) | Out-Null
   foreach($entry in $writes.GetEnumerator()) {
    $temporary=$entry.Key+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
-   try { [IO.File]::WriteAllText($temporary,$entry.Value,[Text.UTF8Encoding]::new($false)); [IO.File]::Move($temporary,$entry.Key); $created+=,$entry.Key }
-   finally { if([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
+   $staged[$entry.Key]=$temporary
+   [IO.File]::WriteAllText($temporary,$entry.Value,[Text.UTF8Encoding]::new($false))
+  }
+  foreach($path in $staged.Keys) {
+   [IO.File]::Move($staged[$path],$path)
+   $created+=,$path
   }
  } catch { foreach($file in $created) { if([IO.File]::ReadAllText($file) -ceq $writes[$file]) { [IO.File]::Delete($file) } }; throw }
+ finally { foreach($temporary in $staged.Values) { [IO.File]::Delete($temporary) } }
  Write-Output ('Source created: '+$Name); return
 }
 if($module.language -ceq 'CSharp') {
@@ -98,6 +110,7 @@ if($module.language -ceq 'CSharp') {
  }
  if($BaseClass) { $text=$text.Replace('global::Nexus.Managed.ScriptBehaviour',$BaseClass.Replace('::','.')) }
  $file=Join-Path $directory ($Name+'.cs'); if(Test-Path -LiteralPath $file) { throw 'Source already exists.' }
+ [IO.Directory]::CreateDirectory($directory) | Out-Null
  $temporary=$file+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
  try { [IO.File]::WriteAllText($temporary,$text,[Text.UTF8Encoding]::new($false)); [IO.File]::Move($temporary,$file) }
  finally { if([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
@@ -156,4 +169,8 @@ if($module.language -ceq 'CSharp') {
 }
 if($module.language -ceq 'Cpp') { Write-Output ('Native System created: '+$Name+'. Run a full Standard Build and restart the Host; new registration / headers require a fresh Module lifecycle.') }
 else { Write-Output ('Behaviour created: '+$Name+'. Build or Reload C# using the common Project commands.') }
-} finally { $lock.Dispose() }
+} catch {
+ # エディタがPowerShellの表示形式に依存せず原因を取り出せるようにする。
+ [Console]::WriteLine('NEXUS_SOURCE_ERROR: '+$_.Exception.Message)
+ throw
+} finally { if($lock) { $lock.Dispose() } }

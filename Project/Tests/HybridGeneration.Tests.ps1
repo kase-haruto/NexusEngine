@@ -81,8 +81,9 @@ $edited=[IO.File]::ReadAllText($controller)
 Require ([IO.File]::ReadAllText($controller) -ceq $edited) 'Adding a Behaviour overwrote user gameplay code.'
 $registryHeader=Join-Path $game 'Source/Native/NexusGeneratedBehaviours.h'
 $header=[IO.File]::ReadAllText($registryHeader)
-$literal=[regex]::Match($header,'(?m)^#define NEXUS_GENERATED_BEHAVIOUR_METADATA (".*")\r?$').Groups[1].Value
-$json=ConvertFrom-Json $literal
+$definition=$header.Substring($header.IndexOf('#define NEXUS_GENERATED_BEHAVIOUR_METADATA '))
+$definition=($definition -replace '\\\r?\n',' ').Split("`n")[0]
+$json=([regex]::Matches($definition,'"(?:\\.|[^"\\])*"') | ForEach-Object { ConvertFrom-Json $_.Value }) -join ''
 $metadata=ConvertFrom-Json ('['+$json.Substring(1)+']')
 Require ($metadata.Count -eq 2 -and $metadata[0].id -ceq 'CrowdSimulation.behaviours.PlayerController') 'Native Behaviour type IDs were not retained.'
 Require ($metadata[0].sourceFiles.Count -eq 2 -and $metadata[0].sourceFiles[0] -ceq 'PlayerController.h' -and $metadata[0].sourceFiles[1] -ceq 'PlayerController.cpp') 'Native source declarations do not identify the editable files.'

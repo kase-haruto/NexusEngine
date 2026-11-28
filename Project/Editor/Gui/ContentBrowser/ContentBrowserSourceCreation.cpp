@@ -6,6 +6,52 @@
 #include <cstdio>
 
 namespace NexusEngine {
+namespace {
+struct SourceTemplate {
+    const char *kind;
+    const char *icon;
+    const char *label;
+    const char *description;
+    const char *defaultName;
+};
+
+constexpr SourceTemplate sourceTemplates[]{
+    {"Behaviour", "source", "source.create.behaviour", "source.create.behaviourDesc", "NewBehaviour"},
+    {"Class", "code_editor", "source.create.class", "source.create.classDesc", "NewClass"},
+    {"Header", "source_header", "source.create.header", "source.create.headerDesc", "NewHeader"},
+    {"Source", "source_cpp", "source.create.implementation", "source.create.implementationDesc", "NewSource"},
+};
+
+bool DrawSourceTemplate(const EditorContext &context, const SourceTemplate &entry, float width, bool selected,
+                        bool &activate) {
+    const float font = ImGui::GetFontSize();
+    const float height = font * 3.2f;
+    const auto start = ImGui::GetCursorScreenPos();
+    auto *draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(start, {start.x + width, start.y + height}, ImGui::GetColorU32(ImGuiCol_FrameBg), 5);
+    // カード全体をキーボードとマウスで選択できるようにし、選択後もモーダルを開いておく。
+    ImGui::PushID(entry.kind);
+    const bool clicked = ImGui::Selectable("##SourceTemplate", selected,
+                                           ImGuiSelectableFlags_NoAutoClosePopups | ImGuiSelectableFlags_AllowDoubleClick,
+                                           {width, height});
+    activate = (clicked && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) ||
+               (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter, false));
+    ImGui::PopID();
+
+    const float side = font * 1.75f;
+    const float inset = font * 0.65f;
+    UI::DrawEditorIcon(entry.icon, {start.x + inset, start.y + (height - side) * 0.5f}, side, selected);
+    const float textX = start.x + inset * 2 + side;
+    const auto name = context.text.Text(entry.label);
+    const auto description = context.text.Text(entry.description);
+    draw->PushClipRect({textX, start.y}, {start.x + width - inset, start.y + height}, true);
+    draw->AddText({textX, start.y + font * 0.45f}, ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
+    draw->AddText({textX, start.y + font * 1.7f}, ImGui::GetColorU32(ImGuiCol_TextDisabled), description.c_str());
+    draw->PopClipRect();
+    return clicked;
+}
+} // namespace
+
 void ContentBrowserPanel::RequestSourceClone(const std::filesystem::path &file) {
     const bool cpp = file.extension() != ".cs";
     RequestSource(cpp, file.parent_path());
@@ -38,6 +84,7 @@ void ContentBrowserPanel::RequestSourceClone(const std::filesystem::path &file) 
 }
 
 void ContentBrowserPanel::RequestSource(bool cpp, const std::filesystem::path &hint) {
+    pendingSourceModule_.reset();
     sourceClone_.clear();
     sourceCloneClass_.clear();
     sourceCpp_ = cpp;
@@ -45,7 +92,6 @@ void ContentBrowserPanel::RequestSource(bool cpp, const std::filesystem::path &h
     sourceModule_ = 0;
     sourceModules_.clear();
     sourceName_.fill(0);
-    std::snprintf(sourceName_.data(), sourceName_.size(), "%s", cpp ? "NewBehaviour" : "NewScript");
     sourceError_.clear();
     sourceNamespace_.fill(0);
     sourceBase_.fill(0);
@@ -95,6 +141,8 @@ void ContentBrowserPanel::DrawCreateMenu(const EditorContext &context, const std
     }
     if (!available) {
         ImGui::TextDisabled("%s", context.text.Text("source.create.projectRequired").c_str());
+    } else if (root && services_->roots[*root].readOnly) {
+        ImGui::TextDisabled("%s", context.text.Text("source.create.readOnly").c_str());
     }
 }
 void ContentBrowserPanel::DrawSourceCreation(const EditorContext &context) {
@@ -125,7 +173,6 @@ void ContentBrowserPanel::DrawSourceCreation(const EditorContext &context) {
     }
     if (ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted(context.text.Text(sourceCpp_ ? "source.create.cpp" : "source.create.csharp").c_str());
-        ImGui::TextWrapped("%s", context.text.Text("source.create.help").c_str());
         if (sourceModules_.empty()) {
             ImGui::TextWrapped("%s", context.text.Text("source.create.noModule").c_str());
             if (ImGui::Button(context.text.Text("source.create.modules").c_str()) &&
@@ -133,56 +180,90 @@ void ContentBrowserPanel::DrawSourceCreation(const EditorContext &context) {
                 ImGui::CloseCurrentPopup();
             }
         } else {
-            const auto &module = sourceModules_[static_cast<size_t>(sourceModule_)];
-            ImGui::SetNextItemWidth(360);
-            if (ImGui::BeginCombo(context.text.Text("source.create.module").c_str(), module.id.c_str())) {
-                for (size_t index = 0; index < sourceModules_.size(); ++index) {
-                    if (ImGui::Selectable(sourceModules_[index].id.c_str(), sourceModule_ == static_cast<int>(index))) {
-                        sourceModule_ = static_cast<int>(index);
-                    }
+            const float width = ImGui::GetFontSize() * 33.0f;
+            const int templateCount = sourceCpp_ ? 4 : 2;
+            ImGui::TextUnformatted(context.text.Text("source.create.choose").c_str());
+            bool activate = false;
+            ImGui::BeginDisabled(context.session.IsPlaying() || !creation_->CanCreate());
+            for (int index = 0; index < templateCount; ++index) {
+                bool activateCard = false;
+                if (DrawSourceTemplate(context, sourceTemplates[index], width, sourceKind_ == index, activateCard) ||
+                    activateCard) {
+                    sourceKind_ = index;
                 }
-                ImGui::EndCombo();
-            }
-            ImGui::SetNextItemWidth(360);
-            ImGui::InputText(context.text.Label("source.create.name", "SourceName").c_str(), sourceName_.data(),
-                             sourceName_.size());
-            const char *kinds[]{"Behaviour", "Class", "Header", "Source"};
-            ImGui::Combo(context.text.Text("cb.sourceKind").c_str(), &sourceKind_, kinds, sourceCpp_ ? 4 : 2);
-            ImGui::InputText("Namespace", sourceNamespace_.data(), sourceNamespace_.size());
-            ImGui::InputText(context.text.Text("cb.baseClass").c_str(), sourceBase_.data(), sourceBase_.size());
-            if (sourceCpp_) {
-                ImGui::InputText(context.text.Text("cb.baseHeader").c_str(), sourceBaseHeader_.data(),
-                                 sourceBaseHeader_.size());
-            }
-            ImGui::InputText(context.text.Text("cb.sourceDirectory").c_str(), sourceDirectory_.data(),
-                             sourceDirectory_.size());
-            const auto &selected = sourceModules_[static_cast<size_t>(sourceModule_)];
-            const auto file =
-                selected.directory / std::filesystem::path(reinterpret_cast<const char8_t *>(sourceDirectory_.data())) /
-                (std::string(sourceName_.data()) + (sourceCpp_ ? (sourceKind_ == 2 ? ".h" : ".cpp") : ".cs"));
-            ImGui::TextWrapped("%s: %s", context.text.Text("source.create.destination").c_str(),
-                               AssetCatalog::Utf8(file).c_str());
-            ImGui::Checkbox(context.text.Text("source.create.open").c_str(), &sourceOpen_);
-            ImGui::BeginDisabled(context.session.IsPlaying() || !creation_ || !creation_->CanCreate());
-            if (ImGui::Button(context.text.Label("source.create.confirm", "CreateSourceConfirm").c_str())) {
-                auto result = creation_->Create(
-                    selected, sourceName_.data(),
-                    SourceCreationOptions{kinds[sourceKind_], sourceNamespace_.data(), sourceBase_.data(),
-                                          sourceBaseHeader_.data(), sourceDirectory_.data(),
-                                          sourceClone_.empty()
-                                              ? std::string{}
-                                              : AssetCatalog::Utf8(sourceClone_.lexically_relative(selected.directory)),
-                                          sourceCloneClass_});
-                if (result) {
-                    waitingForCreation_ = true;
-                    sourceError_.clear();
-                    ImGui::CloseCurrentPopup();
-                } else {
-                    sourceError_ = result.error().GetMessageText();
-                }
+                activate = activate || activateCard;
             }
             ImGui::EndDisabled();
-            ImGui::SameLine();
+
+            // 毎回閉じた状態で開き、既定のモジュールと保存先でそのまま作成できるようにする。
+            if (ImGui::IsWindowAppearing()) {
+                ImGui::SetNextItemOpen(false);
+            }
+            if (ImGui::CollapsingHeader(context.text.Label("source.create.advanced", "SourceAdvanced").c_str())) {
+                ImGui::PushItemWidth(width * 0.5f);
+                if (ImGui::BeginCombo(context.text.Text("source.create.module").c_str(),
+                                      sourceModules_[static_cast<size_t>(sourceModule_)].id.c_str())) {
+                    for (size_t index = 0; index < sourceModules_.size(); ++index) {
+                        if (ImGui::Selectable(sourceModules_[index].id.c_str(),
+                                              sourceModule_ == static_cast<int>(index))) {
+                            sourceModule_ = static_cast<int>(index);
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::InputText(context.text.Text("cb.sourceDirectory").c_str(), sourceDirectory_.data(),
+                                 sourceDirectory_.size());
+                ImGui::InputText(context.text.Label("source.create.namespace", "SourceNamespace").c_str(),
+                                 sourceNamespace_.data(), sourceNamespace_.size());
+                if (sourceKind_ != 3) {
+                    ImGui::InputText(context.text.Text("cb.baseClass").c_str(), sourceBase_.data(), sourceBase_.size());
+                }
+                if (sourceCpp_ && sourceKind_ != 3) {
+                    ImGui::InputText(context.text.Text("cb.baseHeader").c_str(), sourceBaseHeader_.data(),
+                                     sourceBaseHeader_.size());
+                }
+                ImGui::Checkbox(context.text.Text("source.create.open").c_str(), &sourceOpen_);
+                ImGui::PopItemWidth();
+            }
+
+            const auto &selected = sourceModules_[static_cast<size_t>(sourceModule_)];
+            const auto directory =
+                selected.directory / std::filesystem::path(reinterpret_cast<const char8_t *>(sourceDirectory_.data()));
+            const std::string name = sourceClone_.empty()
+                                         ? (sourceCpp_ || sourceKind_ != 0 ? sourceTemplates[sourceKind_].defaultName : "NewScript")
+                                         : sourceName_.data();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+            ImGui::TextWrapped("%s: %s", context.text.Text("source.create.destination").c_str(),
+                               AssetCatalog::Utf8(directory.lexically_normal()).c_str());
+            if (sourceCpp_ && sourceKind_ != 3) {
+                ImGui::BulletText("%s.h", name.c_str());
+            }
+            if (!sourceCpp_ || sourceKind_ != 2) {
+                ImGui::BulletText("%s%s", name.c_str(), sourceCpp_ ? ".cpp" : ".cs");
+            }
+            if (sourceKind_ == 0) {
+                ImGui::TextWrapped("%s", context.text.Text(sourceCpp_ ? "source.create.helpCpp" : "source.create.help").c_str());
+            }
+            ImGui::PopTextWrapPos();
+            if (activate && !context.session.IsPlaying() && creation_->CanCreate()) {
+                // 一覧で名前を確定してから生成し、型名・C++ペア・登録情報を同じ名前で公開する。
+                pendingSourceModule_ = selected;
+                pendingSourceOptions_ = {
+                    sourceTemplates[sourceKind_].kind, sourceNamespace_.data(),
+                    sourceKind_ != 3 ? sourceBase_.data() : "",
+                    sourceCpp_ && sourceKind_ != 3 ? sourceBaseHeader_.data() : "",
+                    sourceDirectory_.data(),
+                    sourceClone_.empty() ? std::string{} : AssetCatalog::Utf8(sourceClone_.lexically_relative(selected.directory)),
+                    sourceCloneClass_};
+                std::snprintf(sourceName_.data(), sourceName_.size(), "%s", name.c_str());
+                focusSourceName_ = true;
+                if (const auto root = services_->RootFor(selected.directory)) {
+                    if (!Navigate(*root, directory)) {
+                        Navigate(*root, selected.directory);
+                    }
+                }
+                ImGui::CloseCurrentPopup();
+            }
         }
         if (ImGui::Button(context.text.Text("cancel").c_str())) {
             ImGui::CloseCurrentPopup();
@@ -195,6 +276,49 @@ void ContentBrowserPanel::DrawSourceCreation(const EditorContext &context) {
     // 非同期生成失敗も、modalを閉じた後にBrowser内へ残して通知する。
     if (!sourceError_.empty()) {
         ImGui::TextWrapped("%s", sourceError_.c_str());
+    }
+}
+
+void ContentBrowserPanel::DrawPendingSource(const EditorContext &context) {
+    if (!pendingSourceModule_) {
+        return;
+    }
+    const auto &module = *pendingSourceModule_;
+    const auto &kind = pendingSourceOptions_.kind;
+    const char *extensions = !module.cpp ? ".cs" : kind == "Header" ? ".h" : kind == "Source" ? ".cpp" : ".h + .cpp";
+    const bool cancel = ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+    const bool enabled = !context.session.IsPlaying() && creation_->CanCreate();
+    ImGui::BeginDisabled(!enabled);
+    if (focusSourceName_ && enabled) {
+        ImGui::SetWindowFocus();
+        ImGui::SetScrollY(0);
+        ImGui::SetKeyboardFocusHere();
+        focusSourceName_ = false;
+    }
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+    const bool accept = ImGui::InputText("##PendingSourceName", sourceName_.data(), sourceName_.size(),
+                                        ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_EnterReturnsTrue);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", context.text.Text("source.create.renameHint").c_str());
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", extensions);
+    ImGui::SameLine();
+    const bool cancelClicked = ImGui::SmallButton(context.text.Text("cancel").c_str());
+    if (cancel || cancelClicked) {
+        pendingSourceModule_.reset();
+        sourceError_.clear();
+    } else if (accept && enabled) {
+        auto result = creation_->Create(module, sourceName_.data(), pendingSourceOptions_);
+        if (result) {
+            pendingSourceModule_.reset();
+            waitingForCreation_ = true;
+            sourceError_.clear();
+        } else {
+            sourceError_ = result.error().GetMessageText();
+            focusSourceName_ = true;
+        }
     }
 }
 

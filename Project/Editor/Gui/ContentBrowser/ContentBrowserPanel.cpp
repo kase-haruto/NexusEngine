@@ -147,6 +147,7 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
         }
     }
     ImGui::BeginChild("asset-list", {0, 0});
+    DrawPendingSource(context);
     const bool grid = state_.view == ContentViewMode::Grid;
     const bool details = state_.view == ContentViewMode::Details;
     const float tile = state_.thumbnailSize * ImGui::GetFontSize() / 18.f;

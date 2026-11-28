@@ -6,6 +6,7 @@
 #include "Platform/FileSystem/AtomicFile.h"
 #include "ThirdParty/imgui/imgui.h"
 #include <future>
+#include <fstream>
 #include <thread>
 #include <algorithm>
 #include <stdexcept>
@@ -98,7 +99,25 @@ struct ProjectDevelopmentJob {
                 const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(30);
                 for(;;) {
                     auto state = process->Poll(); if(!state) return std::unexpected(state.error());
-                    if(*state) { if(**state) return std::unexpected(Error(ErrorCategory::Framework, 246, "Project operation failed. Log: " + ProjectJson::Utf8(log))); return {}; }
+                    if (*state) {
+                        if (**state == 0) {
+                            return {};
+                        }
+                        std::string reason = "Project operation failed.";
+                        // 生成器の診断をBrowserに返し、詳細の確認には従来どおりログを残す。
+                        if (action == "Add-GameSource") {
+                            std::ifstream output(log);
+                            constexpr std::string_view prefix = "NEXUS_SOURCE_ERROR: ";
+                            std::string line;
+                            while (std::getline(output, line)) {
+                                if (line.starts_with(prefix)) {
+                                    reason = line.substr(prefix.size());
+                                    break;
+                                }
+                            }
+                        }
+                        return std::unexpected(Error(ErrorCategory::Framework, 246, reason + "\nLog: " + ProjectJson::Utf8(log)));
+                    }
                     if(action == "Package-Game" && (stop.stop_requested() || std::chrono::steady_clock::now() > deadline)) { static_cast<void>(process->Terminate()); return std::unexpected(Error(ErrorCategory::Framework, 246, "Package cancelled; only its new staging may remain.")); }
                     std::this_thread::sleep_for(std::chrono::milliseconds(30));
                 }

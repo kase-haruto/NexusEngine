@@ -1,16 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
-    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
-    <ProjectConfiguration Include="Develop|x64"><Configuration>Develop</Configuration><Platform>x64</Platform></ProjectConfiguration>
-    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Develop|x64">
+      <Configuration>Develop</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
   </ItemGroup>
-  <PropertyGroup Label="Globals"><ProjectGuid>{4D30A9D0-9442-4A0E-AA0D-61CCE130CBF0}</ProjectGuid><WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion></PropertyGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{801AEFD2-974B-4635-82E9-D2B62C25267B}</ProjectGuid>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
-  <PropertyGroup Label="Configuration"><ConfigurationType>StaticLibrary</ConfigurationType><PlatformToolset>v145</PlatformToolset><CharacterSet>Unicode</CharacterSet><UseDebugLibraries Condition="'$(Configuration)'!='Release'">true</UseDebugLibraries><UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries></PropertyGroup>
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)'!='Release'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+  </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <Import Project="Nexus.Common.props" />
-  <PropertyGroup><NexusModuleLivePPRole>Backend</NexusModuleLivePPRole></PropertyGroup>
+  <PropertyGroup>
+    <NexusModuleLivePPRole>Backend</NexusModuleLivePPRole>
+  </PropertyGroup>
   <Import Project="Nexus.NativeModuleLivePP.props" />
   <ItemGroup>
     <ClCompile Include="..\Core\Framework\NexusFramework.cpp" />
@@ -124,9 +144,10 @@
     <ClCompile Include="..\Runtime\Scene\TransformUpdateSystem.cpp" />
   </ItemGroup>
   <ItemGroup>
-
   </ItemGroup>
-<Target Name="GenerateEngineTypes" BeforeTargets="ClCompile"><Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(NexusEngineRoot)\Tools\Reflection\Generate-Reflection.ps1&quot; -ProjectRoot &quot;$(NexusEngineRoot)\.&quot; -Module Engine" /></Target>
+  <Target Name="GenerateEngineTypes" BeforeTargets="ClCompile">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(NexusEngineRoot)\Tools\Reflection\Generate-Reflection.ps1&quot; -ProjectRoot &quot;$(NexusEngineRoot)\.&quot; -Module Engine" />
+  </Target>
   <Import Project="Nexus.Jolt.targets" />
   <Import Project="Nexus.Audio.targets" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
@@ -137,23 +158,30 @@
     <ClCompile Include="..\Runtime\Project\ProjectContext.cpp" />
     <ClCompile Include="..\Runtime\Project\ProjectService.cpp" />
   </ItemGroup>
-<ItemGroup><ClCompile Include="..\Platform\Process\Process.cpp" /></ItemGroup>  <ItemGroup><ClCompile Include="..\Graphics\PostProcess\PostProcessGraphAsset.cpp" /></ItemGroup>
-<ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Platform\Process\Process.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Graphics\PostProcess\PostProcessGraphAsset.cpp" />
+  </ItemGroup>
+  <ItemGroup>
     <ClCompile Include="..\Runtime\Animation\AnimationDocument.cpp" />
     <ClCompile Include="..\Runtime\Animation\AnimationRuntime.cpp" />
     <ClCompile Include="..\Runtime\Scene\AnimationUpdateSystem.cpp" />
   </ItemGroup>
-<ItemGroup>
+  <ItemGroup>
     <ClCompile Include="..\Runtime\Scene\Components\AnimatorComponent.cpp" />
     <ClCompile Include="..\Runtime\Scene\Components\TimelinePlayerComponent.cpp" />
   </ItemGroup>
-<ItemGroup>
+  <ItemGroup>
     <ClCompile Include="..\Runtime\Curves\FloatCurve.cpp" />
     <ClCompile Include="..\Runtime\Curves\CurveSerializer.cpp" />
     <ClCompile Include="..\Runtime\Animation\AnimationPlayback.cpp" />
   </ItemGroup>
-<ItemGroup><ClCompile Include="..\Runtime\Curves\CurveAssets.cpp" /></ItemGroup>
-<ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Runtime\Curves\CurveAssets.cpp" />
+  </ItemGroup>
+  <ItemGroup>
     <ClCompile Include="..\Runtime\Animation\AnimationClipAssets.cpp" />
     <ClCompile Include="..\Runtime\Animation\AnimationPropertyEvaluator.cpp" />
     <ClCompile Include="..\Runtime\Animation\AnimationComponentEvaluator.cpp" />
@@ -161,16 +189,40 @@
     <ClCompile Include="..\Runtime\Scene\Components\CurveBindingComponent.cpp" />
     <ClCompile Include="..\Runtime\Scene\Components\SkeletalAnimationComponent.cpp" />
   </ItemGroup>
-<ItemGroup><ClCompile Include="..\Graphics\Model\GltfData.cpp" /></ItemGroup>
-<ItemGroup><ClCompile Include="..\Runtime\Animation\RetargetProfile.cpp" /></ItemGroup>
-<ItemGroup><ClCompile Include="..\Runtime\Animation\AnimationLayers.cpp" /></ItemGroup>
-<ItemGroup><ClCompile Include="..\Runtime\Animation\AnimationControllerPlayer.cpp" /></ItemGroup>
-<ItemGroup><ClCompile Include="..\Graphics\Model\PoseMath.cpp" /></ItemGroup>
-<ItemGroup><ClCompile Include="..\Runtime\Animation\AnimationPoseAssets.cpp" /></ItemGroup>
-<ItemGroup><ClCompile Include="..\Platform\FileSystem\AssetIdentity.cpp" /></ItemGroup>
-<ItemGroup><ClCompile Include="..\Platform\IPC\NamedPipeChannel.cpp" /></ItemGroup>
-<ItemGroup><ClCompile Include="..\Runtime\Curves\CurvePreviewBridge.cpp" /></ItemGroup>
-<ItemGroup><ClCompile Include="..\Graphics\Resource\FrameDataBuffer.cpp" /></ItemGroup>
-<ItemGroup><ClCompile Include="..\Runtime\Scene\Components\CameraEffectComponent.cpp" /></ItemGroup>
-<ItemGroup><ClCompile Include="..\Runtime\Animation\TimelineEvaluation.cpp" /></ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Graphics\Model\GltfData.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Runtime\Animation\RetargetProfile.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Runtime\Animation\AnimationLayers.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Runtime\Animation\AnimationControllerPlayer.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Graphics\Model\PoseMath.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Runtime\Animation\AnimationPoseAssets.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Platform\FileSystem\AssetIdentity.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Platform\IPC\NamedPipeChannel.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Runtime\Curves\CurvePreviewBridge.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Graphics\Resource\FrameDataBuffer.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Runtime\Scene\Components\CameraEffectComponent.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Runtime\Animation\TimelineEvaluation.cpp" />
+  </ItemGroup>
 </Project>
