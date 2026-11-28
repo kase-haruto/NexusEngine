@@ -8,7 +8,7 @@ Markdown見出しへIDを付けて目次リンクを有効にし、コードと�
 
 公開先: https://nexus-engine.nexus-engine-website.workers.dev/
 
-紹介・Launcher setup.exe・SDK 1.0.0〜1.5.4とLauncher 1.3.2の変更点・導入手順・開発ドキュメントをまとめた日本語サイト。UEのビジュアルと導入導線、Blenderのダウンロードとリリース案内を参考にし、独自の配色とNexusEngine自身のPBR描画画像を使っています。
+紹介、Launcher のセットアップ、SDK と Launcher の変更点、導入手順、開発ドキュメントをまとめた日本語サイトです。公開中の版は本番カタログで確認できます。
 
 ## 従量課金を使わない構成
 
@@ -50,6 +50,8 @@ Cloudflare CLIとGit Credential ManagerのGitHub認証を使用。認証情報�
 通常の紹介ページ更新も、本番setupを保持するため`Publish-Website.cmd -LauncherSetup ...`を使用してください。
 
 2026-11-27 に SDK 1.7.0 を GitHub Releases と本番 Web／Launcher カタログへ反映しました。[1.7.0 配布検証](../Docs/Release-1.7.0-Verification.md)
+
+2026-11-29 に SDK 1.8.0 を公開しました。本番には SDK 21 版と Launcher 9 版が掲載され、1.8.0 の ZIP を公開 URL から取得してサイズと SHA-256 を照合済みです。[1.8.0 配布検証](../Docs/Release-1.8.0-Verification.md)
 
 ### ブラウザーを開かずに公開する
 
