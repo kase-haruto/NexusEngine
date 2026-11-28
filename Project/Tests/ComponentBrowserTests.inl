@@ -106,9 +106,8 @@ void ComponentBrowserIntegration() {
     };
     const auto open = [&] {
         auto* window = ImGui::FindWindowByName("Component Browser Details");
-        const auto entitySeed = ImHashStr((std::to_string(id.high) + ":" + std::to_string(id.low)).c_str(), 0, window->ID);
         ImGui::FocusWindow(window);
-        ImGui::ActivateItemByID(ImHashStr("###AddComponentButton", 0, entitySeed));
+        ImGui::ActivateItemByID(ImHashStr("###AddComponentButton", 0, window->ID));
         frame();
         frame();
         assert(ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId));

@@ -82,7 +82,8 @@ void DetailsPanel::Draw(const EditorContext& inputContext) {
         ImGui::EndPopup();
     }
     ImGui::SameLine();
-    if (UI::IconButton("add", context.text.Label("edit.addComponent", "DetailsAdd").c_str(), !context.session.IsPlaying())) {
+    if (UI::IconButton("add", context.text.Label("edit.addComponent", "AddComponentButton").c_str(),
+                       !context.session.IsPlaying())) {
         componentBrowser_.Open(context);
     }
     if (componentBrowser_.Draw(context)) {
@@ -268,11 +269,6 @@ void DetailsPanel::Draw(const EditorContext& inputContext) {
     }
     ImGui::BeginDisabled(!hasScript || context.session.IsPlaying());
     if(UI::IconTextButton("delete", context.text.Label("script.detachAll", "DetachScript").c_str())) detach = true;
-    ImGui::EndDisabled();
-    ImGui::BeginDisabled(context.session.IsPlaying());
-    if(UI::IconTextButton("add", context.text.Label("edit.addComponent", "AddComponentButton").c_str())) {
-        componentBrowser_.Open(context);
-    }
     ImGui::EndDisabled();
     ImGui::Separator();
     if(DrawRemoveComponentMenu(context)) {

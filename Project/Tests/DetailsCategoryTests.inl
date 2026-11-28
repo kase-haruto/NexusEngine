@@ -144,8 +144,7 @@ void DetailsCategoryIntegration() {
     // NameとComponent追加はMaterialページを選択中でも常にヘッダから操作できる。
     auto* header = ImGui::FindWindowByName("Details Test");
     ImGui::FocusWindow(header);
-    const auto entitySeed = ImHashStr((std::to_string(id.high) + ":" + std::to_string(id.low)).c_str(), 0, header->ID);
-    ImGui::ActivateItemByID(ImHashStr("###AddComponentButton", 0, entitySeed));
+    ImGui::ActivateItemByID(ImHashStr("###AddComponentButton", 0, header->ID));
     frame(); frame();
     assert(ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId));
     ImGui::ClosePopupsOverWindow(header, false);
