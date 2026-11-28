@@ -92,7 +92,13 @@ struct ProjectDevelopmentJob {
                     const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(30);
                     for(;;) {
                         auto state = process->Poll(); if(!state) return std::unexpected(state.error());
-                        if(*state) { if(**state) return std::unexpected(Error(ErrorCategory::Framework, 246, "Project operation failed. Log: " + ProjectJson::Utf8(log))); return {}; }
+                        if(*state) {
+                            if(**state) {
+                                return std::unexpected(Error(ErrorCategory::Framework, 246,
+                                    "Project operation failed. Log: " + ProjectJson::Utf8(log) + Process::FailureOutput(log)));
+                            }
+                            return {};
+                        }
                         if(script == "Package-Game" && (stop.stop_requested() || std::chrono::steady_clock::now() > deadline)) { static_cast<void>(process->Terminate()); return std::unexpected(Error(ErrorCategory::Framework, 246, "Package cancelled; only its new staging may remain.")); }
                         std::this_thread::sleep_for(std::chrono::milliseconds(30));
                     }

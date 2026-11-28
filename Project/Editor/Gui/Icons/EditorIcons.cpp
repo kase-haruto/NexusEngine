@@ -8,7 +8,39 @@
 namespace NexusEngine::UI {
 namespace {
 std::map<ImGuiContext *, std::map<std::string, bool>> monochrome;
-const EditorIconDefinition definitions[] = {{"back", "back.png", "", "edit.undo"},
+const EditorIconDefinition definitions[] = {
+                                            {"component.Default", "component.Default.png", "", ""},
+                                            {"details.Sky", "details.Sky.png", "", ""},
+                                            {"details.Fog", "details.Fog.png", "", ""},
+                                            {"details.Animation", "details.Animation.png", "", ""},
+                                            {"details.SkyAtmosphere", "details.SkyAtmosphere.png", "", ""},
+                                            {"details.SkyLight", "details.SkyLight.png", "", ""},
+                                            {"details.ExponentialHeightFog", "details.ExponentialHeightFog.png", "", ""},
+                                            {"scene.entity", "scene.entity.png", "", ""},
+                                            {"file.new", "file.new.png", "", ""},
+                                            {"file.saveAs", "file.saveAs.png", "", ""},
+                                            {"file.exit", "file.exit.png", "", ""},
+                                            {"edit.cut", "edit.cut.png", "", ""},
+                                            {"edit.paste", "edit.paste.png", "", ""},
+                                            {"window.reset", "window.reset.png", "", ""},
+                                            {"workspace.General", "workspace.General.png", "", ""},
+                                            {"workspace.Lighting", "workspace.Lighting.png", "", ""},
+                                            {"workspace.Animation", "workspace.Animation.png", "", ""},
+                                            {"play.mode.editor", "play.mode.editor.png", "", ""},
+                                            {"play.mode.window", "play.mode.window.png", "", ""},
+                                            {"file.open", "open.png", "", ""},
+                                            {"edit.copy", "copy.png", "", ""},
+                                            {"edit.duplicate", "duplicate.png", "", ""},
+                                            {"edit.delete", "delete.png", "", ""},
+                                            {"edit.preferences", "settings.png", "", ""},
+                                            {"physics.open", "component.Physics.png", "", ""},
+                                            {"scene.model", "asset.model.png", "", ""},
+                                            {"scene.camera", "details.Camera.png", "", ""},
+                                            {"scene.light", "details.Light.png", "", ""},
+                                            {"scene.sky", "details.Sky.png", "", ""},
+                                            {"help.iconGuide", "info.png", "", ""},
+                                            {"help.about", "info.png", "", ""},
+{"back", "back.png", "", "edit.undo"},
                                             {"forward", "forward.png", "", "edit.redo"},
                                             {"folder_up", "folder_up.png", "", "asset.folderOpen"},
                                             {"add", "add.png", "", ""},
@@ -219,15 +251,28 @@ bool IconButton(std::string_view id, const char *label, bool enabled, bool selec
     ImGui::EndDisabled();
     return pressed;
 }
-bool IconMenuItem(std::string_view id, const char *label, bool selected, bool enabled) {
+bool IconMenuItem(std::string_view id, const char *label, bool selected, bool enabled, const char *shortcut) {
     const auto start = ImGui::GetCursorScreenPos();
     const float side = ImGui::GetFontSize();
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + side + ImGui::GetStyle().ItemInnerSpacing.x);
-    const bool pressed = ImGui::MenuItem(label, nullptr, selected, enabled);
+    const bool pressed = ImGui::MenuItem(label, shortcut, selected, enabled);
     ImGui::BeginDisabled(!enabled);
     DrawEditorIcon(id, {start.x, ImGui::GetItemRectMin().y + (ImGui::GetItemRectSize().y - side) * .5f}, side,
                    selected);
     ImGui::EndDisabled();
+    return pressed;
+}
+bool IconTextButton(std::string_view id, const char* label) {
+    const auto start = ImGui::GetCursorScreenPos();
+    const auto padding = ImGui::GetStyle().FramePadding;
+    const auto size = ImGui::CalcTextSize(label, nullptr, true);
+    const float side = ImGui::GetFontSize();
+    // 標準ButtonのIDとlabelを維持する。左に画像幅を予約し、textは右へ揃える。
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, {1.f, .5f});
+    const bool pressed = ImGui::Button(label, {size.x + side + ImGui::GetStyle().ItemInnerSpacing.x + padding.x * 2,
+                                              std::max(size.y, side) + padding.y * 2});
+    ImGui::PopStyleVar();
+    DrawEditorIcon(id, {start.x + padding.x, start.y + padding.y}, side);
     return pressed;
 }
 } // namespace NexusEngine::UI

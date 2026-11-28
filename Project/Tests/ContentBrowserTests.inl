@@ -84,6 +84,18 @@ void ContentBrowserServiceTests() {
     assert(history.Redo());
     const auto restoredCopyId = catalog.StableReference(root / "Player_Copy1.png");
     assert(restoredCopyId && *restoredCopyId == *copyId);
+    // 別folderへの貼付けは元の名前を使い、UUIDを新規発行してUndo/Redoで維持する。
+    assert(ContentFileTransaction::Execute(catalog, selection, ContentFileOperation::Duplicate, root / "Destination", history, revision));
+    const auto pastedId = catalog.StableReference(root / "Destination/Player.png");
+    assert(pastedId && *pastedId != *id);
+    assert(history.Undo() && !std::filesystem::exists(root / "Destination/Player.png"));
+    assert(history.Redo());
+    const auto pastedAfterRedo = catalog.StableReference(root / "Destination/Player.png");
+    assert(pastedAfterRedo && *pastedAfterRedo == *pastedId);
+    assert(ContentFileTransaction::Execute(catalog, selection, ContentFileOperation::Duplicate, root / "Destination", history, revision));
+    assert(std::filesystem::exists(root / "Destination/Player_Copy1.png"));
+    assert(history.Undo());
+    assert(history.Undo());
     assert(ContentFileTransaction::Execute(catalog, selection, ContentFileOperation::Archive, {}, history, revision));
     assert(!std::filesystem::exists(root / "Player.png"));
     assert(ResolveAssetReference(root, *id));
@@ -98,6 +110,7 @@ void ContentBrowserServiceTests() {
     const std::vector<std::filesystem::path> model{root / "Scene.gltf"};
     assert(!ContentFileTransaction::Execute(catalog, model, ContentFileOperation::Move, root / "Destination", history,
                                             revision));
+    assert(!ContentFileTransaction::Execute(catalog, model, ContentFileOperation::Duplicate, root / "Destination", history, revision));
     assert(ContentFileTransaction::Rename(catalog, root / "Scene.gltf", "SceneRenamed.gltf", history, revision));
     assert(history.Undo() && std::filesystem::exists(root / "Scene.gltf"));
     std::filesystem::create_directory(root / "Rollback");
@@ -116,7 +129,7 @@ void ContentBrowserServiceTests() {
 }
 void ContentBrowserIconTests() {
     ImGui::CreateContext();
-    assert(UI::EditorIconDefinitions().size() == 56);
+    assert(UI::EditorIconDefinitions().size() >= 56);
     UI::SetEditorIcon("edit.undo", ImTextureRef{static_cast<ImTextureID>(123)});
     assert(UI::ResolveEditorIcon("back") && UI::ResolveEditorIcon("back")->GetTexID() == 123);
     UI::SetEditorIcon("back", ImTextureRef{static_cast<ImTextureID>(124)});

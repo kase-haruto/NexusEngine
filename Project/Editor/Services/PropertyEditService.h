@@ -30,6 +30,13 @@ public:
     bool Preview(std::span<const PropertyHandle> handles, const PropertyValue& value);
     /** \brief 異なる型・値の複数propertyを同じtransactionとして更新する */
     bool PreviewValues(std::span<const PropertyHandle> handles, std::span<const PropertyValue> values);
+    /** コピーは値と型だけを保持する。別Objectへの貼付けも共通の検証・Undoを使う。 */
+    bool CopyValue(const PropertyHandle& handle);
+    bool CanPasteValue(const PropertyHandle& handle) const;
+    bool PasteValue(std::span<const PropertyHandle> handles);
+    bool CopyComponent(const PropertyHandle& component);
+    bool CanPasteComponent(const PropertyHandle& component) const;
+    bool PasteComponent(std::span<const PropertyHandle> components);
     void Commit();
     /** \brief 操作開始時の値へ戻す。失敗時は未確定状態を保持する */
     bool Cancel();
@@ -54,5 +61,14 @@ private:
     Level* level_ = nullptr; //< Session所有。Worldのポインタをcacheしない
     EditorHistory history_; //< 構造編集と共有する履歴
     std::vector<Edit> pending_; //< 複数propertyの開始値と最新値
+    std::optional<PropertyValue> copiedValue_;
+    PropertyKind copiedKind_ = PropertyKind::Bool;
+    struct CopiedProperty {
+        std::string id;
+        PropertyKind kind;
+        PropertyValue value;
+    };
+    std::string copiedType_;
+    std::vector<CopiedProperty> copiedComponent_;
 };
 }

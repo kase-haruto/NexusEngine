@@ -10,7 +10,7 @@ Release CLIのビルド → Installed SDK生成とホスト起動検証 → SDK�
 テンプレートのビルド・起動テスト → ZIP生成・SHA-256照合 → 旧版を保持した統合カタログ更新 →
 GitHub Releases公開 → 無料Cloudflareサイト更新 → 公開URLからの取得検証を順に実行します。
 エンジンのみの更新用です。公開済みハッシュと一致する既存ランチャーを再利用します。
-公開済みで手元の一覧にない旧SDKは、公開URLから取得してサイズ・SHA-256を照合し、一覧へ追加して保持します。
+公開済みの旧SDKとLauncherは、公開カタログのURL・サイズ・SHA-256を引き継ぎます。新規SDKだけをアップロードし、公開URLから実ファイルを取得して検証します。
 ランチャー自体の更新は従来の個別手順を使います。
 
 初回にはVisual StudioのC++ v145、Windows SDK、Node.js、Mono同梱ファイル、
@@ -35,5 +35,5 @@ pwsh -NoProfile -File Project/Tools/Project/Publish-EngineRelease.ps1 `
 
 中断時の自動再実行・ロールバックは行いません。ローカル生成後に公開で失敗した場合はログ、
 `Generated/EngineReleases/releases.local.json`、GitHubの下書き・公開状態を確認し、
-検証済みSDKを再生成せず `Project/Website/scripts/Publish-Website.cmd -LauncherSetup <本番setupのパス>`
+検証済みSDKを再生成せず `Project/Website/scripts/Publish-Website.cmd -PublishVersion <対象版>`
 で公開部分を再実行します。元の出力や旧公開版を削除・上書きしないでください。

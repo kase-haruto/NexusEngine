@@ -1,4 +1,5 @@
 #include "MainMenuBar.h"
+#include "Editor/Gui/Icons/EditorIcons.h"
 #include "EditorTitleBarLayout.h"
 #include <algorithm>
 #include <filesystem>
@@ -22,7 +23,10 @@ void MainMenuBar::Draw(const LocalizationService& text, const EditorCommandRegis
     } else if(!ImGui::BeginMainMenuBar()) return;
     const auto drawMenus = [&] {
     const auto item = [&](const char* key, const char* id) {
-        if(ImGui::MenuItem(text.Label(key, id).c_str(), commands.Shortcut(id), false, commands.CanExecute(id))) commands.Execute(id);
+        // 翻訳・Shortcut・実行可否は従来のCommandへ委譲し、画像は共通Registryで解決する。
+        if (UI::IconMenuItem(id, text.Label(key, id).c_str(), false, commands.CanExecute(id), commands.Shortcut(id))) {
+            commands.Execute(id);
+        }
     };
     if(ImGui::BeginMenu(text.Label("menu.file", "File").c_str())) {
         item("file.new", "file.new"); item("file.open", "file.open"); item("file.save", "file.save"); item("file.saveAs", "file.saveAs");

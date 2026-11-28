@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$Version,
     [Parameter(Mandatory=$true)][string]$ChangesFile,
@@ -23,7 +23,7 @@ try {
     # Keep the lock file; exclusivity is owned by this handle and released even on failure.
     $lock = [IO.File]::Open((Join-Path $releaseRoot '.release.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     $catalogPath = Join-Path $repository $policy.paths.localCatalog
-    $catalog = Read-ReleaseJson $catalogPath
+    $catalog = if (Test-Path -LiteralPath $catalogPath) { Read-ReleaseJson $catalogPath } else { [pscustomobject]@{schemaVersion=1; releases=@()} }
     $notes = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $ChangesFile).Path)
     if ([string]::IsNullOrWhiteSpace($notes)) { throw 'Write release notes before publishing.' }
     $releaseDirectory = Join-Path $releaseRoot "v$Version"
@@ -52,18 +52,15 @@ try {
     if ($source.association -ne 'development' -or $source.configuration -ne 'Release' -or $source.toolset -ne 'v145') { throw 'A Release/v145 Development source manifest is required.' }
     $statePath = Join-Path $repository $policy.paths.publicationState
     $state = Read-ReleaseJson $statePath
-    $setup = Join-Path $repository $state.installer
-    $settings = Read-ReleaseJson (Join-Path (Split-Path $setup) '../Launcher/launcher.json')
-    if ($settings.catalogUrl -ne "$origin/releases.json" -or $settings.catalogFile) { throw 'The existing installer must use the production catalog.' }
-    $published = Read-ReleaseJson (Join-Path $repository 'Project/Website/published-assets.json')
-    $setupHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-    $known = $published.PSObject.Properties["launcher/$setupHash/launcherSetup.exe"]
-    if (-not $known -or $known.Value.bytes -ne (Get-Item -LiteralPath $setup).Length) { throw 'Installer does not match a known published asset.' }
+    if (-not $PrepareOnly) {
+        $launchers = Invoke-RestMethod -Uri "$origin/launcher-releases.json" -TimeoutSec 30
+        if ($launchers.schemaVersion -ne 1 -or -not $launchers.releases) { throw 'Could not validate the public Launcher catalog.' }
+    }
     foreach ($command in @('node', 'npm.cmd')) { $null = Get-Command $command -ErrorAction Stop }
     if (-not (Test-Path -LiteralPath 'Project/Website/node_modules/.bin/wrangler.cmd')) { throw 'Run npm.cmd ci in Project/Website first.' }
     $locator = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
     if (-not (Test-Path -LiteralPath $locator)) { throw 'Visual Studio C++ tools are required.' }
-    if ($CheckOnly) { Write-Output "Preflight OK: $Version. $($imports.Count) public versions will be downloaded and preserved (no build or publication performed)."; return }
+    if ($CheckOnly) { Write-Output "Preflight OK: $Version. $($imports.Count) public versions will be kept by reference (no build or publication performed)."; return }
     $work = Join-Path $repository ('Generated/ReleaseWork/' + $Version + '-' + [guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($work) | Out-Null
     Start-Transcript -Path (Join-Path $work 'release.log') | Out-Null
@@ -73,20 +70,22 @@ try {
         & $shell -NoProfile -ExecutionPolicy Bypass -File $Script @Arguments
         if ($LASTEXITCODE -ne 0) { throw "$Label failed (exit $LASTEXITCODE). See $work/release.log" }
     }
-    foreach ($old in $imports) {
-        Write-Host "Preserving public SDK $($old.version) ..." -ForegroundColor Cyan
-        $relative = "v$($old.version)/Public/nexus-$($old.version)-Release.zip"
-        $file = Join-Path $releaseRoot $relative
-        [IO.Directory]::CreateDirectory((Split-Path $file)) | Out-Null
-        if (-not (Test-Path -LiteralPath $file)) {
-            $download = Join-Path $work "nexus-$($old.version)-Release.zip"
-            Invoke-WebRequest -UseBasicParsing -Uri $old.url -OutFile $download -TimeoutSec 600
-            if ((Get-Item -LiteralPath $download).Length -ne $old.bytes -or (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash.ToLowerInvariant() -ne $old.sha256) { throw 'Downloaded historical SDK failed verification.' }
-            [IO.File]::Move($download, $file)
+    if (-not $PrepareOnly) {
+        # 公開済みZIPのURLと整合性情報だけを引き継ぎ、再ダウンロードを避ける。
+        $publishedMap = Read-ReleaseJson 'Project/Website/published-assets.json'
+        foreach ($old in $public.releases) {
+            $key = "engines/$($old.id)-$($old.version)-$($old.configuration).zip"
+            $publishedMap | Add-Member -Force NoteProperty $key ([pscustomobject]@{url=$old.url;sha256=$old.sha256;bytes=$old.bytes})
         }
-        if ((Get-Item -LiteralPath $file).Length -ne $old.bytes -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $old.sha256) { throw 'Historical SDK failed verification.' }
-        $imported = [pscustomobject]@{id=$old.id;version=$old.version;configuration=$old.configuration;url=$relative;sha256=$old.sha256;bytes=$old.bytes;changes=$old.changes}
-        $catalog = [pscustomobject](Merge-ReleaseCatalog $catalog $imported)
+        foreach ($launcher in $launchers.releases) {
+            if ($launcher.id -ne 'nexus-launcher' -or $launcher.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $launcher.bytes -le 0) { throw 'Invalid published Launcher entry.' }
+            $key = "launcher/$($launcher.sha256)/launcherSetup.exe"
+            $publishedMap | Add-Member -Force NoteProperty $key ([pscustomobject]@{url=$launcher.url;sha256=$launcher.sha256;bytes=$launcher.bytes;version=$launcher.version;changes=$launcher.changes})
+        }
+        Write-ReleaseJson 'Project/Website/published-assets.json' $publishedMap
+        foreach ($old in $imports) {
+            $catalog = [pscustomobject](Merge-ReleaseCatalog $catalog $old)
+        }
     }
     # Build only the CLI here. The SDK publisher builds the libraries and installed hosts.
     Invoke-ReleaseStep 'Build Release CLI' 'Project/Tests/Invoke-GraphicsBuild.ps1' @('-Project','Project/Build/NexusProjectTool.vcxproj','-Configuration','Release')
@@ -111,24 +110,27 @@ try {
     # Replace the catalog atomically after all local checks. Retain a recovery copy.
     $tempCatalog = "$catalogPath.$([guid]::NewGuid().ToString('N')).tmp"
     Write-ReleaseJson $tempCatalog $merged
-    [IO.File]::Replace($tempCatalog, $catalogPath, (Join-Path $work 'releases.before.json'))
+    if (Test-Path -LiteralPath $catalogPath) { [IO.File]::Replace($tempCatalog, $catalogPath, (Join-Path $work 'releases.before.json')) } else { [IO.File]::Move($tempCatalog, $catalogPath) }
     $verification = Join-Path $repository ($policy.paths.verificationNotesPattern.Replace('<version>', $Version))
     $report = "# SDK $Version verification`n`nInstalled SDK integrity and template build/launch tests passed.`n`nSHA-256: $($entry.sha256)`nBytes: $($entry.bytes)`nLog: $work/release.log`n`nGPU interactive operations and change-specific manual checks are not covered by this pipeline.`n"
     [IO.File]::WriteAllText($verification, $report + "`nPublication pending.`n", [Text.UTF8Encoding]::new($false))
     if ($PrepareOnly) { Write-Output "Prepared and verified locally: $packages"; return }
-    Invoke-ReleaseStep 'Publish GitHub assets, website and verify public downloads' $policy.paths.websitePublisher.Replace('.cmd','.ps1') @('-SiteOrigin',$origin,'-ReleaseRoot',$releaseRoot,'-LauncherSetup',$setup)
+    Invoke-ReleaseStep 'Publish GitHub assets, website and verify public downloads' $policy.paths.websitePublisher.Replace('.cmd','.ps1') @('-SiteOrigin',$origin,'-ReleaseRoot',$releaseRoot,'-PublishVersion',$Version)
     # Check that the site actually advertises the requested version, not only an old deployment.
     $live = Invoke-RestMethod -Uri "$origin/releases.json" -TimeoutSec 30
     $liveEntry = @($live.releases | Where-Object { $_.id -eq $entry.id -and $_.version -eq $Version -and $_.configuration -eq 'Release' })
     if ($liveEntry.Count -ne 1 -or $liveEntry[0].sha256 -ne $entry.sha256 -or $liveEntry[0].bytes -ne $entry.bytes) { throw 'The live catalog does not match the new package.' }
     [IO.File]::WriteAllText($verification, $report + "`nPublished and public downloads verified: $origin`n", [Text.UTF8Encoding]::new($false))
-    $state | Add-Member -Force NoteProperty verified_versions @($live.releases.version)
+    $state | Add-Member -Force NoteProperty verified_versions @($Version)
     $state | Add-Member -Force NoteProperty verified_at (Get-Date -Format 'yyyy-MM-dd')
     $state | Add-Member -Force NoteProperty verification_log "$work/release.log"
     $state | Add-Member -Force NoteProperty verification_document ($policy.paths.verificationNotesPattern.Replace('<version>', $Version))
     $state | Add-Member -Force NoteProperty sdk_build_id (Read-ReleaseJson $manifest).buildId
     $state | Add-Member -Force NoteProperty release_url ($liveEntry[0].url -replace '/download/([^/]+)/.*$', '/tag/$1')
-    $state | Add-Member -Force NoteProperty verified_download_count (@($live.releases).Count + 1)
+    $state | Add-Member -Force NoteProperty verified_download_count 1
+    $state | Add-Member -Force NoteProperty latest_sdk_version $Version
+    $state | Add-Member -Force NoteProperty public_sdk_versions @($live.releases).Count
+    $state | Add-Member -Force NoteProperty all_public_downloads_verified $false
     $state | Add-Member -Force NoteProperty site_verified $true
     $state | Add-Member -Force NoteProperty downloads_published $true
     $state | Add-Member -Force NoteProperty launcher_reused $true

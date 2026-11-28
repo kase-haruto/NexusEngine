@@ -1,4 +1,5 @@
 #pragma once
+#include "Editor/Gui/ComponentBrowser/AddComponentWindow.h"
 #include "IEditorPanel.h"
 #include "Editor/Gui/ContentBrowser/ContentBrowserPanel.h"
 #include "Editor/Services/ConsoleService.h"
@@ -41,13 +42,18 @@ private:
     std::shared_ptr<BufferedLogBuffer> buffer_; //< Loggerと共有する値バッファ
     std::array<bool, 7> levels_{true, true, true, true, true, true, true}; //< レベルfilter
     std::string search_; //< 共通SearchBarのUTF-8検索入力
+    bool matchCase_ = false;
+    std::string selectedRecord_; //< 選択時の値を保持し、ログ追加・リングバッファ更新で別ログへずれない。
+    size_t visibleRecords_ = 0;
     bool autoScroll_ = true; //< 最下部に追従する
     uint64_t logRevision_ = 0; //< 最後に取り込んだログ番号
     std::vector<OwnedLogRecord> records_; //< 変更時だけ取得するsnapshot
     struct Line {
         std::string text;
         LogLevel level;
+        size_t record; //< 整形済みrecordのindex。複数行本文を行数分コピーしない。
     };
+    std::vector<std::string> displayRecords_; //< 一致したrecordを一件につき一度だけ整形・保持する。
     std::vector<Line> lines_; //< filter適用済みの整形行と重要度
     std::string filterKey_; //< 検索・level・言語のcache識別子
 };
@@ -108,6 +114,8 @@ public:
     void Draw(const EditorContext& context) override;
 private:
     ViewportSession& session_; //< host所有
+    bool DrawContextMenu(const EditorContext& context);
+    AddComponentWindow componentBrowser_;
     ViewportTools& tools_; //< host所有。GPUへ直接アクセスしない
     ViewportToolShelf toolShelf_; //< Viewport内部の小領域だけを使うTool選択UI
     std::shared_ptr<BufferedLogBuffer> logs_;

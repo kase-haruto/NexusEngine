@@ -4,8 +4,40 @@
 #endif
 #include <Windows.h>
 #include <utility>
+#include <fstream>
 
 namespace NexusEngine {
+std::string Process::FailureOutput(const std::filesystem::path& log) {
+    // 通常のBuild進捗が長くてもcompiler診断を優先する。完全な出力は元ファイルに残す。
+    std::ifstream input(log, std::ios::binary);
+    if(!input) {
+        return "\nBuild output could not be read.";
+    }
+    std::string diagnostics, context, line;
+    size_t scanned = 0;
+    bool truncated = false;
+    while(std::getline(input, line)) {
+        scanned += line.size() + 1;
+        const bool diagnostic = line.find("error ") != std::string::npos || line.find("Exception") != std::string::npos ||
+            line.find("エラー") != std::string::npos;
+        auto& destination = diagnostic ? diagnostics : context;
+        const size_t limit = diagnostic ? 49152 : 16384;
+        if(destination.size() < limit) {
+            destination.append(line, 0, limit - destination.size());
+            destination += '\n';
+        } else {
+            truncated = true;
+        }
+        if(scanned > 16 * 1024 * 1024) {
+            truncated = true;
+            break;
+        }
+    }
+    if(truncated) {
+        context += "\n[Output truncated; see the complete log file.]";
+    }
+    return "\n" + diagnostics + context;
+}
 Process::~Process() { if(job_) CloseHandle(job_); if(handle_) CloseHandle(handle_); }
 Process::Process(Process&& other) noexcept : handle_(std::exchange(other.handle_, nullptr)), id_(std::exchange(other.id_, 0)), job_(std::exchange(other.job_, nullptr)) {}
 Process& Process::operator=(Process&& other) noexcept {

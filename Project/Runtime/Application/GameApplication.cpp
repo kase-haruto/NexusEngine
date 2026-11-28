@@ -14,7 +14,7 @@ Result<void> GameApplication::Load(const std::filesystem::path& path, const std:
     auto result = level->Load(path);
     if(!result) return result;
     if(paths_.project) {
-        auto mapping = level->SetInputConfiguration(paths_.project->Config() / "InputMap.settings");
+        auto mapping = level->SetInputConfiguration(paths_.project->Config() / "Input.settings", paths_.project->Assets());
         if(!mapping) {
             return mapping;
         }

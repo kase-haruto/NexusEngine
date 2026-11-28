@@ -1,4 +1,4 @@
-#include "Editor/Gui/Panels/InputMapPanel.h"
+#include "Editor/Gui/Panels/InputConfigurationPanel.h"
 #include "EditorWorkspace.h"
 #include "Editor/Services/ContentBrowserServices.h"
 #include "Editor/ImGui/ImGuiStyle.h"
@@ -262,13 +262,13 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
         return std::make_unique<CollisionLayersPanel>(collisionLayers_);
     }, false);
     commands_.Register("physics.open", {[this] { panels_.Open("CollisionLayers"); }, {}});
-    const auto inputMapFile = (project ? project->Config() : std::filesystem::absolute(root) / "Config") / "InputMap.settings";
-    Report(session_.SetInputConfiguration(inputMapFile));
-    panels_.RegisterFactory("InputMap", "inputMap.title", [inputMapFile] {
-        return std::make_unique<InputMapPanel>(inputMapFile);
+    const auto inputFile = (project ? project->Config() : std::filesystem::absolute(root) / "Config") / "Input.settings";
+    Report(session_.SetInputConfiguration(inputFile, assets_->Root()));
+    panels_.RegisterFactory("InputConfiguration", "input.title", [this, inputFile] {
+        return std::make_unique<InputConfigurationPanel>(inputFile, assets_->Root());
     }, false);
-    commands_.Register("inputMap.open", {[this] { panels_.Open("InputMap"); }, {}});
-    menu_.RegisterTool({"inputMap.title", "inputMap.open"});
+    commands_.Register("input.open", {[this] { panels_.Open("InputConfiguration"); }, {}});
+    menu_.RegisterTool({"input.title", "input.open"});
     panels_.RegisterFactory("Viewport", "panel.viewport", [this] { return std::make_unique<ViewportPanel>(viewport_, viewportTools_, logs_); }, settings_.editor.viewport);
     panels_.RegisterFactory("OutputLog", "panel.log", [this] { return std::make_unique<OutputLogPanel>(logs_); });
     panels_.RegisterFactory("PostProcessGraph", "panel.postProcessGraph", [this] { return std::make_unique<PostProcessGraphPanel>(renderGraph_); }, false);
@@ -295,6 +295,9 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
                                    path.extension() == ".nxtimeline") {
                             animationStudio_.pendingOpen = path;
                             panels_.Open("AnimationStudio");
+                        } else if (path.extension() == ".inputaction" || path.extension() == ".inputcontext") {
+                            pendingInputAsset_ = path;
+                            panels_.Open("InputConfiguration");
                         } else if (path.extension() == ".curve") {
                             // panel生成前でもdocument交換を保留し、未保存確認を経由する。
                             pendingCurve_ = path;
@@ -389,6 +392,14 @@ void EditorWorkspace::RememberLevel(const std::filesystem::path& path) {
     if(!settings_.SaveUser()) notifications_.Push(text_.Text("settings.saveFailed"), true);
 }
 void EditorWorkspace::RequestExit() {
+    for(const auto& entry : panels_.Entries()) {
+        if(entry.Id() == "InputConfiguration" && entry.panel &&
+            static_cast<InputConfigurationPanel*>(entry.panel.get())->HasUnsavedChanges()) {
+            panels_.Open("InputConfiguration");
+            notifications_.Push("Save or discard Input Asset changes before exiting.", true);
+            return;
+        }
+    }
     if(curveDocument_.IsDirty() && !curveExitApproved_) {
         curveExitRequested_ = true;
         panels_.Open("CurveEditor");
@@ -647,6 +658,15 @@ void EditorWorkspace::Draw() {
         contentBrowser_->Poll();
     }
     panels_.Draw(context, session_.IsPlaying() || session_.HasAnimationPreview());
+    if(pendingInputAsset_) {
+        for(auto& entry : panels_.Entries()) {
+            if(entry.Id() == "InputConfiguration" && entry.panel) {
+                Report(static_cast<InputConfigurationPanel*>(entry.panel.get())->RequestOpen(*pendingInputAsset_));
+                pendingInputAsset_.reset();
+                break;
+            }
+        }
+    }
     if(pendingCurve_) {
         for(auto& entry : panels_.Entries()) {
             if(entry.Id() == "CurveEditor" && entry.panel) {

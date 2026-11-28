@@ -420,6 +420,35 @@ NexusGameStatus NEXUS_GAME_CALL Physics(void* state, NexusEntityHandle entity, N
 NexusGameStatus NEXUS_GAME_CALL Input(void* state, NexusEntityHandle entity, NexusGameBytes request,
     uint8_t* response, uint32_t capacity, uint32_t* length) noexcept {
     if(entity.world || entity.index || entity.generation) return NEXUS_GAME_INVALID_ARGUMENT;
+    if(request.length == sizeof(NexusInputContextRequestV1)) {
+        if(!request.data) {
+            return NEXUS_GAME_INVALID_ARGUMENT;
+        }
+        NexusInputContextRequestV1 query{};
+        std::memcpy(&query, request.data, sizeof(query));
+        const auto end = static_cast<const char*>(std::memchr(query.context, 0, sizeof(query.context)));
+        if(!end || std::any_of(end, static_cast<const char*>(query.context) + sizeof(query.context), [](char ch) { return ch != 0; })) {
+            return NEXUS_GAME_INVALID_ARGUMENT;
+        }
+        auto& world = *static_cast<WorldEntry*>(state);
+        if(world.managedServicesFrozen) {
+            return NEXUS_GAME_FAILED;
+        }
+        auto& level = *world.level;
+        const std::string_view name(query.context, end - query.context);
+        *length = 0;
+        if(query.operation == 5) {
+            return level.AddInputContext(name, query.priority) ? NEXUS_GAME_OK : NEXUS_GAME_INVALID_ARGUMENT;
+        }
+        if(query.operation == 6 && query.priority == 0) {
+            return level.RemoveInputContext(name) ? NEXUS_GAME_OK : NEXUS_GAME_INVALID_ARGUMENT;
+        }
+        if(query.operation == 7 && name.empty() && query.priority == 0) {
+            level.ClearInputContexts();
+            return NEXUS_GAME_OK;
+        }
+        return NEXUS_GAME_INVALID_ARGUMENT;
+    }
     if(request.length == sizeof(NexusInputActionRequestV1)) {
         if(!request.data) {
             return NEXUS_GAME_INVALID_ARGUMENT;
@@ -427,36 +456,24 @@ NexusGameStatus NEXUS_GAME_CALL Input(void* state, NexusEntityHandle entity, Nex
         NexusInputActionRequestV1 query {};
         std::memcpy(&query, request.data, sizeof(query));
         auto& level = *static_cast<WorldEntry*>(state)->level;
-        if(query.operation == 2) {
+        if(query.operation == 2 || query.operation == 4) {
             for(char value : query.context) {
                 if(value != 0) {
                     return NEXUS_GAME_INVALID_ARGUMENT;
                 }
             }
-            *length = sizeof(NexusInputActionsFrameV1);
+            *length = query.operation == 2 ? sizeof(NexusInputActionsFrameV1) : sizeof(NexusEnhancedInputFrameV1);
             if(capacity < *length) {
                 return NEXUS_GAME_BUFFER_TOO_SMALL;
             }
-            const auto& snapshot = level.InputActions();
-            std::memcpy(response, &snapshot, sizeof(snapshot));
+            if(query.operation == 2) {
+                const auto& snapshot = level.InputActions();
+                std::memcpy(response, &snapshot, sizeof(snapshot));
+            } else {
+                const auto& snapshot = level.EnhancedInputActions();
+                std::memcpy(response, &snapshot, sizeof(snapshot));
+            }
             return NEXUS_GAME_OK;
-        }
-        if(query.operation == 3) {
-            if(static_cast<WorldEntry*>(state)->managedServicesFrozen) {
-                return NEXUS_GAME_FAILED;
-            }
-            // Context変更は次frameで全Scriptへ同時公開する。ABI境界で終端も検証する。
-            const auto end = static_cast<const char*>(std::memchr(query.context, 0, sizeof(query.context)));
-            if(!end) {
-                return NEXUS_GAME_INVALID_ARGUMENT;
-            }
-            for(const char* cursor = end; cursor != query.context + sizeof(query.context); ++cursor) {
-                if(*cursor != 0) {
-                    return NEXUS_GAME_INVALID_ARGUMENT;
-                }
-            }
-            *length = 0;
-            return level.RequestInputContext(std::string_view(query.context, end - query.context)) ? NEXUS_GAME_OK : NEXUS_GAME_INVALID_ARGUMENT;
         }
         return NEXUS_GAME_INVALID_ARGUMENT;
     }

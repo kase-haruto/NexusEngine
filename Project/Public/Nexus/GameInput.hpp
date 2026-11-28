@@ -17,14 +17,19 @@ public:
     float Value(std::string_view name) const noexcept;
     std::array<float, 2> Vector2(std::string_view name) const noexcept;
     bool Contains(std::string_view name) const noexcept;
+    bool HasEvent(std::string_view name, NexusInputTriggerEvent event) const noexcept;
     std::string_view Context() const noexcept;
 private:
     friend class Input;
     const NexusInputActionStateV1* Find(std::string_view name) const noexcept;
     NexusInputActionsFrameV1 frame_ {};
+    std::array<uint32_t, NEXUS_INPUT_MAX_ACTIONS> events_{};
 };
 class Input final {
 public:
+    NexusGameStatus AddMappingContext(std::string_view context, int32_t priority = 0) const noexcept;
+    NexusGameStatus RemoveMappingContext(std::string_view context) const noexcept;
+    NexusGameStatus ClearMappingContexts() const noexcept;
     /** \brief Loaderが所有するservices接続を借用する */
     explicit Input(const NexusGameServicesContextV1& context) noexcept : api_(context.api),
         client_(context.abiVersion==1 && context.structSize==sizeof(context) ? context.client : 0) {}
@@ -52,8 +57,8 @@ public:
     }
     /** 全Actionを一括取得する。GameModule.propsがSDKの実装cppをModuleへ組み込む。 */
     NexusGameStatus ReadActions(ActionFrame& output) const noexcept;
-    NexusGameStatus SetContext(std::string_view context) const noexcept;
 private:
+    NexusGameStatus ChangeContext(uint32_t operation, std::string_view context, int32_t priority) const noexcept;
     NexusGameServicesApiV1 api_{}; //< Engine常駐の関数表コピー
     uint64_t client_=0; //< Module所有者が終了すると失効する借用接続
 };

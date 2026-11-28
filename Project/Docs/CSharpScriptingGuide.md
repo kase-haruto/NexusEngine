@@ -1,10 +1,12 @@
 # NexusEngine C#スクリプト入門・APIガイド
 
+VS Codeの補完・赤い波線・コンパイル診断・ブレークポイントの設定は [VS CodeでのC#開発](CSharpVSCode.md) を参照してください。
+
 ゲームの動きをC#で書くための、必要なnamespace・関数・書き方をまとめたガイドです。
 
-確認基準：2026年11月19日のNexusEngine公開ソース。現行コードにあるAPIの利用方法を説明しています。Input Mapと右クリックからのスクリプト作成はSDK 1.4.2以降が対象です。利用中のSDKによって対応状況が異なるため、各バージョンの変更点もご確認ください。本書の例を使ったゲームの動作は、利用環境で確認してください。
+確認基準：2026年11月27日のNexusEngine開発ソース。現行コードにあるAPIの利用方法を説明しています。Enhanced Inputは開発版で追加した新方式で、配布済みSDKにはまだ反映されていません。利用中のSDKによって対応状況が異なるため、各バージョンの変更点もご確認ください。本書の例を使ったゲームの動作は、利用環境で確認してください。
 
-まず「最初に動かすスクリプト」を試してから、必要なAPIを目次で探してください。詳細は[ゲーム開発API一覧](GameApiReference.md)、[Input Map](InputMap.md)、[スクリプト生成](ScriptGenerationREADME.md)も参照できます。
+まず「最初に動かすスクリプト」を試してから、必要なAPIを目次で探してください。詳細は[ゲーム開発API一覧](GameApiReference.md)、[Enhanced Input](EnhancedInput.md)、[スクリプト生成](ScriptGenerationREADME.md)も参照できます。
 
 ## 目次
 
@@ -215,20 +217,21 @@ Entity.Transform = transform;
 
 必要なusing：`Nexus.Managed`。Vector2型を自分で書く場合は `System.Numerics` も使います。
 
-### Input Mapの操作名で読む
+### Enhanced Inputの操作名で読む
 
-Tools → Input Mapで操作名とキーを設定します。既定は `Move`＝WASD／左スティック、`Jump`＝Space／A、`Attack`＝左クリック／Xです。
+Content BrowserでInput Action / Mapping Contextを作成し、Tools → Enhanced Inputで割り当てと有効Contextを設定します。新規テンプレートの初期割り当ては `Move`＝WASD／左スティック、`Jump`＝Space／A、`Attack`＝左クリック／Xです。
 
 | API | 用途 |
 |---|---|
 | `World.ReadActions()` | 今のフレームの操作入力を取得 |
 | `actions.Vector2("Move")` | 2方向入力。Xは左右、Yは前後 |
 | `actions.Value("操作名")` | 1方向の値 |
-| `actions.Pressed("Jump")` | 押したフレーム |
+| `actions.Triggered("Jump")` | Trigger条件を満たしたフレーム |
+| `actions.HasEvent("Jump", InputTriggerEvent.Started)` | 入力評価の開始 |
 | `actions.Down("Attack")` | 押している間 |
 | `actions.Released("Attack")` | 離したフレーム |
 | `actions.Contains("操作名")` | 操作の登録確認 |
-| `World.SetInputContext("Menu")` | 次の入力フレームからContextを変更 |
+| `World.AddMappingContext("Menu", 100)` | 次の入力フレームから優先度100のContextを追加 |
 
 ```csharp
 // OnUpdate内。
@@ -259,7 +262,7 @@ var mouseDelta = input.MouseDelta;
 var wheel = input.Wheel;
 ```
 
-通常はキー変更に対応しやすいInput Mapを使い、マウスの生の移動量などが必要なときに直接入力を使います。
+通常はキー変更に対応しやすいEnhanced Inputを使い、マウスの生の移動量などが必要なときに直接入力を使います。
 
 ### ゲームパッドを直接読む
 
@@ -660,7 +663,7 @@ C++側ではNative ModuleへのSystem登録、公開API宣言、Bindingが必要
 | 症状 | 確認すること |
 |---|---|
 | コードを書いても動かない | 保存、Build成功、Entityへのアタッチ、Scriptの有効状態、Play |
-| 入力されない | Game Viewのフォーカス、Input Mapの操作名とContext |
+| 入力されない | Game Viewのフォーカス、Enhanced Inputの操作名とContext |
 | Transformを変えても動かない | 変更後に `Entity.Transform = transform;` を書いたか |
 | 移動が二重になる | 同じEntityを動かす別スクリプトが付いていないか |
 | Detailsに値が出ない | publicなget／set、Expose、対応型、Build／Reload |

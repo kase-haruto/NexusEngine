@@ -4,6 +4,10 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(MSBuildProjectExtension)'=='.csproj'">
     <LangVersion>latest</LangVersion>
+    <!-- IDEとReloadで同じsource位置を使い、Debug / Developでは実行行を最適化で消さない。 -->
+    <DebugType>portable</DebugType><DebugSymbols>true</DebugSymbols>
+    <Optimize Condition="'$(Configuration)'!='Release'">false</Optimize>
+    <BaseIntermediateOutputPath Condition="'$(NexusManagedIntermediateRoot)'==''">$(MSBuildThisFileDirectory)Intermediate/Managed/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
     <!-- 配布済みMonoのBCLをcompiler参照として拾わず、target frameworkの参照Assemblyを使う。 -->
     <AssemblySearchPath_UseCandidateAssemblyFiles>false</AssemblySearchPath_UseCandidateAssemblyFiles>
   </PropertyGroup>

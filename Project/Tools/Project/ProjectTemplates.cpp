@@ -153,6 +153,7 @@ Result<std::vector<ProjectTemplate>> ProjectTemplates::List(const std::filesyste
                         Replace(target, "@SOURCE@", "Source");
                         Replace(target, "@LEVELS@", "Levels");
                         Replace(target, "@CONFIG@", "Config");
+                        Replace(target, "@ASSETS@", "Assets");
                         const auto reference = Path(target);
                         auto destination = ResolveProjectPath(directory, reference);
                         if(reference.has_root_path() || !destination || !targets.insert(*destination).second ||
@@ -255,7 +256,7 @@ Result<ProjectContext> ProjectTemplates::Create(const std::filesystem::path& roo
                     if(project.modules.empty() ? fileLanguage != language : std::ranges::none_of(project.modules, [&](const auto& module) { return (module.language == ProjectModuleLanguage::Cpp ? "Cpp" : "CSharp") == fileLanguage; })) continue;
                 }
                 std::string target = Text(item, "target");
-                for(const auto& [token, value] : {std::pair{"@SOURCE@", project.paths.source}, {"@LEVELS@", project.paths.levels}, {"@CONFIG@", project.paths.config}}) Replace(target, token, value);
+                for(const auto& [token, value] : {std::pair{"@SOURCE@", project.paths.source}, {"@LEVELS@", project.paths.levels}, {"@CONFIG@", project.paths.config}, {"@ASSETS@", project.paths.assets}}) Replace(target, token, value);
                 const auto sourceReference = Path(Text(item, "source")); const auto targetReference = Path(target);
                 if(sourceReference.has_root_path() || targetReference.has_root_path()) return std::unexpected(Invalid("Template paths must be relative."));
                 auto source = ResolveProjectPath(projectTemplate.file.parent_path(), sourceReference);

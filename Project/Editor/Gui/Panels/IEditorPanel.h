@@ -33,6 +33,7 @@ struct EditorContext {
     CurveEditDocument* curves = nullptr; //< 任意の汎用Curve編集context。Runtime componentを所有しない
     ContentBrowserServices *browser = nullptr; //< Asset選択・文書保存・依存情報の共有窓口
     SourceCreationService* sourceCreation = nullptr;
+    std::string_view propertyFilter; //< Inspector内だけの表示filter。RuntimeのMetadataは変更しない
 };
 /*-----------------------------------------------------------------------------------------
  * IEditorPanel

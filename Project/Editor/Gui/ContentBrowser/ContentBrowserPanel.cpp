@@ -146,7 +146,7 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
             visible_.resize(1000);
         }
     }
-    ImGui::BeginChild("asset-list", {0, 0});
+    ImGui::BeginChild("asset-list", {0, -ImGui::GetFrameHeightWithSpacing()});
     const bool grid = state_.view == ContentViewMode::Grid;
     const bool details = state_.view == ContentViewMode::Details;
     const float tile = state_.thumbnailSize * ImGui::GetFontSize() / 18.f;
@@ -285,12 +285,31 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
     if (ImGui::BeginPopupContextWindow("ContentCreateActions",
                                        ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
         DrawCreateMenu(context, roots_[rootIndex_].current);
+        ImGui::Separator();
+        DrawClipboardActions(context, roots_[rootIndex_].current);
+        ImGui::Separator();
         if (UI::IconMenuItem("folder", context.text.Text("cb.newFolder").c_str(), false,
                              !context.session.IsPlaying() && !roots_[rootIndex_].readOnly)) {
             folderRequested_ = true;
         }
         if (UI::IconMenuItem("refresh", context.text.Text("asset.refresh").c_str())) {
             catalog.Refresh();
+        }
+        if (UI::IconMenuItem("view_list", context.text.Text("cb.selectAll").c_str(), false, !visible_.empty())) {
+            state_.selection.clear();
+            for (const auto& entry : visible_) {
+                state_.selection.push_back(entry.path);
+            }
+            services_->Select(state_.selection, context.selection.Revision());
+        }
+        if (UI::IconMenuItem("viewport.select", context.text.Text("cb.clearSelection").c_str(), false, !state_.selection.empty())) {
+            state_.selection.clear();
+            services_->ClearSelection();
+        }
+        if (UI::IconMenuItem("filter", context.text.Text("cb.clearFilters").c_str())) {
+            state_.filters.clear();
+            state_.search.clear();
+            Persist();
         }
         ImGui::EndPopup();
     }
@@ -300,11 +319,55 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
         for (const auto &entry : visible_) {
             state_.selection.push_back(entry.path);
         }
+        services_->Select(state_.selection, context.selection.Revision());
+    }
+    // Text入力・Popupと競合させず、このBrowserにfocusがある時だけfile操作を受け取る。
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
+        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+        const auto& io = ImGui::GetIO();
+        if (io.KeyCtrl && !io.KeyAlt && !io.KeyShift) {
+            if (ImGui::IsKeyPressed(ImGuiKey_C)) {
+                CopyFiles(false);
+            }
+            if (!context.session.IsPlaying() && ImGui::IsKeyPressed(ImGuiKey_X)) {
+                CopyFiles(true);
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_V)) {
+                PasteFiles(context, roots_[rootIndex_].current);
+            }
+        } else if (!io.KeyCtrl && !io.KeyAlt && !io.KeyShift) {
+            if (ImGui::IsKeyPressed(ImGuiKey_F2) && !context.session.IsPlaying() && !roots_[rootIndex_].readOnly &&
+                state_.selection.size() == 1) {
+                renameSource_ = state_.selection.front();
+                const auto root = services_->RootFor(renameSource_);
+                if (root && !services_->roots[*root].readOnly) {
+                    const auto relative = AssetCatalog::Utf8(renameSource_.lexically_relative(services_->roots[*root].catalog->Root()));
+                    std::snprintf(renamePath_.data(), renamePath_.size(), "%s", relative.c_str());
+                    renameRequested_ = true;
+                }
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_Enter) && state_.selection.size() == 1) {
+                const auto selected = state_.selection.front();
+                const auto entry = std::ranges::find(visible_, selected, &AssetEntry::path);
+                const auto root = services_->RootFor(selected);
+                if (entry != visible_.end() && root) {
+                    if (entry->directory) {
+                        pendingNavigate_ = ContentLocation{*root, selected};
+                    } else {
+                        Open(selected);
+                    }
+                }
+            }
+        }
     }
     if (ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() && ImGui::IsMouseClicked(0) && !ImGui::GetIO().KeyCtrl) {
         state_.selection.clear();
+        services_->ClearSelection();
     }
     ImGui::EndChild();
+    UI::EditorIcon("info");
+    ImGui::SameLine();
+    ImGui::Text(context.text.Text("cb.status").c_str(), visible_.size(), state_.selection.size());
 }
 void ContentBrowserPanel::Draw(const EditorContext &context) {
     SyncRoots();

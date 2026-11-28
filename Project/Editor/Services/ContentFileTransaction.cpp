@@ -98,7 +98,7 @@ Result<void> ContentFileTransaction::Execute(AssetCatalog &catalog, std::span<co
             return std::unexpected(Failed("Only unique Asset files inside this root can be changed. Source and "
                                           "directory operations require their own migration service."));
         }
-        if (operation != ContentFileOperation::Duplicate &&
+        if ((operation != ContentFileOperation::Duplicate || (!destination.empty() && destination != path.parent_path())) &&
             !catalog.Types().Classify(*source, false).moveAcrossFolders) {
             return std::unexpected(Failed("Moving or archiving this format requires dependency review. Its relative "
                                           "external files are not rewritten by UUID renaming."));
@@ -107,11 +107,19 @@ Result<void> ContentFileTransaction::Execute(AssetCatalog &catalog, std::span<co
             operation == ContentFileOperation::Archive ? archive / path.filename() : destination / path.filename();
         if (operation == ContentFileOperation::Duplicate) {
             const auto stem = path.stem().wstring();
+            const auto directory = destination.empty() ? path.parent_path() : destination;
             size_t suffix = 1;
-            do {
-                target =
-                    path.parent_path() / (stem + L"_Copy" + std::to_wstring(suffix++) + path.extension().wstring());
-            } while (std::filesystem::exists(target, error) && !error && suffix <= 10000);
+            target = directory / path.filename();
+            // 通常の複製は従来の_Copy名、別folderへの貼付けは元の名前を優先する。
+            // 同名が存在するときは既存fileを置換せず、batch内の予定先とも衝突しない名前にする。
+            const auto reserved = [&] {
+                return std::ranges::any_of(pairs, [&](const auto& item) { return item.second == target; });
+            };
+            if (destination.empty() || std::filesystem::exists(target, error) || reserved()) {
+                do {
+                    target = directory / (stem + L"_Copy" + std::to_wstring(suffix++) + path.extension().wstring());
+                } while (!error && suffix <= 10000 && (std::filesystem::exists(target, error) || reserved()));
+            }
         }
         const auto checked = ResolveFileWithinRoot(root, AssetCatalog::Utf8(target.lexically_relative(root)));
         if (!checked || error || std::filesystem::exists(*checked, error) || error ||

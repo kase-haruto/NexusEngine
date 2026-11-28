@@ -136,6 +136,7 @@ namespace NexusEngine {
           AnimationRigDocument rigDocument_; //< Rig/Layer draftと共通履歴
           bool rigExitRequested_ = false, rigExitApproved_ = false;
           std::optional<std::filesystem::path> pendingCurve_;           //< 内容を破棄せずpanelへ開く要求を渡す
+          std::optional<std::filesystem::path> pendingInputAsset_; //< Panel描画後に開き、Browser走査中のdocument交換を避ける。
           bool curveExitRequested_ = false, curveExitApproved_ = false; //< hidden panelの未保存も確認する
           bool componentPreview_ = false;                               //< Crossfade専用previewも複製Worldを使用する
           PostProcessGraphDocument renderGraph_;

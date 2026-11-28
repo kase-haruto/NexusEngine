@@ -153,6 +153,61 @@
       "source": "ManagedGameplay/Startup.level",
       "target": "@LEVELS@/Startup.level",
       "replace": false
+    },
+    {
+      "source": "Shared/Input/IA_Attack.inputaction",
+      "target": "@ASSETS@/Input/IA_Attack.inputaction",
+      "replace": false
+    },
+    {
+      "source": "Shared/Input/IA_Cancel.inputaction",
+      "target": "@ASSETS@/Input/IA_Cancel.inputaction",
+      "replace": false
+    },
+    {
+      "source": "Shared/Input/IA_Confirm.inputaction",
+      "target": "@ASSETS@/Input/IA_Confirm.inputaction",
+      "replace": false
+    },
+    {
+      "source": "Shared/Input/IA_Jump.inputaction",
+      "target": "@ASSETS@/Input/IA_Jump.inputaction",
+      "replace": false
+    },
+    {
+      "source": "Shared/Input/IA_Look.inputaction",
+      "target": "@ASSETS@/Input/IA_Look.inputaction",
+      "replace": false
+    },
+    {
+      "source": "Shared/Input/IA_Move.inputaction",
+      "target": "@ASSETS@/Input/IA_Move.inputaction",
+      "replace": false
+    },
+    {
+      "source": "Shared/Input/IA_Pause.inputaction",
+      "target": "@ASSETS@/Input/IA_Pause.inputaction",
+      "replace": false
+    },
+    {
+      "source": "Shared/Input/IMC_Common.inputcontext",
+      "target": "@ASSETS@/Input/IMC_Common.inputcontext",
+      "replace": false
+    },
+    {
+      "source": "Shared/Input/IMC_Gameplay.inputcontext",
+      "target": "@ASSETS@/Input/IMC_Gameplay.inputcontext",
+      "replace": false
+    },
+    {
+      "source": "Shared/Input/IMC_Menu.inputcontext",
+      "target": "@ASSETS@/Input/IMC_Menu.inputcontext",
+      "replace": false
+    },
+    {
+      "source": "Shared/Input/Input.settings",
+      "target": "@CONFIG@/Input.settings",
+      "replace": false
     }
   ],
   "category": "sample",

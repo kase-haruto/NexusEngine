@@ -65,14 +65,20 @@ async function build() {
   const releases = [], uploads = [], keys = new Set();
   for (const r of input.releases) {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/.test(r.id) || !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(r.version) || !['Debug','Develop','Release'].includes(r.configuration) || typeof r.changes !== 'string') throw new Error('Invalid release identity.');
+    const key = `engines/${r.id}-${r.version}-${r.configuration}.zip`;
+    if (keys.has(key)) throw new Error('Duplicate release key.');
+    keys.add(key);
+    const release = { id: r.id, version: r.version, configuration: r.configuration, changes: r.changes, sha256: r.sha256, bytes: r.bytes, key };
+    if (process.env.NEXUS_PUBLISH_VERSION && r.version !== process.env.NEXUS_PUBLISH_VERSION && publishedDownload(release, published).available) {
+      releases.push(release);
+      continue;
+    }
     const file = within(releaseRoot, r.url);
     const bytes = (await stat(file)).size;
     const sha256 = await hash(file);
     if (bytes !== r.bytes || sha256 !== r.sha256.toLowerCase()) throw new Error(`Package verification failed: ${r.version}`);
-    const key = `engines/${r.id}-${r.version}-${r.configuration}.zip`;
-    if (keys.has(key)) throw new Error('Duplicate release key.'); keys.add(key);
-    releases.push({ id: r.id, version: r.version, configuration: r.configuration, changes: r.changes, sha256, bytes, key });
-    uploads.push({ key, file, bytes, sha256 });
+    releases.push(release);
+    uploads.push({ key, file, bytes, sha256, ...(process.env.NEXUS_PUBLISH_VERSION ? { version: r.version } : {}) });
   }
   releases.sort((a,b) => b.version.localeCompare(a.version, undefined, { numeric: true }));
   let launcher = null;
@@ -90,7 +96,7 @@ async function build() {
     uploads.push({ ...launcher, file });
   }
   else {
-    const known = Object.entries(published).find(([key]) => /^launcher\/[a-f0-9]{64}\/launcherSetup\.exe$/.test(key));
+    const known = Object.entries(published).sort(([, a], [, b]) => (b.version || '').localeCompare(a.version || '', undefined, { numeric: true })).find(([key]) => /^launcher\/[a-f0-9]{64}\/launcherSetup\.exe$/.test(key));
     if (known) launcher = { key: known[0], bytes: known[1].bytes, sha256: known[1].sha256, version: known[1].version };
   }
   await mkdir(resolve(root, 'dist/data'), { recursive: true });

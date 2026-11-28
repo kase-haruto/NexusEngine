@@ -83,7 +83,10 @@ public:
         if(!state->has_value()) return {};
         const auto code = **state; process.reset();
         status = State::CompileError;
-        if(code != 0) return std::unexpected(Error(ErrorCategory::Framework, 235, "GameScripts compilation failed; running assembly retained. Log: " + ProjectJson::Utf8(log)));
+        if(code != 0) {
+            return std::unexpected(Error(ErrorCategory::Framework, 235,
+                "GameScripts compilation failed; running assembly retained. Log: " + ProjectJson::Utf8(log) + Process::FailureOutput(log)));
+        }
         if(beforePlay) {
             // 成功した候補だけでPlayを開始する。失敗したソースで旧DLLを起動しない。
             auto prepared = settings;

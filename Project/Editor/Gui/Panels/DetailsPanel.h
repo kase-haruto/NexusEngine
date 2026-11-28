@@ -32,6 +32,7 @@ namespace NexusEngine {
         std::string scriptError_;
         bool showScriptCreation_ = false;
         std::string scriptSearch_; //< Script pickerの表示検索。型やManaged objectは保持しない
+        std::string propertySearch_;
 	};
 
 } // namespace NexusEngine

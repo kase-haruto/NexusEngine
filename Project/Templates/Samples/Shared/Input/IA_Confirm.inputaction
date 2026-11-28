@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "Confirm",
+  "type": 0,
+  "consumeInput": true,
+  "modifiers": [],
+  "trigger": {
+    "kind": 1,
+    "threshold": 0.2,
+    "seconds": 0.5,
+    "chord": ""
+  }
+}

@@ -712,9 +712,9 @@ void ColliderWireframeOperations() {
 }
 }
 
-#include "InputMapTests.inl"
+#include "InputConfigurationTests.inl"
 void RunGameServicesTests() {
-    InputMapOperations();
+    InputConfigurationOperations();
     ColliderWireframeOperations();
     TimeAndReferenceOperations();
     CollisionLayerOperations();

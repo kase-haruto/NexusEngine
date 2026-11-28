@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|x64">
@@ -267,7 +267,8 @@ xcopy /E /I /Y "$(ProjectDir)Resources" "$(OutDir)Resources"</Command>
     <ClCompile Include="Runtime\Scene\TransformSystem.cpp" />
     <ClCompile Include="Runtime\Scene\TransformUpdateSystem.cpp" />
     <ClCompile Include="Runtime\Level\Level.cpp" />
-    <ClCompile Include="Runtime\Input\InputMap.cpp" />
+    <ClCompile Include="Runtime\Input\InputConfiguration.cpp" />
+    <ClCompile Include="Runtime\Input\InputAssets.cpp" />
     <ClCompile Include="Runtime\Level\LevelSerializer.cpp" />
     <ClCompile Include="Runtime\Rendering\RenderSceneExtractor.cpp" />
     <ClCompile Include="Editor\ImGui\ImGuiRenderer.cpp" />
@@ -647,7 +648,7 @@ xcopy /E /I /Y "$(ProjectDir)Resources" "$(OutDir)Resources"</Command>
 <ItemGroup>
     <ClCompile Include="Editor\Gui\ReflectedPropertyEditor.cpp" />
     <ClCompile Include="Editor\Services\CollisionLayerEditor.cpp" />
-    <ClCompile Include="Editor\Gui\Panels\InputMapPanel.cpp" />
+    <ClCompile Include="Editor\Gui\Panels\InputConfigurationPanel.cpp" />
     <ClCompile Include="Editor\Gui\Properties\PropertyCategoryRegistry.cpp" />
     <ClCompile Include="Editor\Gui\Properties\PropertyPages.cpp" />
     <ClCompile Include="Editor\Gui\Properties\MaterialPage.cpp" />

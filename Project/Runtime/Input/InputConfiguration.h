@@ -6,8 +6,11 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <memory>
 
 namespace NexusEngine {
+struct EnhancedInputDefinition;
+class EnhancedInputRuntime;
 /** 操作の値型。Buttonでも閾値を越えるアナログ入力を割り当てられる。 */
 enum class InputActionType : uint32_t { Button, Axis1D, Axis2D };
 enum class InputBindingSource : uint32_t {
@@ -21,35 +24,30 @@ struct InputBinding {
     std::array<float, 2> scale {1, 0};
     friend bool operator==(const InputBinding&, const InputBinding&) = default;
 };
-struct InputAction {
-    std::string name;
-    std::string context = "Gameplay"; //< 空文字は全Contextで有効
-    InputActionType type = InputActionType::Button;
-    float deadZone = .2f;
-    std::vector<InputBinding> bindings;
-    friend bool operator==(const InputAction&, const InputAction&) = default;
-};
 /** Project共通の定義。デバイス状態やWorldへの参照を保存しない。 */
-struct InputMap {
-    std::vector<InputAction> actions;
+struct InputConfiguration {
+    std::shared_ptr<const EnhancedInputDefinition> enhanced;
     bool IsValid() const noexcept;
-    static InputMap Defaults();
-    static Result<InputMap> Load(const std::filesystem::path& file);
+    static InputConfiguration Defaults();
+    static Result<InputConfiguration> Load(const std::filesystem::path& file, const std::filesystem::path& assets = {});
     Result<void> Save(const std::filesystem::path& file) const;
-    friend bool operator==(const InputMap&, const InputMap&) = default;
+    friend bool operator==(const InputConfiguration&, const InputConfiguration&) = default;
 };
 /** Levelごとの評価状態。1回のframe採取から全言語が同じ非消費snapshotを読む。 */
-class InputMapRuntime {
+class InputConfigurationRuntime {
 public:
-    InputMapRuntime();
-    void Configure(InputMap map);
+    InputConfigurationRuntime();
+    ~InputConfigurationRuntime();
+    void Configure(InputConfiguration map);
     void Advance(const InputFrame& input) noexcept;
-    bool RequestContext(std::string_view context) noexcept;
+    bool AddContext(std::string_view context, int32_t priority) noexcept;
+    bool RemoveContext(std::string_view context) noexcept;
+    void ClearContexts() noexcept;
+    const NexusEnhancedInputFrameV1& EnhancedFrame() const noexcept;
     const NexusInputActionsFrameV1& Frame() const noexcept;
-    const InputMap& Map() const noexcept;
+    const InputConfiguration& Map() const noexcept;
 private:
-    InputMap map_;
-    NexusInputActionsFrameV1 frame_ {};
-    std::array<char, 64> context_ {}, pendingContext_ {};
+    InputConfiguration map_;
+    std::unique_ptr<EnhancedInputRuntime> enhanced_;
 };
 }

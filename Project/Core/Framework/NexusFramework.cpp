@@ -279,7 +279,12 @@ namespace NexusEngine {
 	}
 
 	Result<void> NexusFramework::Update() {
-        if(updateClient_) updateClient_->SetFrameInput(window_.ConsumeInput());
+        if(updateClient_) {
+            // 時間を入力採取へ付与し、Hold/Tapを描画・Script数から独立させる。
+            auto input = window_.ConsumeInput();
+            input.deltaSeconds = deltaTime_;
+            updateClient_->SetFrameInput(input);
+        }
 		return updateClient_ != nullptr ? updateClient_->Update(deltaTime_) : Result<void> {};
 	}
 

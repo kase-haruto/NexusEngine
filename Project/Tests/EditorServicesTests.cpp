@@ -1,4 +1,4 @@
-﻿#include "Editor/Services/EditorDocumentService.h"
+#include "Editor/Services/EditorDocumentService.h"
 #include "Editor/Services/SceneEditService.h"
 #include "Editor/Services/SourceFileActions.h"
 #include "Editor/Services/EditorCommandRegistry.h"
@@ -1257,7 +1257,8 @@ void ColliderViewportTests() {
 }
 
 #include "DetailsCategoryTests.inl"
-#include "InputMapPanelTests.inl"
+#include "InputConfigurationPanelTests.inl"
+#include "OutputLogTests.inl"
 #include "ContentSourceCreationTests.inl"
 #include "ComponentBrowserTests.inl"
 #include "ComponentRemovalTests.inl"
@@ -1277,7 +1278,7 @@ void AxisWidgetInteraction() {
     unsigned char* pixels; int width, height;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height); io.Fonts->SetTexID(1);
     UI::ApplyEditorStyle();
-    for(float fieldWidth : {360.0f, 95.0f}) {
+    for(float fieldWidth : {360.0f, 180.0f, 95.0f}) {
         std::array<float,3> values{1,2,3};
         UI::ItemOptions options; options.id = UI::ItemId::FromString("axis-test"); options.size.x = fieldWidth;
         bool enabled = true;
@@ -1288,6 +1289,13 @@ void AxisWidgetInteraction() {
             ImGui::Begin("Axis test", nullptr, ImGuiWindowFlags_NoSavedSettings);
             origin = ImGui::GetCursorScreenPos(); options.enabled = enabled;
             auto result = UI::PropertyVector(options, values, 0.1f);
+            // 以前は縦になった中間幅でも1行を保ち、極端に狭い幅だけ縦へ切り替える。
+            const bool horizontal = fieldWidth >= ImGui::GetFontSize() * 3.f * 3.6f;
+            if (horizontal) {
+                assert(ImGui::GetItemRectSize().y <= ImGui::GetFrameHeight() + 1.f);
+            } else {
+                assert(ImGui::GetItemRectSize().y > ImGui::GetFrameHeight() * 2.f);
+            }
             ImGui::End(); ImGui::Render(); return result;
         };
         frame({-100,-100}, false); frame({-100,-100}, false);
@@ -1354,11 +1362,33 @@ void RunGameRuntimeTests();
 void RunReflectedComponentTests();
 namespace NexusEngine::Tests { void RunAnimationStudioTests(); void RunNodeEditorTests(); void RunCurveDocumentTests(); }
 #include "ContentBrowserTests.inl"
+#include "InspectorClipboardTests.inl"
+#include "PropertyWidgetTests.inl"
+#include "ViewportInteractionTests.inl"
 namespace NexusEngine::Tests { void RunContentBrowserExtendedTests(); }
-int main() {
+int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    if (argc == 2 && std::string_view(argv[1]) == "--viewport-interactions") {
+        ViewportPickingAndValidation();
+        ViewportInteractionTests();
+        ViewportSceneGuidesTests();
+        OutlinerRowScopeTests();
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--details-widgets") {
+        AxisWidgetInteraction();
+        BoolWidgetInteraction();
+        PropertyWidgetPreview();
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--details-content-actions") {
+        InspectorClipboardTests();
+        ContentBrowserServiceTests();
+        return 0;
+    }
+    InspectorClipboardTests();
     try {
         std::cerr << "Running RunCurveDocumentTests\n" << std::flush;
         NexusEngine::Tests::RunCurveDocumentTests();
@@ -1392,7 +1422,8 @@ int main() {
     PrimitiveShapeTests();
     StartupPathTests();
     DetailsCategoryIntegration();
-    InputMapPanelIntegration();
+    InputConfigurationPanelIntegration();
+    OutputLogSearchAndCopy();
     ContentSourceCreationIntegration();
     ComponentBrowserIntegration();
     ComponentRemovalTransactions();

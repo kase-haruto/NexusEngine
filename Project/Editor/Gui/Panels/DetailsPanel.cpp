@@ -1,4 +1,5 @@
 #include "DetailsPanel.h"
+#include "Editor/Gui/Icons/EditorIcons.h"
 #include "Editor/Gui/ContentBrowser/ContentAssetInspector.h"
 #include "Editor/Gui/ComponentBrowser/RemoveComponentMenu.h"
 #include "Editor/Core/EditorSession.h"
@@ -31,7 +32,10 @@ DetailsPanel::DetailsPanel(const PropertyCategoryRegistry& registry, EditorSetti
 ////////////////////////////////////////////////////////////////////////////////////////////
 // 名前とComponent追加を常時表示し、設定項目は登録済みカテゴリへ委譲する。
 ////////////////////////////////////////////////////////////////////////////////////////////
-void DetailsPanel::Draw(const EditorContext& context) {
+void DetailsPanel::Draw(const EditorContext& inputContext) {
+    // FilterはこのInspectorだけに適用し、他Panelの同じReflection描画へ漏らさない。
+    auto context = inputContext;
+    context.propertyFilter = propertySearch_;
     if (UI::DrawContentAssetInspector(context)) {
         return;
     }
@@ -41,6 +45,84 @@ void DetailsPanel::Draw(const EditorContext& context) {
     if(!entity.IsAlive()) {
         componentBrowser_.Draw(context);
         categories_.Draw(context);
+        return;
+    }
+    const auto componentActions = [&] {
+        for (const auto& [typeId, type] : context.types.Types()) {
+            if (!type.contains || !type.contains(entity) || type.properties.empty() || typeId == "Script") {
+                continue;
+            }
+            const auto instances = type.instances ? type.instances(entity) : std::vector<PersistentId>{{}};
+            for (size_t index = 0; index < instances.size(); ++index) {
+                const auto key = typeId + ":" + std::to_string(index);
+                ImGui::PushID(key.c_str());
+                UI::EditorInlineIcon(type.editor.icon.empty() ? "component.Default" : type.editor.icon);
+                auto name = context.text.Text(type.editor.displayName.empty() ? type.labelKey : type.editor.displayName);
+                if (type.instances) {
+                    name += " #" + std::to_string(index + 1);
+                }
+                if (ImGui::BeginMenu(name.c_str())) {
+                    DrawComponentValueActions(context, typeId, instances[index]);
+                    ImGui::EndMenu();
+                }
+                ImGui::PopID();
+            }
+        }
+    };
+    if (UI::IconButton("viewport.cameraTools", context.text.Label("viewport.focus", "DetailsFocus").c_str(),
+                        context.commands.CanExecute("viewport.focus"))) {
+        context.commands.Execute("viewport.focus");
+    }
+    ImGui::SameLine();
+    if (UI::IconButton("component.Default", context.text.Label("details.componentActions", "ComponentActions").c_str())) {
+        ImGui::OpenPopup("ComponentValueActions");
+    }
+    if (ImGui::BeginPopup("ComponentValueActions")) {
+        componentActions();
+        ImGui::EndPopup();
+    }
+    ImGui::SameLine();
+    if (UI::IconButton("add", context.text.Label("edit.addComponent", "DetailsAdd").c_str(), !context.session.IsPlaying())) {
+        componentBrowser_.Open(context);
+    }
+    if (componentBrowser_.Draw(context)) {
+        return;
+    }
+    UI::SearchBar("DetailsPropertySearch", propertySearch_, context.text.Text("details.search").c_str(),
+                  std::max(40.f, ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeightWithSpacing()));
+    ImGui::SameLine();
+    if (UI::IconButton("delete", context.text.Label("details.clearSearch", "ClearPropertySearch").c_str(), !propertySearch_.empty())) {
+        propertySearch_.clear();
+    }
+    context.propertyFilter = propertySearch_;
+    if (!propertySearch_.empty()) {
+        // 検索時はカテゴリを横断して公開Propertyだけを描き、専門ページの操作ボタンは混ぜない。
+        size_t matches = 0;
+        for (const auto& [typeId, type] : context.types.Types()) {
+            if (!type.contains || !type.contains(entity)) {
+                continue;
+            }
+            if (std::ranges::none_of(type.properties, [&](const auto& property) { return MatchesPropertyFilter(context, typeId, property); })) {
+                continue;
+            }
+            UI::EditorInlineIcon(type.editor.icon.empty() ? "component.Default" : type.editor.icon);
+            ImGui::TextUnformatted(context.text.Text(type.editor.displayName.empty() ? type.labelKey : type.editor.displayName).c_str());
+            const auto instances = type.instances ? type.instances(entity) : std::vector<PersistentId>{{}};
+            for (size_t index = 0; index < instances.size(); ++index) {
+                ImGui::PushID(static_cast<int>(index));
+                for (const auto& property : type.properties) {
+                    if (MatchesPropertyFilter(context, typeId, property)) {
+                        DrawReflectedProperty(context, typeId, property.id, false, instances[index]);
+                        ++matches;
+                    }
+                }
+                ImGui::PopID();
+            }
+            ImGui::Separator();
+        }
+        if (matches == 0) {
+            ImGui::TextDisabled("%s", context.text.Text("details.noMatches").c_str());
+        }
         return;
     }
     if(context.selection.All().size() > 1) ImGui::TextUnformatted(context.text.Text("selection.multiple").c_str());
@@ -70,7 +152,7 @@ void DetailsPanel::Draw(const EditorContext& context) {
             }
             if(showScriptCreation_) {
                 ImGui::InputText(context.text.Text("source.create.name").c_str(), newScriptName_.data(), newScriptName_.size());
-                if(ImGui::Button(context.text.Text("script.createAttach").c_str())) {
+                if(UI::IconTextButton("add", context.text.Text("script.createAttach").c_str())) {
                     auto modules = context.sourceCreation->Modules(false);
                     if(!modules) {
                         scriptError_ = modules.error().GetMessageText();
@@ -103,6 +185,7 @@ void DetailsPanel::Draw(const EditorContext& context) {
                display.find(scriptSearch_) == std::string::npos) {
                 continue;
             }
+            UI::EditorInlineIcon(type.editor.icon.empty() ? "component.Script" : type.editor.icon);
             if(ImGui::Selectable((display + "###" + typeId).c_str(), type.contains(entity))) {
                 attach = typeId;
                 independentAttach = true;
@@ -126,7 +209,7 @@ void DetailsPanel::Draw(const EditorContext& context) {
     }
     if(pendingScript && context.sourceCreation && context.sourceCreation->Available()) {
         ImGui::BeginDisabled(!context.sourceCreation->CanCreate());
-        if(ImGui::Button(context.text.Text("script.build").c_str())) {
+        if(UI::IconTextButton("refresh", context.text.Text("script.build").c_str())) {
             context.commands.Execute("project.buildGeneratedScript");
         }
         ImGui::EndDisabled();
@@ -143,14 +226,16 @@ void DetailsPanel::Draw(const EditorContext& context) {
             const auto slotKey = std::to_string(slot.high) + ":" + std::to_string(slot.low);
             ImGui::PushID(slotKey.c_str());
             const auto label = display + (slots.size() > 1 ? " #" + std::to_string(slotIndex + 1) : "");
+            UI::EditorInlineIcon(type.editor.icon.empty() ? "component.Script" : type.editor.icon);
             ImGui::TextWrapped("%s", label.c_str());
             ImGui::SetItemTooltip("%s", fullName.c_str());
+            DrawComponentContextMenu(context, typeId, slot);
 
             // 名前を別行に置き、狭いDetailsでも操作ボタンの幅を確保する。
             const auto rowWidth = ImGui::GetContentRegionAvail().x;
             const auto detachLabel = context.text.Text("script.detach");
             ImGui::BeginDisabled(context.session.IsPlaying());
-            if(ImGui::SmallButton(detachLabel.c_str())) {
+            if(UI::IconTextButton("delete", detachLabel.c_str())) {
                 detachType = typeId;
                 detachInstance = slot;
             }
@@ -165,11 +250,11 @@ void DetailsPanel::Draw(const EditorContext& context) {
                     const auto openLabel = context.text.Text("script.open");
                     const auto& style = ImGui::GetStyle();
                     const auto buttonsWidth = ImGui::CalcTextSize(detachLabel.c_str()).x +
-                        ImGui::CalcTextSize(openLabel.c_str()).x + style.FramePadding.x * 4 + style.ItemSpacing.x;
+                        ImGui::CalcTextSize(openLabel.c_str()).x + style.FramePadding.x * 4 + style.ItemSpacing.x + (ImGui::GetFontSize() + style.ItemInnerSpacing.x) * 2;
                     if(buttonsWidth <= rowWidth) {
                         ImGui::SameLine();
                     }
-                    if(ImGui::SmallButton(openLabel.c_str())) {
+                    if(UI::IconTextButton("code_editor", openLabel.c_str())) {
                         if(const auto opened = SourceCodeEditor::OpenFile(resolved); !opened) {
                             NEXUS_LOG_ERROR("Details", opened.error().GetMessageText());
                         }
@@ -182,18 +267,13 @@ void DetailsPanel::Draw(const EditorContext& context) {
         ImGui::PopID();
     }
     ImGui::BeginDisabled(!hasScript || context.session.IsPlaying());
-    if(ImGui::Button(context.text.Label("script.detachAll", "DetachScript").c_str())) detach = true;
+    if(UI::IconTextButton("delete", context.text.Label("script.detachAll", "DetachScript").c_str())) detach = true;
     ImGui::EndDisabled();
     ImGui::BeginDisabled(context.session.IsPlaying());
-    if(ImGui::Button(context.text.Label("edit.addComponent", "AddComponentButton").c_str())) {
+    if(UI::IconTextButton("add", context.text.Label("edit.addComponent", "AddComponentButton").c_str())) {
         componentBrowser_.Open(context);
     }
     ImGui::EndDisabled();
-    if(componentBrowser_.Draw(context)) {
-        // 既存追加サービスはSceneを交換するため、このframeのEntity参照を使い終える。
-        ImGui::PopID();
-        return;
-    }
     ImGui::Separator();
     if(DrawRemoveComponentMenu(context)) {
         // 解除もWorldを交換するため、このframeでは古いEntityを参照しない。

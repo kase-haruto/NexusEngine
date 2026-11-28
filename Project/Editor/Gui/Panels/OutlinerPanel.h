@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IEditorPanel.h"
+#include "Editor/Gui/ComponentBrowser/AddComponentWindow.h"
 #include <string>
 #include <vector>
 #include "Runtime/Scene/EntityId.h"
@@ -41,9 +42,13 @@ namespace NexusEngine {
 			std::string name, key; //< 表示名と安定ImGui ID
 			std::vector<size_t> children; //< snapshot内の子行index
 			bool open = false; //< 展開状態
+			struct Component {
+				std::string icon, label, type; //< 登録情報の値だけを保持し、Moduleの参照を残さない
+			};
+			std::vector<Component> components;
 		};
 		struct Visible { size_t row, depth; };
-		void Rebuild(Level& level);
+		void Rebuild(Level& level, const TypeRegistry& types);
 		void RebuildVisible();
 		std::vector<Row> rows_; //< 変更時だけ再構築する階層snapshot
 		std::vector<size_t> roots_; //< root行
@@ -53,6 +58,11 @@ namespace NexusEngine {
 		bool visibleDirty_ = true; //< 展開・検索の変更
 		PersistentId anchor_; //< Shift範囲選択の起点
 		size_t builds_ = 0; //< 計測・診断用
+		uint64_t typeGeneration_ = 0; //< Metadataの差替えでもアイコンsnapshotを失効する
+		AddComponentWindow componentBrowser_; //< Detailsと共通の追加UI・transactionを使う
+		PersistentId renameTarget_;
+		std::array<char, 4096> renameBuffer_{};
+		size_t renameGeneration_ = 0; //< Level交換後の同じIDへ名前変更を適用しない
 	};
 
 } // namespace NexusEngine

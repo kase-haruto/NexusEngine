@@ -1,4 +1,4 @@
-giMode "Off"
+giMode "DDGI"
 gizmo "true"
 grid "true"
 viewport "true"

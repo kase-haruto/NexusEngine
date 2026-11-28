@@ -823,6 +823,7 @@ namespace NexusEngine {
                 input = workspace_->Viewport().GameInput(input);
             for (size_t slot = 0; slot < input.gamepads.size(); ++slot)
                 input.gamepads[slot].Gate(previous.gamepads[slot], accepts);
+            input.deltaSeconds = deltaTime;
             session_.SetFrameInput(input);
             if (session_.IsPlaying() && !editPose_)
                 editPose_ = modelPose_;

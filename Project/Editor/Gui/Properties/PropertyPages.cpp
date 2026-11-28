@@ -25,18 +25,31 @@ void DrawType(const EditorContext& context, const char* id, std::initializer_lis
             const auto key=std::string(id)+":"+std::to_string(slot.high)+":"+std::to_string(slot.low);
             const auto label=context.text.Text(type->labelKey)+" #"+std::to_string(index+1)+"##"+key;
             ImGui::PushID(key.c_str());
-            UI::EditorInlineIcon(UI::EditorComponentIconKey(id));
-            if(ImGui::CollapsingHeader(label.c_str(),ImGuiTreeNodeFlags_DefaultOpen))
-                for(const auto& property:type->properties)
-                    if(std::ranges::find(excluded,property.id)==excluded.end()) DrawReflectedProperty(context,id,property.id,false,slot);
+            UI::EditorInlineIcon(type->editor.icon.empty() ? "component.Default" : type->editor.icon);
+            const bool open = ImGui::CollapsingHeader(label.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+            DrawComponentContextMenu(context, id, slot);
+            if (open) {
+                for (const auto& property : type->properties) {
+                    if (std::ranges::find(excluded, property.id) == excluded.end()) {
+                        DrawReflectedProperty(context, id, property.id, false, slot);
+                    }
+                }
+            }
             ImGui::PopID();
         }
         return;
     }
-    UI::EditorInlineIcon(UI::EditorComponentIconKey(id));
-    if(ImGui::CollapsingHeader(context.text.Label(type->labelKey, id).c_str(), ImGuiTreeNodeFlags_DefaultOpen))
-        for(const auto& property : type->properties)
-            if(std::ranges::find(excluded, property.id) == excluded.end()) DrawReflectedProperty(context, id, property.id);
+    // Engine/Game/Pluginで同じMetadataを使用し、具体型をここで判定しない。
+    UI::EditorInlineIcon(type->editor.icon.empty() ? "component.Default" : type->editor.icon);
+    const bool open = ImGui::CollapsingHeader(context.text.Label(type->labelKey, id).c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+    DrawComponentContextMenu(context, id);
+    if (open) {
+        for (const auto& property : type->properties) {
+            if (std::ranges::find(excluded, property.id) == excluded.end()) {
+                DrawReflectedProperty(context, id, property.id);
+            }
+        }
+    }
 }
 // 名前は共通ヘッダが担当する。専用カテゴリのない型はReflectionから自動的に拾う。
 bool IsOtherType(const EditorContext& context, const PropertyCategoryRegistry& registry, const std::string& id, const TypeDescriptor& type) {

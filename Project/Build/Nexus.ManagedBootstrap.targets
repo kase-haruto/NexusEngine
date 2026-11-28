@@ -16,7 +16,7 @@
     <Error Condition="'$(NexusManagedRuntime)'!='Mono' and ('$(NexusDotNetHostPackDir)'=='' or !Exists('$(NexusDotNetHostPackDir)\nethost.dll'))" Text="Set NexusDotNetHostPackDir or NEXUS_DOTNET_HOST_PACK_DIR to the official .NET 10 win-x64 host pack native directory containing nethost.dll." />
     <Error Condition="'$(NexusManagedRuntime)'=='Mono' and !Exists('$(NexusMonoRoot)/bin/mono-2.0-sgen.dll')" Text="Set NexusMonoRoot or NEXUS_MONO_ROOT to the official Mono x64 SDK root." />
     <!-- 中間生成物をGameのIntermediateへ限定し、Engine SourceやInstalled SDKをBuild時に書き換えない。 -->
-    <Exec Command="dotnet build &quot;$(NexusEngineRoot)\Managed\Nexus.Managed.Bootstrap\Nexus.Managed.Bootstrap.csproj&quot; $(NexusManagedBuildArguments) $(NexusManagedFrameworkArguments) --configuration &quot;$(Configuration)&quot; --output &quot;$(OutDir)Managed/.&quot; -p:NexusManagedIntermediateRoot=&quot;$(IntDir)ManagedAssemblies/&quot;" />
+    <Exec StdOutEncoding="utf-8" StdErrEncoding="utf-8" Command="dotnet build &quot;$(NexusEngineRoot)\Managed\Nexus.Managed.Bootstrap\Nexus.Managed.Bootstrap.csproj&quot; $(NexusManagedBuildArguments) $(NexusManagedFrameworkArguments) --configuration &quot;$(Configuration)&quot; --output &quot;$(OutDir)Managed/.&quot; -p:NexusManagedIntermediateRoot=&quot;$(IntDir)ManagedAssemblies/&quot;" />
     <Copy Condition="'$(NexusManagedRuntime)'!='Mono'" SourceFiles="$(NexusDotNetHostPackDir)\nethost.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Exec Condition="'$(NexusManagedRuntime)'=='Mono'" Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(NexusEngineRoot)/Tools/Project/Deploy-MonoRuntime.ps1&quot; -MonoRoot &quot;$(NexusMonoRoot)&quot; -OutputDirectory &quot;$(OutDir)Mono&quot;" />
   </Target>
