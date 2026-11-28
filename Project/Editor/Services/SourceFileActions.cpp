@@ -4,6 +4,7 @@
 #include "Runtime/Project/ProjectJson.h"
 #include "Foundation/Utility/String/ConvertString.h"
 #include <algorithm>
+#include <cstring>
 #include <cwctype>
 #include <cwchar>
 #include <regex>
@@ -92,13 +93,33 @@ Result<std::vector<SourceCreationModule>> SourceCreationService::Modules(bool cp
             result.push_back({module.id, project->Root() / ProjectJson::Path(module.path), cpp});
         }
     }
+    if(result.empty()) {
+        // 既存の登録名とフォルダーを避け、確定時にも同じ候補を再検証する。
+        const std::string base = cpp ? "NativeGameplay" : "ManagedGameplay";
+        for(size_t suffix = 0; ; ++suffix) {
+            const auto id = suffix == 0 ? base : base + std::to_string(suffix);
+            const auto directory = project->Source() / id;
+            const auto collision = std::ranges::any_of(project->Descriptor().modules, [&](const auto& module) {
+                return _stricmp(module.id.c_str(), id.c_str()) == 0;
+            });
+            std::error_code error;
+            const bool exists = std::filesystem::exists(directory, error);
+            if(error) {
+                return std::unexpected(Error(ErrorCategory::Resource, 281, "Cannot inspect the source directory."));
+            }
+            if(!collision && !exists) {
+                result.push_back({id, directory, cpp, true});
+                break;
+            }
+        }
+    }
     return result;
 }
 Result<void> SourceCreationService::Create(const SourceCreationModule& selected, std::string_view name) {
     return Create(selected, name, SourceCreationOptions{});
 }
 Result<void> SourceCreationService::Create(const SourceCreationModule &selected, std::string_view name,
-                                           const SourceCreationOptions &options) {
+                                           const SourceCreationOptions &options, SourceCreationTarget attachment) {
     if(!CanCreate()) {
         return std::unexpected(Error(ErrorCategory::Resource, 281, "Stop Play and wait for the current project operation."));
     }
@@ -118,7 +139,8 @@ Result<void> SourceCreationService::Create(const SourceCreationModule &selected,
         return std::unexpected(modules.error());
     }
     const auto found = std::ranges::find_if(*modules, [&](const auto& module) {
-        return module.id == selected.id && module.directory == selected.directory;
+        return module.id == selected.id && module.directory == selected.directory &&
+               module.createModule == selected.createModule;
     });
     if(found == modules->end()) {
         return std::unexpected(Error(ErrorCategory::Resource, 281, "The selected module changed. Reopen the creation dialog."));
@@ -159,7 +181,7 @@ Result<void> SourceCreationService::Create(const SourceCreationModule &selected,
     }
     SourceCreationRequest request{
         found->id, className, found->cpp,
-        *target / (className + primaryExtension), options};
+        *target / (className + primaryExtension), options, found->createModule, std::move(attachment)};
     auto started = create_(request);
     if(started) {
         error_.clear();

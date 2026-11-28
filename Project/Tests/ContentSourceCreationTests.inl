@@ -39,6 +39,27 @@ void ContentSourceCreationIntegration() {
     stale.directory = project->Assets();
     assert(!creation.Create(stale, "Stale"));
     Fixture f;
+    // 未コンパイルの型IDを保存し、コンポーネント追加をUndo/Redoできる。
+    {
+        Fixture script;
+        assert(script.edits.Create("Sky"));
+        const std::array ids{script.session.GetSelection()};
+        constexpr auto type = "Scripts.behaviours.FirstScript";
+        assert(script.edits.AttachGeneratedScript(type, ids));
+        const auto check = [&] {
+            auto entity = script.session.GetLevel()->FindEntity(ids.front());
+            const auto* component = entity.GetComponent<ScriptComponent>();
+            return component && component->scriptType == type;
+        };
+        assert(check());
+        assert(!script.edits.AttachGeneratedScript(type, ids));
+        assert(script.properties.Undo() && !check());
+        assert(script.properties.Redo() && check());
+        const auto output = project->Root() / "PendingScript.level";
+        assert(script.documents.Save(output));
+        assert(script.session.Open(output));
+        assert(check());
+    }
     AssetCatalog assets(project->Assets()), sources(project->Source());
     std::filesystem::path opened;
     ContentBrowserPanel browser(assets, [&](const auto& file) {

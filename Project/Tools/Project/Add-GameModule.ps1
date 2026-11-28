@@ -44,8 +44,20 @@ $source=$project.paths.source+'/'+$ModuleId
 $moduleRoot=Within $source
 if(Test-Path -LiteralPath $moduleRoot) { throw 'New Module directory must not exist.' }
 $config=Within ($project.paths.config+'/BuildTargets.json')
-if(-not [IO.File]::Exists($config)) { throw 'Generate a Project host before adding Modules.' }
-$targets=(Read-Original $config) | ConvertFrom-Json
+$existingTargets=Read-Original $config
+$createHost=$null -eq $existingTargets
+if($createHost -and @($project.modules | Where-Object { $_ }).Count) {
+ throw 'Existing Modules require their original BuildTargets.json.'
+}
+$targets=if($createHost) {
+ [pscustomobject]@{
+  schemaVersion=1
+  runtimeProject='GameRuntime.vcxproj'
+  editorProject='GameEditor.vcxproj'
+  runtimeExecutable='Build/Bin/x64/{configuration}/GameRuntime.exe'
+  editorExecutable='Build/Bin/x64/{configuration}/GameEditor.exe'
+ }
+} else { $existingTargets | ConvertFrom-Json }
 $oldManaged=@($project.modules | Where-Object { $_.language -ceq 'CSharp' })
 if($Language -ceq 'CSharp' -and -not $oldManaged.Count) { $targets | Add-Member -Force NoteProperty managedRuntime 'Mono' }
 $oldNative=@($project.modules | Where-Object { $_.language -ceq 'Cpp' })
@@ -128,7 +140,21 @@ if($Language -ceq 'CSharp' -or $oldManaged.Count) {
  }
 }
 foreach($hostName in @($targets.runtimeProject,$targets.editorProject)) {
- $file=Within $hostName; [xml]$xml=Read-Original $file; $ns=$xml.DocumentElement.NamespaceURI
+ $file=Within $hostName
+ if($createHost) {
+  # レベル専用プロジェクトへ、最初のModuleと同じ取引で共通Hostを追加する。
+  $null=Read-Original $file
+  if($null -ne $before[$file]) { throw "Existing Host project without BuildTargets.json: $hostName" }
+  $hostTemplate=[IO.File]::ReadAllText((Join-Path $templates ('ManagedBootstrap/'+$hostName+'.in')))
+  $hostTemplate=$hostTemplate.Replace('@EDITOR_GUID@',[guid]::NewGuid().ToString()).Replace('@PROJECT_GUID@',$project.projectId)
+  $hostTemplate=$hostTemplate.Replace('@SOURCE@',(Xml $project.paths.source.Replace('/','\')))
+  $hostTemplate=$hostTemplate.Replace('@PROJECT_FILE@',(Xml ([IO.Path]::GetFileName($ProjectFile))))
+  [xml]$xml=$hostTemplate.Replace('@ENGINE_ASSOCIATION@',$project.engine.association)
+  foreach($reference in @($xml.SelectNodes('//*[local-name()="ProjectReference"]'))) {
+   [void]$reference.ParentNode.RemoveChild($reference)
+  }
+ } else { [xml]$xml=Read-Original $file }
+ $ns=$xml.DocumentElement.NamespaceURI
  $imports=@($xml.SelectNodes('//*[local-name()="Import"]') | Where-Object { (Is-Unconditional $_) -and $_.GetAttribute('Project').Replace('/','\') -ieq '$(NexusEngineRoot)\Build\Nexus.GameDeployment.targets' })
  if(-not $imports.Count) { $node=$xml.CreateElement('Import',$ns); $node.SetAttribute('Project','$(NexusEngineRoot)\Build\Nexus.GameDeployment.targets'); [void]$xml.DocumentElement.AppendChild($node) }
  $group=$xml.CreateElement('ItemGroup',$ns)
@@ -147,6 +173,10 @@ foreach($hostName in @($targets.runtimeProject,$targets.editorProject)) {
  }
  [void]$xml.DocumentElement.AppendChild($group); Plan $hostName $xml.OuterXml
 }
+if($createHost) {
+ $hostTemplate=[IO.File]::ReadAllText((Join-Path $templates 'ManagedGameplay/Host.cpp.in'))
+ Plan ($project.paths.source+'/Host/Main.cpp') $hostTemplate $true
+} else {
 $hostSource=Within ($project.paths.source+'/Host/Main.cpp')
 if(-not [IO.File]::Exists($hostSource)) { $hostSource=Within ($project.paths.source+'/Game/Main.cpp') } # 旧静的Gameのentry pointを保持する。
 if(-not [IO.File]::Exists($hostSource)) { throw 'Cannot safely identify the existing Host source; no files changed.' }
@@ -154,6 +184,7 @@ $hostText=Read-Original $hostSource
 # コメント中の単語や別名ProjectReferenceだけで「接続済み」と判定しない。
 if(-not [regex]::IsMatch($hostText,'(?m)^\s*#\s*include\s*[<"]Core/Hosting/ProjectHost\.inl[>"]')) { throw 'Host source does not use the generated ProjectHost entry point. Integrate ModuleDeployment explicitly; no files changed.' }
 if(-not [regex]::IsMatch($hostText,'(?m)^\s*#\s*define\s+NEXUS_PROJECT_MODULE_MANIFEST\b')) { Plan ($hostSource.Substring($root.Length+1)) ('#define NEXUS_PROJECT_MODULE_MANIFEST 1'+"`r`n"+$hostText) }
+ }
 $propsFile=Within 'Directory.Build.props'
 [xml]$props=if([IO.File]::Exists($propsFile)) { Read-Original $propsFile } else { '<Project />' }
 if(-not $props.SelectSingleNode('//*[local-name()="AssemblySearchPath_UseCandidateAssemblyFiles"]')) {
@@ -177,8 +208,9 @@ if(-not $props.SelectSingleNode('//*[@Label="NexusManagedIntermediate"]')) {
 }
 Plan 'Directory.Build.props' $props.OuterXml
 $solution=Within 'Game.slnx'
-if([IO.File]::Exists($solution)) {
- [xml]$xml=Read-Original $solution
+if($createHost -or [IO.File]::Exists($solution)) {
+ $existingSolution=Read-Original $solution
+ [xml]$xml=if($null -eq $existingSolution) { '<Solution />' } else { $existingSolution }
  $names=@($writes.Keys | Where-Object { [IO.Path]::GetDirectoryName($_) -ieq $root -and [IO.Path]::GetExtension($_) -in @('.csproj','.vcxproj') } | ForEach-Object { [IO.Path]::GetFileName($_) })
  if([IO.File]::Exists((Within 'GameScripts.csproj'))) { $names+='GameScripts.csproj' }
  foreach($name in $names | Sort-Object -Unique) {

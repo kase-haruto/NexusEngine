@@ -24,6 +24,7 @@ public:
     bool AddComponents(std::span<const TypeDescriptor *const> types, std::span<const PersistentId> targets);
     /** \brief 同じ型でも新しい保存instanceを選択Entityへ追加し、既存Undoへ記録する */
     bool AddScriptInstance(const TypeDescriptor& type);
+    bool AttachGeneratedScript(std::string_view type, std::span<const PersistentId> targets);
     /** \brief drop先Entityへ追加する。選択を変更せず、一括変更・Undoを既存transactionへ通す */
     bool AddComponent(const TypeDescriptor& type, std::span<const PersistentId> targets);
     /** \brief DLL値Componentを選択から解除する。値と関連付けを同じUndo transactionで保存する */

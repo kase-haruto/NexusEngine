@@ -8,7 +8,7 @@ function Get-NexusManagedRuntime([object]$Targets) {
 function Get-NexusManagedArguments([string]$Runtime) {
     if($Runtime -ceq 'Mono') {
         # Game側の既存csprojも、Engine APIと同じframeworkへ明示的にtargetする。
-        return @('-p:NexusManagedRuntime=Mono','-p:TargetFramework=net48','-p:LangVersion=latest','-p:GenerateDependencyFile=true')
+        return @('-p:NexusManagedRuntime=Mono','-p:TargetFramework=net48','-p:LangVersion=latest','-p:GenerateDependencyFile=true','-p:DebugType=portable','-p:DebugSymbols=true')
     }
     return @('-p:NexusManagedRuntime=CoreCLR','-p:TargetFramework=net10.0')
 }

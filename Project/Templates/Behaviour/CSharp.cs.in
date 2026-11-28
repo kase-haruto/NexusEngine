@@ -1,14 +1,15 @@
+using Nexus.Managed;
 using System.Numerics;
 
 namespace @NAMESPACE@;
 
 // エディタで関連付けたEntityに対するゲーム処理です。クラス名とファイル名は揃えてください。
 // ScriptTypeのIDは保存済みシーンとの関連付けに使います。名前を変える場合もIDは維持します。
-[global::Nexus.Managed.ScriptTypeAttribute("@TYPE_ID@")]
-public sealed class @CLASS@ : global::Nexus.Managed.ScriptBehaviour
+[ScriptType("@TYPE_ID@")]
+public sealed class @CLASS@ : ScriptBehaviour
 {
     // 状態を保持するフィールドや、エディタで編集するプロパティをここに追加します。
-    // 例: [global::Nexus.Managed.ExposeAttribute(Id = "speed", Label = "Speed")]
+    // 例: [Expose(Id = "speed", Label = "Speed")]
     //     public float Speed { get; set; } = 5.0f;
 
     // この関連付けのインスタンスが作られたときに一度呼ばれます。無効状態でも呼ばれます。
@@ -16,7 +17,7 @@ public sealed class @CLASS@ : global::Nexus.Managed.ScriptBehaviour
     // リロードで新しいインスタンスを作るときにも呼ばれます。
     protected override void OnCreate()
     {
-        // ここに初期化処理を書きます。
+        // ここに初期化処理を書きます。例: Debug.Log("開始しました");
     }
 
     // OnCreateの後、有効になったときに呼ばれます。再び有効にした場合にも呼ばれます。

@@ -1,6 +1,7 @@
 #include "GameInput.hpp"
 #include <cstring>
 #include <cmath>
+#include <algorithm>
 
 namespace NexusGame {
 const NexusInputActionStateV1* ActionFrame::Find(std::string_view name) const noexcept {
@@ -13,6 +14,10 @@ const NexusInputActionStateV1* ActionFrame::Find(std::string_view name) const no
 }
 bool ActionFrame::Contains(std::string_view name) const noexcept {
     return Find(name) != nullptr;
+}
+bool ActionFrame::HasEvent(std::string_view name, NexusInputTriggerEvent event) const noexcept {
+    const auto* state = Find(name);
+    return state && (events_[static_cast<size_t>(state - frame_.actions)] & static_cast<uint32_t>(event)) != 0;
 }
 bool ActionFrame::Down(std::string_view name) const noexcept {
     const auto* state = Find(name);
@@ -46,43 +51,50 @@ NexusGameStatus Input::ReadActions(ActionFrame& output) const noexcept {
         return NEXUS_GAME_INVALID_ARGUMENT;
     }
     NexusInputActionRequestV1 request {};
-    request.operation = 2;
-    NexusInputActionsFrameV1 next {};
+    request.operation = 4;
+    NexusEnhancedInputFrameV1 packet {};
+    auto& next = packet.frame;
     uint32_t length = 0;
     const auto status = api_.invoke(client_, {NEXUS_INPUT_COMMAND, sizeof(NEXUS_INPUT_COMMAND) - 1}, 1, {},
-        {reinterpret_cast<const uint8_t*>(&request), sizeof(request)}, reinterpret_cast<uint8_t*>(&next), sizeof(next), &length);
+        {reinterpret_cast<const uint8_t*>(&request), sizeof(request)}, reinterpret_cast<uint8_t*>(&packet), sizeof(packet), &length);
     if(status != NEXUS_GAME_OK) {
         return status;
     }
-    if(length != sizeof(next) || next.count > NEXUS_INPUT_MAX_ACTIONS || next.focused > 1 ||
+    if(length != sizeof(packet) || next.count > NEXUS_INPUT_MAX_ACTIONS || next.focused > 1 ||
         !std::memchr(next.context, 0, sizeof(next.context))) {
         return NEXUS_GAME_FAILED;
     }
     for(uint32_t index = 0; index < next.count; ++index) {
         const auto& state = next.actions[index];
-        if(!std::memchr(state.name, 0, sizeof(state.name)) || state.kind > 2 ||
+        if(!std::memchr(state.name, 0, sizeof(state.name)) || state.kind > 2 || packet.events[index] > 31 ||
             state.down > 1 || state.pressed > 1 || state.released > 1 ||
             !std::isfinite(state.value[0]) || !std::isfinite(state.value[1])) {
             return NEXUS_GAME_FAILED;
         }
     }
     output.frame_ = next;
+    std::copy(std::begin(packet.events), std::end(packet.events), output.events_.begin());
     return NEXUS_GAME_OK;
 }
-NexusGameStatus Input::SetContext(std::string_view context) const noexcept {
-    if(api_.abiVersion != 1 || api_.structSize != sizeof(api_) || !api_.invoke || !client_ || context.empty() || context.size() > 63) {
+NexusGameStatus Input::ChangeContext(uint32_t operation, std::string_view context, int32_t priority) const noexcept {
+    if(api_.abiVersion != 1 || api_.structSize != sizeof(api_) || !api_.invoke || !client_ || context.size() > 63) {
         return NEXUS_GAME_INVALID_ARGUMENT;
     }
-    NexusInputActionRequestV1 request {};
-    request.operation = 3;
-    for(unsigned char character : context) {
-        if(character <= 32 || character == 127) {
-            return NEXUS_GAME_INVALID_ARGUMENT;
-        }
-    }
+    NexusInputContextRequestV1 request{};
+    request.operation = operation;
+    request.priority = priority;
     std::memcpy(request.context, context.data(), context.size());
     uint32_t length = 0;
     return api_.invoke(client_, {NEXUS_INPUT_COMMAND, sizeof(NEXUS_INPUT_COMMAND) - 1}, 1, {},
         {reinterpret_cast<const uint8_t*>(&request), sizeof(request)}, nullptr, 0, &length);
+}
+NexusGameStatus Input::AddMappingContext(std::string_view context, int32_t priority) const noexcept {
+    return ChangeContext(5, context, priority);
+}
+NexusGameStatus Input::RemoveMappingContext(std::string_view context) const noexcept {
+    return ChangeContext(6, context, 0);
+}
+NexusGameStatus Input::ClearMappingContexts() const noexcept {
+    return ChangeContext(7, {}, 0);
 }
 }

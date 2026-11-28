@@ -4,6 +4,7 @@
 #include "Editor/Services/LocalizationService.h"
 #include "Editor/Services/SceneEditService.h"
 #include "Editor/Services/EditorCommandRegistry.h"
+#include "Editor/Services/PropertyEditService.h"
 #include "Editor/Core/EditorSession.h"
 #include "Runtime/Scene/Components/NameComponent.h"
 #include "Foundation/Utility/String/ConvertString.h"
@@ -12,6 +13,87 @@
 #include "Platform/FileSystem/AtomicFile.h"
 
 namespace NexusEngine {
+bool ContentBrowserPanel::CanCopyFiles() const {
+    if (state_.selection.empty() || state_.selection.size() > 256) {
+        return false;
+    }
+    const auto root = services_->RootFor(state_.selection.front());
+    if (!root || services_->roots[*root].readOnly || services_->roots[*root].source) {
+        return false;
+    }
+    return std::ranges::all_of(state_.selection, [&](const auto& file) {
+        std::error_code error;
+        return services_->RootFor(file) == root && std::filesystem::is_regular_file(file, error) &&
+               !services_->roots[*root].catalog->Types().Classify(file, false).source;
+    });
+}
+bool ContentBrowserPanel::CanPasteFiles(const std::filesystem::path& directory) const {
+    const auto* clipboard = ImGui::GetClipboardText();
+    if (!clipboard || services_->fileClipboardText != clipboard) {
+        return false;
+    }
+    const auto root = services_->RootFor(directory);
+    if (!root || services_->roots[*root].readOnly || services_->roots[*root].source ||
+        services_->fileClipboard.empty() || import_.Busy() || mutation_.Busy() || mutationRequested_) {
+        return false;
+    }
+    return std::ranges::all_of(services_->fileClipboard, [&](const auto& file) {
+        return services_->RootFor(file) == root && (!services_->clipboardCut || file.parent_path() != directory) &&
+               (file.parent_path() == directory || services_->roots[*root].catalog->Types().Classify(file, false).moveAcrossFolders);
+    });
+}
+void ContentBrowserPanel::CopyFiles(bool cut) {
+    if (CanCopyFiles()) {
+        services_->fileClipboard = state_.selection;
+        services_->clipboardCut = cut;
+        services_->fileClipboardText.clear();
+        for (const auto& file : services_->fileClipboard) {
+            if (!services_->fileClipboardText.empty()) {
+                services_->fileClipboardText += '\n';
+            }
+            services_->fileClipboardText += AssetCatalog::Utf8(file);
+        }
+        ImGui::SetClipboardText(services_->fileClipboardText.c_str());
+    }
+}
+void ContentBrowserPanel::PasteFiles(const EditorContext& context, const std::filesystem::path& directory) {
+    if (context.session.IsPlaying() || !CanPasteFiles(directory)) {
+        return;
+    }
+    // 実ファイルの再検証・UUID・参照更新・Undoは既存のtransactionへ委譲する。
+    // 切り取りは貼付け時にだけ移動し、移動計画の確認を取り消せば元fileは残る。
+    if (services_->clipboardCut) {
+        std::vector<std::pair<std::filesystem::path, std::filesystem::path>> moves;
+        for (const auto& file : services_->fileClipboard) {
+            moves.emplace_back(file, directory / file.filename());
+        }
+        RequestMoves(std::move(moves));
+        if (mutationRequested_) {
+            services_->fileClipboard.clear();
+        }
+        return;
+    }
+    const auto root = services_->RootFor(directory);
+    const auto result = ContentFileTransaction::Execute(*services_->roots[*root].catalog, services_->fileClipboard,
+        ContentFileOperation::Duplicate, directory, context.properties.History(), fileRevision_);
+    if (!result) {
+        error_ = result.error().GetMessageText();
+    }
+}
+void ContentBrowserPanel::DrawClipboardActions(const EditorContext& context, const std::filesystem::path& directory) {
+    const bool editable = !context.session.IsPlaying();
+    const bool copy = CanCopyFiles();
+    if (UI::IconMenuItem("copy", context.text.Text("cb.copyFiles").c_str(), false, copy, "Ctrl+C")) {
+        CopyFiles(false);
+    }
+    if (UI::IconMenuItem("edit.cut", context.text.Text("cb.cutFiles").c_str(), false, editable && copy, "Ctrl+X")) {
+        CopyFiles(true);
+    }
+    if (UI::IconMenuItem("edit.paste", context.text.Text("cb.pasteFiles").c_str(), false,
+                         editable && CanPasteFiles(directory), "Ctrl+V")) {
+        PasteFiles(context, directory);
+    }
+}
 void ContentBrowserPanel::RunBatch(const EditorContext &context, ContentFileOperation operation,
                                    const std::filesystem::path &destination) {
     if (context.session.IsPlaying()) {
@@ -72,6 +154,17 @@ void ContentBrowserPanel::DrawEntryActions(const EditorContext &context, const A
     const auto &type = catalog.Types().Find(entry.typeKey);
     DrawCreateMenu(context, entry.directory ? entry.path : entry.path.parent_path());
     const auto entryRoot = services_->RootFor(entry.path);
+    DrawClipboardActions(context, entry.directory ? entry.path : entry.path.parent_path());
+    ImGui::Separator();
+    if (UI::IconMenuItem("folder_open", context.text.Text("cb.showFolder").c_str(), false, entryRoot.has_value())) {
+        state_.search.clear();
+        state_.filters.clear();
+        pendingNavigate_ = ContentLocation{*entryRoot, entry.path.parent_path()};
+    }
+    if (UI::IconMenuItem(type.icon, context.text.Text("cb.filterType").c_str(), false, !entry.directory)) {
+        state_.filters = {type.labelKey};
+        Persist();
+    }
     if (UI::IconMenuItem("info", context.text.Text("cb.inspect").c_str())) {
         services_->Select(state_.selection, context.selection.Revision());
     }
@@ -138,6 +231,7 @@ void ContentBrowserPanel::DrawEntryActions(const EditorContext &context, const A
         }
     }
     if (UI::IconMenuItem("copy_path", context.text.Text("cb.copyPath").c_str())) {
+        services_->fileClipboard.clear();
         std::string paths;
         for (const auto &selected : state_.selection) {
             if (!paths.empty()) {
@@ -148,6 +242,7 @@ void ContentBrowserPanel::DrawEntryActions(const EditorContext &context, const A
         ImGui::SetClipboardText(paths.c_str());
     }
     if (UI::IconMenuItem("copy_path", context.text.Text("cb.copyRelativePath").c_str())) {
+        services_->fileClipboard.clear();
         std::string paths;
         for (const auto &selected : state_.selection) {
             if (!paths.empty()) {
@@ -156,6 +251,23 @@ void ContentBrowserPanel::DrawEntryActions(const EditorContext &context, const A
             paths += AssetCatalog::Utf8(selected.lexically_relative(catalog.Root()));
         }
         ImGui::SetClipboardText(paths.c_str());
+    }
+    if (UI::IconMenuItem("references", context.text.Text("cb.copyReference").c_str(), false, !entry.directory)) {
+        services_->fileClipboard.clear();
+        std::string references;
+        for (const auto& selected : state_.selection) {
+            const auto reference = services_->Reference(selected);
+            if (!reference) {
+                error_ = reference.error().GetMessageText();
+                break;
+            }
+            if (!references.empty()) {
+                references += '\n';
+            }
+            // Asset picker / Runtimeへ渡す既存の参照文字列をそのままcopyする。
+            references += reference->reference;
+        }
+        ImGui::SetClipboardText(references.c_str());
     }
     if (UI::IconMenuItem("favorite", context.text.Text("cb.toggleFavorite").c_str())) {
         for (const auto &selected : state_.selection) {

@@ -1,4 +1,4 @@
-#include "Editor/Gui/Panels/InputMapPanel.h"
+#include "Editor/Gui/Panels/InputConfigurationPanel.h"
 #include "EditorWorkspace.h"
 #include "Editor/Services/ContentBrowserServices.h"
 #include "Editor/ImGui/ImGuiStyle.h"
@@ -29,6 +29,15 @@
 #include <Windows.h>
 
 namespace NexusEngine {
+bool EditorWorkspace::AttachGeneratedScript(std::string_view type, std::span<const PersistentId> targets,
+                                             size_t generation) {
+    // 別Level、Play中、または削除済みEntityには非同期完了を適用しない。
+    if(session_.Generation() != generation || session_.IsPlaying()) {
+        return false;
+    }
+    return sceneEdits_.AttachGeneratedScript(type, targets);
+}
+
 SourceCreationService& EditorWorkspace::SourceCreation() {
     if(!sourceCreation_) {
         sourceCreation_ = std::make_shared<SourceCreationService>();
@@ -54,6 +63,36 @@ EditorWorkspace::~EditorWorkspace() noexcept {
     contentBrowser_.reset();
     if(logSink_) Logger::Get().RemoveSink(logSink_);
 }
+Result<void> EditorWorkspace::StartPreparedCSharp(CSharpRuntimeSettings settings) {
+    // ビルド候補が既存の登録型と競合しないことを、現在の登録を変える前に確認する。
+    auto file = settings.gameAssembly;
+    file.replace_extension(".metadata.json");
+    auto metadata = ManagedScriptMetadata::Load(file);
+    if(!metadata) {
+        return std::unexpected(metadata.error());
+    }
+    auto candidate = types_;
+    if(const auto& old = session_.GetManagedScriptMetadata()) {
+        old->Unregister(candidate);
+    }
+    if(!(*metadata)->Register(candidate) || !session_.SetCSharpRuntime(std::move(settings))) {
+        return std::unexpected(Error(ErrorCategory::Framework, 235, "Could not apply the compiled C# scripts."));
+    }
+    properties_.Commit();
+    if(properties_.IsDirty()) {
+        session_.MarkDirty();
+    }
+    properties_.Reset(session_.GetLevel());
+    types_ = std::move(candidate);
+    if(!session_.StartPlay()) {
+        if(session_.GetPlayError()) {
+            return std::unexpected(*session_.GetPlayError());
+        }
+        return std::unexpected(Error(ErrorCategory::Framework, 235, "Could not start Play."));
+    }
+    return {};
+}
+
 Result<void> EditorWorkspace::ReloadCSharp(const std::filesystem::path& assembly, ManagedReloadState* outcome) {
     // Metadata検証でRuntimeへ到達しない失敗も、前回の結果と取り違えない。
     if(outcome) *outcome = ManagedReloadState::CompatibilityError;
@@ -223,13 +262,13 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
         return std::make_unique<CollisionLayersPanel>(collisionLayers_);
     }, false);
     commands_.Register("physics.open", {[this] { panels_.Open("CollisionLayers"); }, {}});
-    const auto inputMapFile = (project ? project->Config() : std::filesystem::absolute(root) / "Config") / "InputMap.settings";
-    Report(session_.SetInputConfiguration(inputMapFile));
-    panels_.RegisterFactory("InputMap", "inputMap.title", [inputMapFile] {
-        return std::make_unique<InputMapPanel>(inputMapFile);
+    const auto inputFile = (project ? project->Config() : std::filesystem::absolute(root) / "Config") / "Input.settings";
+    Report(session_.SetInputConfiguration(inputFile, assets_->Root()));
+    panels_.RegisterFactory("InputConfiguration", "input.title", [this, inputFile] {
+        return std::make_unique<InputConfigurationPanel>(inputFile, assets_->Root());
     }, false);
-    commands_.Register("inputMap.open", {[this] { panels_.Open("InputMap"); }, {}});
-    menu_.RegisterTool({"inputMap.title", "inputMap.open"});
+    commands_.Register("input.open", {[this] { panels_.Open("InputConfiguration"); }, {}});
+    menu_.RegisterTool({"input.title", "input.open"});
     panels_.RegisterFactory("Viewport", "panel.viewport", [this] { return std::make_unique<ViewportPanel>(viewport_, viewportTools_, logs_); }, settings_.editor.viewport);
     panels_.RegisterFactory("OutputLog", "panel.log", [this] { return std::make_unique<OutputLogPanel>(logs_); });
     panels_.RegisterFactory("PostProcessGraph", "panel.postProcessGraph", [this] { return std::make_unique<PostProcessGraphPanel>(renderGraph_); }, false);
@@ -256,6 +295,9 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
                                    path.extension() == ".nxtimeline") {
                             animationStudio_.pendingOpen = path;
                             panels_.Open("AnimationStudio");
+                        } else if (path.extension() == ".inputaction" || path.extension() == ".inputcontext") {
+                            pendingInputAsset_ = path;
+                            panels_.Open("InputConfiguration");
                         } else if (path.extension() == ".curve") {
                             // panel生成前でもdocument交換を保留し、未保存確認を経由する。
                             pendingCurve_ = path;
@@ -357,6 +399,14 @@ EditorDocumentService& EditorWorkspace::Documents() noexcept {
 }
 
 void EditorWorkspace::RequestExit() {
+    for(const auto& entry : panels_.Entries()) {
+        if(entry.Id() == "InputConfiguration" && entry.panel &&
+            static_cast<InputConfigurationPanel*>(entry.panel.get())->HasUnsavedChanges()) {
+            panels_.Open("InputConfiguration");
+            notifications_.Push("Save or discard Input Asset changes before exiting.", true);
+            return;
+        }
+    }
     if(curveDocument_.IsDirty() && !curveExitApproved_) {
         curveExitRequested_ = true;
         panels_.Open("CurveEditor");
@@ -474,6 +524,9 @@ void EditorWorkspace::RegisterCommands() {
     commands_.Register("play.mode.window",std::move(windowMode));
     commands_.Register("play.start", {[this, sceneResult] {
         if(playMode_ == PlayMode::SeparateWindow) { commands_.Execute("project.runStandalone"); return; }
+        if(commands_.Execute("project.prepareCSharpPlay")) {
+            return;
+        }
         properties_.Commit();
         if(!session_.StartPlay()) {
             if(session_.GetPlayError()) notifications_.Push(session_.GetPlayError()->GetMessageText(), true);
@@ -488,8 +541,13 @@ void EditorWorkspace::RegisterCommands() {
     commands_.Register("play.pause",std::move(pause));
     commands_.Register("play.stop", {[this] {
         if(session_.IsPlaying()) session_.StopPlay();
-        else commands_.Execute("project.stopStandalone");
-    }, [this] { return session_.IsPlaying() || commands_.CanExecute("project.stopStandalone"); }});
+        else if(!commands_.Execute("project.cancelCSharpPlay")) {
+            commands_.Execute("project.stopStandalone");
+        }
+    }, [this] {
+        return session_.IsPlaying() || commands_.CanExecute("project.cancelCSharpPlay") ||
+            commands_.CanExecute("project.stopStandalone");
+    }});
     commands_.Register("edit.preferences", {[this] { panels_.Open("Preferences"); }, {}});
     commands_.Register("focus.details", {[this] { panels_.Open("Details"); ImGui::SetWindowFocus(text_.Label("panel.details", "Details").c_str()); }, {}});
     commands_.Register("window.reset", {[this] { layout_.Reset(); }, {}});
@@ -595,7 +653,7 @@ void EditorWorkspace::Draw() {
     const EditorContext context{
         session_,        session_.Selection(), properties_,   types_,         drawers_,          text_,
         commands_,       sceneEdits_,          &assetEditor_, sources_.get(), &collisionLayers_, assets_.get(),
-        &curveDocument_, contentBrowser_.get()};
+        &curveDocument_, contentBrowser_.get(), &SourceCreation()};
     // Panelを閉じた後にProject履歴へUndoを送り続けないよう、実際のfocusを毎frame確認する。
     collisionLayers_.focused = false;
     viewport_.SetCameraPreviewVisible(false);
@@ -607,6 +665,15 @@ void EditorWorkspace::Draw() {
         contentBrowser_->Poll();
     }
     panels_.Draw(context, session_.IsPlaying() || session_.HasAnimationPreview());
+    if(pendingInputAsset_) {
+        for(auto& entry : panels_.Entries()) {
+            if(entry.Id() == "InputConfiguration" && entry.panel) {
+                Report(static_cast<InputConfigurationPanel*>(entry.panel.get())->RequestOpen(*pendingInputAsset_));
+                pendingInputAsset_.reset();
+                break;
+            }
+        }
+    }
     if(pendingCurve_) {
         for(auto& entry : panels_.Entries()) {
             if(entry.Id() == "CurveEditor" && entry.panel) {

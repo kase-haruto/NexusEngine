@@ -68,6 +68,9 @@ public sealed class RepeatedProbe : ScriptBehaviour
     protected override void OnCreate() {
         if(Entity.GetScripts().Count(script=>script.TypeId=="mono.repeated")!=2) throw new InvalidOperationException("Repeated instances were merged.");
         if(!World.ReadInput().Down('W')) throw new InvalidOperationException("Managed Input did not read the shared frame.");
+        var actions = World.ReadActions();
+        if (!actions.Focused || actions.Contains("MissingAction") || actions.HasEvent("MissingAction", InputTriggerEvent.Triggered))
+            throw new InvalidOperationException("Enhanced Input snapshot or event ABI is invalid.");
         var pads=World.ReadGamepads();
         if(pads.Count!=4 || !pads.Focused || !pads[0].Connected || !pads[0].Down(GamepadButton.A) || pads[0].LeftStick.X!=1 || pads[0].RightTrigger!=1 || pads[1].Connected)
             throw new InvalidOperationException("Managed Gamepad did not read the shared frame.");

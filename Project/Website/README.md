@@ -1,8 +1,14 @@
 # NexusEngine Webサイト
 
+## 2026-11-19 C#スクリプト入門の追加
+
+学習ページの先頭に「C#スクリプト入門」を追加しました。公開先は `/docs/csharp-scripting.html`、原稿は `Project/Docs/CSharpScriptingGuide.md` です。必要なusingとnamespace、Lifecycle、最初の移動スクリプト、用途別APIの書き方、Build・アタッチ・実行手順をまとめています。API一覧とスクリプト生成ガイドからも案内します。
+
+Markdown見出しへIDを付けて目次リンクを有効にし、コードと表の可読性を調整しました。通常のWebsite build、6件のテスト、17件の目次リンク照合、ブラウザ表示確認を実施。本番のホーム・入門ガイド2経路・既存ガイド・CSS・3カタログがローカル生成物と一致することを照合しました。SDKとLauncherのカタログ内容は更新前と同一です。エンジンの新規リリースは行っていません。
+
 公開先: https://nexus-engine.nexus-engine-website.workers.dev/
 
-紹介・Launcher setup.exe・SDK 1.0.0〜1.4.2とLauncher 1.3.2の変更点・導入手順・開発ドキュメントをまとめた日本語サイト。UEのビジュアルと導入導線、Blenderのダウンロードとリリース案内を参考にし、独自の配色とNexusEngine自身のPBR描画画像を使っています。
+紹介・Launcher setup.exe・SDK 1.0.0〜1.5.4とLauncher 1.3.2の変更点・導入手順・開発ドキュメントをまとめた日本語サイト。UEのビジュアルと導入導線、Blenderのダウンロードとリリース案内を参考にし、独自の配色とNexusEngine自身のPBR描画画像を使っています。
 
 ## 従量課金を使わない構成
 
@@ -98,3 +104,25 @@ SDK8版と最新Setupの計9ファイルを実公開URLから取得し、サイ�
 SDK1.4.2を[GitHub Releases](https://github.com/kase-haruto/NexusEngine/releases/tag/distribution-45f2b2eceb38)と本番サイトへ公開しました。Component Browser、Engine / Native / C#共通の解除とUndo、Input Map、右クリックからのC# / C++作成、UV倍率・offset、Component開発ガイドを追加しました。
 
 SDK9版と再利用Launcher1.3.2の計10ファイルを公開URLから取得し、サイズ・SHA-256照合が成功。本番Launcher1.3.2 assemblyからも公開一覧9版の読込とSDK1.4.2取得・hash検証が成功しました。旧8版を維持しています。詳細は[1.4.2検証記録](../Docs/Release-1.4.2-Verification.md)。無料Static Assets + GitHub Releases構成を継続しています。
+
+## 2026-11-19 SDK 1.5.0 公開記録
+
+Content Browserの複数ウィンドウ・検索・コレクション・Import／Reimport・ファイル操作とアイコンを拡張したSDK 1.5.0を[GitHub Releases](https://github.com/kase-haruto/NexusEngine/releases/tag/distribution-dc06bdb7d1ef)と本番サイトへ公開しました。C#スクリプト入門もSDKへ同梱しています。Source生成補助スクリプトの同梱漏れを公開前に修正したEngine-r2を採用しました。
+
+SDK全10版と再利用Launcher1.3.2の計11ファイルを公開URLから取得し、サイズ・SHA-256が一致しました。本番Launcher1.3.2 assemblyからもcatalog10版の読込とSDK1.5.0取得・hash検証が成功しています。旧9版と旧Release、既存Projectの関連付けを保持しました。詳細は[1.5.0検証記録](../Docs/Release-1.5.0-Verification.md)。無料Static Assets + GitHub Releases構成を継続しています。
+
+## 2026-11-19 SDK 1.5.1 公開記録
+
+初回ソース作成でC#／C++の言語設定を自動追加するSDK 1.5.1を[GitHub Releases](https://github.com/kase-haruto/NexusEngine/releases/tag/distribution-e9a4f9e25809)と公式サイトへ公開しました。公開SDK全11版とLauncher 1.3.2の取得・SHA-256照合に成功しました。[検証記録](../Docs/Release-1.5.1-Verification.md)
+
+## 2026-11-19 SDK 1.5.2 公開記録
+
+DetailsでC#スクリプトを作成し、選択したEntityへ追加できるSDK 1.5.2を[GitHub Releases](https://github.com/kase-haruto/NexusEngine/releases/tag/distribution-d7142f347bff)と公式サイトへ公開しました。公開SDK全12版とLauncher 1.3.2の取得・SHA-256照合に成功しました。[検証記録](../Docs/Release-1.5.2-Verification.md)
+
+## 2026-11-19 SDK 1.5.3 公開記録
+
+DetailsのC#スクリプト表示とC#生成テンプレートを改善したSDK 1.5.3を[GitHub Releases](https://github.com/kase-haruto/NexusEngine/releases/tag/distribution-7ed4098af1d1)と公式サイトへ公開しました。公開SDK全13版とLauncher 1.3.2の取得・SHA-256照合に成功しました。[検証記録](../Docs/Release-1.5.3-Verification.md)
+
+## 2026-11-19 SDK 1.5.4 公開記録
+
+Editor内Play前のC#自動ビルドを追加したSDK 1.5.4を[GitHub Releases](https://github.com/kase-haruto/NexusEngine/releases/tag/distribution-297ae1d900a7)と公式サイトへ公開しました。公開SDK全14版とLauncher 1.3.2の取得・SHA-256照合に成功しました。[検証記録](../Docs/Release-1.5.4-Verification.md)

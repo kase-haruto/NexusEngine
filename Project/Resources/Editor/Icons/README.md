@@ -134,6 +134,28 @@ Box/Circle/Lasso等の実際の派生操作は今回追加していません。
 
 ## ヒエラルキー
 
+### Viewportでの選択・右クリック操作
+
+- 左クリックで選択、空白のクリックで解除、Shift＋クリックで追加、Ctrl＋クリックで選択を反転します。
+- 空白から左ドラッグすると矩形選択します。Shiftは追加、Ctrlは範囲内の選択を反転し、Escapeで押下前の選択へ戻します。矩形は投影された描画境界とCamera／Light等の表示アイコンを対象にします。
+- Objectのダブルクリック、またはFで選択集合全体へFocusします。
+- 短い右クリックでアイコン付きの操作menuを開きます。選択済みObject上では複数選択を維持し、未選択Object上ではそのObjectを対象にします。
+- 右ドラッグは従来のcamera操作です。RMB＋WASD/QEで移動、Shiftで加速、RMB＋wheelで速度変更、中ボタンドラッグで平行移動、wheelで前後移動します。camera移動後にmenuは開きません。
+- menuからFocus、Details、登録Tool切替、作成、Component追加、Local Transformの各値のreset、選択／解除、名前のcopy、Undo／Redo、削除を利用できます。編集操作は既存の履歴を使用します。
+- Tool Shelf・Header・Preview・Popup上の操作は背後の選択へ伝えません。
+
+OutlinerはUEの構成を参考に「名前 / 種類」（英語ではItem Label / Type）の2列で表示し、境界をドラッグして列幅を変更できます。
+名前の左には、TypeDescriptor.editor.iconに登録されたComponent画像を最大3種類表示します。同じ画像はまとめ、名前とTransformだけのEntityにはdetails.Objectを使用します。
+名前列・種類列のどちらを右クリックしても、フォーカス、Details表示、名前変更、Component追加、階層操作、情報コピー、表示切替、削除を利用できます。
+名前変更はダイアログの確定時だけ履歴へ記録し、取消では変更しません。Component追加は検索付きの共通Browserを開きます。
+選択済みの行を右クリックしても複数選択を維持します。階層メニューの親解除は右クリックした1件に適用し、Local Transformを維持します。
+空白・下部ルート領域のメニューには作成、Undo/Redo、表示中の全選択、選択解除、全階層の展開・折り畳みを用意しています。
+行のTooltipには全Componentの表示名と安定型IDを表示します。Game／Plugin／C#の独自型も共通Metadataから表示し、型登録の更新時に反映します。
+DetailsのComponent見出しとScript選択にも同じIcon IDを使います。未指定の型にはcomponent.Defaultを使用します。
+
+空・大気・霧・アニメーション・既定Componentと、主要なFile／Edit／Workspace操作にGoogle Material Symbolsの透過PNGを追加しています。
+画像の出典・固定commit・色・SHA-256はIconSources.jsonに記録しています。主要メニューとOutlinerの作成・編集メニューも共通アイコンを使用します。
+
 行の背景は `BeginTable` の `ImGuiTableFlags_RowBg` で交互に表示します。
 背景色はエンジン共通Styleの `ImGuiCol_TableRowBg`／`ImGuiCol_TableRowBgAlt` に従います。
 行、空白、下部のルート領域を右クリックし、「エンティティ作成」メニューから
@@ -150,6 +172,21 @@ Engineでは`NEXUS_COMPONENT_EDITOR`、C#では`ComponentEditor` Attribute、Nat
 新規Componentの登録、翻訳、Build、表示先、アイコンの指定例は[Component Browser開発ガイド](../../../Docs/ComponentBrowser.md)を参照してください。追加済みComponentはDetailsの「Componentを解除」から外せます。必須型は保護され、Undo／Redoで復元できます。
 
 ## Content Browserの共通アイコン
+
+### DetailsとContent Browserの操作
+
+Details上部にはFocus、Component値操作、Component追加のアイコンを配置しています。検索はカテゴリを横断し、プロパティ名・安定ID・Component名で公開値を絞り込みます。
+Detailsの入力欄は角丸・境界・余白を統一し、長いラベルを折り返します。複数値が混在する場合はラベル側へ表示します。
+Vector／Rotationは色付き軸badgeと数値を分離し、Inspectorの横幅を使います。横並びを優先し、3成分ではフォントサイズの10.8倍未満の入力幅だけ縦並びへ切り替えます（18pxフォントなら約194px）。狭い横並びではbadgeと左右paddingを縮め、入力精度・ドラッグ速度は維持します。
+Boolはfocus・keyboard操作を保つスイッチ、色はRGBAとAlpha preview／Hue wheel、Object参照は型アイコン・参照切れ表示・解除ボタンで表示します。
+Assetは小さなpreview付きcardへまとめ、画像・割当欄からのdrop、クリック選択、解除、hover時の拡大previewを使用できます。
+プロパティのラベル／値を右クリックすると、値のコピー、選択対象への貼付け、Propertyパスのコピーを利用できます。Component値操作からは同型Componentの公開編集値をまとめてコピー／貼付けできます。複数instanceは番号ごとに操作します。
+貼付けは現在の型・PropertyKind・setterを再検証し、複数選択を一つのUndoへ記録します。型不一致・読み取り専用・Play中の貼付けは無効です。Scriptコンテナの型変更は従来のScript pickerを使用します。
+
+Content BrowserはAssetファイルのコピー／切り取り／貼付け（Ctrl+C/X/V）、F2で名前変更、Enterで開く操作に対応します。Text入力やPopup中にはこれらのキー操作を取りません。
+貼付けは同じ書込可能root内の通常Assetファイルが対象です。Sourceとfolderの複製は既存の専用操作を使用します。外部依存を持ち別folderへ移動できない形式も、同じ制約で貼付けを無効にします。
+コピーは新UUIDを発行し、同名fileは上書きせず_Copy名を付けます。切り取りは貼付け時に参照更新付きの既存移動計画を開きます。いずれも既存のUndoへ接続します。
+右クリックから保存folderへ移動、同じ種類への絞り込み、既存形式のAsset参照のコピーも利用できます。空白メニューに全選択／選択解除／検索・filter解除、下部に項目数と選択件数を表示します。
 
 Content Browserの56 IDに、Google Fonts Material Symbolsの32×32px・透過PNGを割り当てています。フォルダーは黄、Model／Textureは青〜シアン、Sourceは言語別、警告・エラーは黄・赤です。PNGに色を含むため、IconSources.jsonのmonochromeはfalseにしています。
 

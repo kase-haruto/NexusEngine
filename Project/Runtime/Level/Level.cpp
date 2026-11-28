@@ -121,41 +121,49 @@ namespace NexusEngine {
     }
     Result<void> Level::SetResourceRoot(std::filesystem::path root) {
         if(!root.is_absolute() || audio_) return std::unexpected(Error(ErrorCategory::Resource,270,"Resource Root must be absolute and selected before Audio initialization."));
-        auto mapping = InputMap::Load(root / "Config/InputMap.settings");
-        if(!mapping) {
-            return std::unexpected(mapping.error());
-        }
         auto configured = SetCollisionConfiguration(root / "Config/PhysicsLayers.settings");
         if(!configured) {
             return configured;
         }
-        inputMap_.Configure(std::move(*mapping));
-        inputConfiguration_ = root / "Config/InputMap.settings";
         animationRuntime_.SetRoot(root / "Assets");
         resourceRoot_ = std::move(root);
         return {};
     }
-    Result<void> Level::SetInputConfiguration(const std::filesystem::path& file) {
-        auto mapping = InputMap::Load(file);
+    Result<void> Level::SetInputConfiguration(const std::filesystem::path& file, const std::filesystem::path& assets) {
+        const auto selectedAssets = assets.empty() ? (resourceRoot_.empty() ? file.parent_path().parent_path() : resourceRoot_) / "Assets" : assets;
+        auto mapping = InputConfiguration::Load(file, selectedAssets);
         if(!mapping) {
             return std::unexpected(mapping.error());
         }
-        inputMap_.Configure(std::move(*mapping));
+        inputActions_.Configure(std::move(*mapping));
         inputConfiguration_ = file;
+        inputAssetRoot_ = selectedAssets;
         return {};
+    }
+    const std::filesystem::path& Level::InputAssetRoot() const noexcept {
+        return inputAssetRoot_;
     }
     const std::filesystem::path& Level::InputConfiguration() const noexcept {
         return inputConfiguration_;
     }
     void Level::SetFrameInput(const InputFrame& input) noexcept {
         input_ = input;
-        inputMap_.Advance(input);
+        inputActions_.Advance(input);
     }
     const NexusInputActionsFrameV1& Level::InputActions() const noexcept {
-        return inputMap_.Frame();
+        return inputActions_.Frame();
     }
-    bool Level::RequestInputContext(std::string_view context) noexcept {
-        return inputMap_.RequestContext(context);
+    const NexusEnhancedInputFrameV1& Level::EnhancedInputActions() const noexcept {
+        return inputActions_.EnhancedFrame();
+    }
+    bool Level::AddInputContext(std::string_view context, int32_t priority) noexcept {
+        return inputActions_.AddContext(context, priority);
+    }
+    bool Level::RemoveInputContext(std::string_view context) noexcept {
+        return inputActions_.RemoveContext(context);
+    }
+    void Level::ClearInputContexts() noexcept {
+        inputActions_.ClearContexts();
     }
     AnimationRuntime& Level::Animations() noexcept {
         return animationRuntime_;

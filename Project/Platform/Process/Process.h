@@ -32,6 +32,8 @@ public:
     uint32_t Id() const noexcept { return id_; }
     /** \brief Windowsのargv規則で一つの引数を引用する */
     static std::wstring QuoteArgument(const std::wstring& argument);
+    /** \brief 子process終了後の失敗ログを上限付きで読む。診断のfile/line/columnを保持する */
+    static std::string FailureOutput(const std::filesystem::path& log);
 private:
     void* handle_ = nullptr; //< 子プロセスhandleのみを所有。破棄では子を終了しない
     uint32_t id_ = 0; //< 起動時のPID

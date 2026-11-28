@@ -36,6 +36,9 @@ struct MonoProcess {
     bool failed = false;
     void (__cdecl* setDirs)(const char*, const char*) = nullptr;
     void (__cdecl* configParse)(const char*) = nullptr;
+    void (__cdecl* parseOptions)(int, char**) = nullptr;
+    void (__cdecl* debugInitialize)(int) = nullptr;
+    void (__cdecl* setMainThread)(MonoThread*) = nullptr;
     MonoDomain* (__cdecl* initialize)(const char*, const char*) = nullptr;
     MonoDomain* (__cdecl* createDomain)(char*, char*) = nullptr;
     void (__cdecl* configureDomain)(MonoDomain*, const char*, const char*) = nullptr;
@@ -84,6 +87,9 @@ Result<void> InitializeProcess(const std::filesystem::path& directory) {
         HMODULE pinned = nullptr;
         if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN, runtime.c_str(), &pinned)) throw std::runtime_error("Cannot pin Mono runtime.");
         Bind(api.library, "mono_set_dirs", api.setDirs); Bind(api.library, "mono_config_parse", api.configParse);
+        Bind(api.library, "mono_jit_parse_options", api.parseOptions);
+        Bind(api.library, "mono_debug_init", api.debugInitialize);
+        Bind(api.library, "mono_thread_set_main", api.setMainThread);
         Bind(api.library, "mono_jit_init_version", api.initialize); Bind(api.library, "mono_domain_create_appdomain", api.createDomain);
         Bind(api.library, "mono_domain_set_config", api.configureDomain); Bind(api.library, "mono_domain_set", api.setDomain);
         Bind(api.library, "mono_thread_attach", api.attachThread); Bind(api.library, "mono_domain_try_unload", api.unloadDomain);
@@ -98,8 +104,43 @@ Result<void> InitializeProcess(const std::filesystem::path& directory) {
         const auto configuration = ProjectJson::Utf8(directory / "etc");
         const auto configFile = ProjectJson::Utf8(directory / "etc/mono/config");
         api.setDirs(libraries.c_str(), configuration.c_str()); api.configParse(configFile.c_str());
+        // Soft DebuggerはJIT初期化前に指定する。通常起動ではsocketを開かず、Releaseでも無効にする。
+#if !defined(NDEBUG)
+        api.debugInitialize(1); // MonoDebugFormat::MONO_DEBUG_FORMAT_MONO（公開C APIの値）。
+        wchar_t portText[16]{};
+        const auto portLength = GetEnvironmentVariableW(L"NEXUS_MONO_DEBUG_PORT", portText, static_cast<DWORD>(std::size(portText)));
+        if(portLength) {
+            if(portLength >= std::size(portText)) {
+                throw std::runtime_error("NEXUS_MONO_DEBUG_PORT must be a port between 1 and 65535.");
+            }
+            unsigned port = 0;
+            for(DWORD index = 0; index < portLength; ++index) {
+                if(portText[index] < L'0' || portText[index] > L'9') {
+                    throw std::runtime_error("NEXUS_MONO_DEBUG_PORT must contain decimal digits only.");
+                }
+                port = port * 10 + static_cast<unsigned>(portText[index] - L'0');
+                if(port > 65535) {
+                    throw std::runtime_error("NEXUS_MONO_DEBUG_PORT exceeds 65535.");
+                }
+            }
+            if(port == 0) {
+                throw std::runtime_error("NEXUS_MONO_DEBUG_PORT must not be zero.");
+            }
+            // loopbackへ限定し、外部の接続を受け付けない。接続待ちは明示した起動だけに適用する。
+            wchar_t wait[2]{};
+            const bool suspend = GetEnvironmentVariableW(L"NEXUS_MONO_DEBUG_WAIT", wait, 2) == 1 && wait[0] == L'1';
+            std::string agent = "--debugger-agent=transport=dt_socket,server=y,address=127.0.0.1:" + std::to_string(port) +
+                (suspend ? ",suspend=y" : ",suspend=n");
+            std::string breakpoints = "--soft-breakpoints";
+            char* options[] = {agent.data(), breakpoints.data()};
+            api.parseOptions(2, options);
+            NEXUS_LOG_INFO("MonoHost", "C# debugger endpoint: 127.0.0.1:" + std::to_string(port));
+        }
+#endif
         api.root = api.initialize("NexusEngine", "v4.0.30319");
         if(!api.root) throw std::runtime_error("mono_jit_init_version failed.");
+        // 埋込みHostにはmono_mainがないため、所有Threadを明示してDebuggerの停止対象にする。
+        api.setMainThread(api.attachThread(api.root));
         api.directory = directory; api.failed = false;
         NEXUS_LOG_SUCCESS("MonoHost", "Mono SGen runtime initialized.");
         return {};

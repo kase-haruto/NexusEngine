@@ -73,6 +73,7 @@ namespace NexusEngine {
 		/** \brief 拡張commandの失敗も既存のログと通知へ表示する */
 		void Report(const Result<void>& result);
         /** \brief 候補Registryを事前検証し、Reload成功後に履歴と型情報を差し替える */
+        [[nodiscard]] Result<void> StartPreparedCSharp(CSharpRuntimeSettings settings);
         [[nodiscard]] Result<void> ReloadCSharp(const std::filesystem::path& assembly, ManagedReloadState* outcome = nullptr);
         SourceCreationService& SourceCreation();
         std::shared_ptr<ContentBrowserServices> ContentServices();
@@ -82,6 +83,7 @@ namespace NexusEngine {
         /** \brief 起動時の拡張から所有Threadの完了監視を追加する。描画を省略しても毎frame処理する
          * \param poller Workspaceより短い寿命のcallback。監視中の追加・Workspace破棄・再入は禁止する
          */
+        bool AttachGeneratedScript(std::string_view type, std::span<const PersistentId> targets, size_t generation);
         void AddFramePoller(std::function<void()> poller) { if(poller) framePollers_.push_back(std::move(poller)); }
         /** \brief 既存Commandの継続状態からBuildと両Reloadの競合を判定する。UI Thread専用 */
         [[nodiscard]] bool IsProjectOperationActive() const {
@@ -136,6 +138,7 @@ namespace NexusEngine {
           AnimationRigDocument rigDocument_; //< Rig/Layer draftと共通履歴
           bool rigExitRequested_ = false, rigExitApproved_ = false;
           std::optional<std::filesystem::path> pendingCurve_;           //< 内容を破棄せずpanelへ開く要求を渡す
+          std::optional<std::filesystem::path> pendingInputAsset_; //< Panel描画後に開き、Browser走査中のdocument交換を避ける。
           bool curveExitRequested_ = false, curveExitApproved_ = false; //< hidden panelの未保存も確認する
           bool componentPreview_ = false;                               //< Crossfade専用previewも複製Worldを使用する
           PostProcessGraphDocument renderGraph_;

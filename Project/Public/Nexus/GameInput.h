@@ -41,7 +41,7 @@ typedef struct NexusGamepadsFrameV1 {
     NexusGamepadStateV1 pads[NEXUS_GAMEPAD_COUNT];
 } NexusGamepadsFrameV1;
 #define NEXUS_INPUT_MAX_ACTIONS 32u
-/* operation=2は全Action、operation=3は次frameからのContext切替。 */
+/* operation=2は値snapshot、operation=4はTrigger eventを含むsnapshot。 */
 typedef struct NexusInputActionRequestV1 {
     uint32_t operation;
     char context[64];
@@ -57,6 +57,21 @@ typedef struct NexusInputActionsFrameV1 {
     char context[64];
     NexusInputActionStateV1 actions[NEXUS_INPUT_MAX_ACTIONS];
 } NexusInputActionsFrameV1;
+/* operation=4: 既存frameをprefixにした拡張snapshot。旧operation=2のlayoutは変更しない。 */
+typedef enum NexusInputTriggerEvent {
+    NEXUS_INPUT_STARTED=1, NEXUS_INPUT_ONGOING=2, NEXUS_INPUT_TRIGGERED=4,
+    NEXUS_INPUT_COMPLETED=8, NEXUS_INPUT_CANCELED=16
+} NexusInputTriggerEvent;
+typedef struct NexusEnhancedInputFrameV1 {
+    NexusInputActionsFrameV1 frame;
+    uint32_t events[NEXUS_INPUT_MAX_ACTIONS];
+} NexusEnhancedInputFrameV1;
+/* operation=5: Add、6: Remove、7: Clear。変更は次frameへまとめて適用する。 */
+typedef struct NexusInputContextRequestV1 {
+    uint32_t operation;
+    char context[64];
+    int32_t priority;
+} NexusInputContextRequestV1;
 #pragma pack(pop)
 #if defined(__cplusplus)
 static_assert(sizeof(NexusInputFrameV1)==800);
@@ -68,4 +83,6 @@ static_assert(sizeof(NexusGamepadsFrameV1)==272);
 #if defined(__cplusplus)
 static_assert(sizeof(NexusInputActionStateV1) == 88);
 static_assert(sizeof(NexusInputActionsFrameV1) == 2888);
+static_assert(sizeof(NexusEnhancedInputFrameV1) == 3016);
+static_assert(sizeof(NexusInputContextRequestV1) == 72);
 #endif

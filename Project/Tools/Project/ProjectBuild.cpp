@@ -199,7 +199,9 @@ Result<std::filesystem::path> ProjectBuild::Build(const ProjectContext& project,
     for(;;) {
         auto state = child->Poll(); if(!state) return std::unexpected(state.error());
         if(*state) {
-            if(**state != 0) return std::unexpected(Invalid("Project build failed (" + std::to_string(**state) + "). Log: " + Utf8(log)));
+            if(**state != 0) {
+                return std::unexpected(Invalid("Project build failed (" + std::to_string(**state) + "). Log: " + Utf8(log) + Process::FailureOutput(log)));
+            }
             auto verified = Verify(project, engine, output, kind, options.profile); if(!verified) return std::unexpected(verified.error());
             return output;
         }

@@ -19,5 +19,7 @@ const ImTextureRef *ResolveEditorIcon(std::string_view id);
 void DrawEditorIcon(std::string_view id, ImVec2 position, float side, bool selected = false);
 void EditorIcon(std::string_view id, float side = 0);
 bool IconButton(std::string_view id, const char *label, bool enabled = true, bool selected = false);
-bool IconMenuItem(std::string_view id, const char *label, bool selected = false, bool enabled = true);
+bool IconTextButton(std::string_view id, const char* label);
+bool IconMenuItem(std::string_view id, const char *label, bool selected = false, bool enabled = true,
+                  const char *shortcut = nullptr);
 } // namespace NexusEngine::UI

@@ -24,8 +24,10 @@ if (repository.private || !repository.permissions?.push) throw new Error('A publ
 if (process.argv.includes('--check')) console.log(`Authenticated write access confirmed: ${repo} (public).`);
 else {
 const manifest = JSON.parse(await readFile(resolve(root, 'upload-manifest.json'), 'utf8'));
-const engineOnly = process.argv.includes('--engine-only');
-const uploads = engineOnly ? manifest.filter(item => item.key.startsWith('engines/')) : manifest;
+const engineOnly = process.argv.includes('--engine-only') || !!process.env.NEXUS_PUBLISH_VERSION;
+const version = process.env.NEXUS_PUBLISH_VERSION;
+const uploads = version ? manifest.filter(item => item.key.startsWith('engines/') && item.version === version) : engineOnly ? manifest.filter(item => item.key.startsWith('engines/')) : manifest;
+if (version && uploads.length !== 1) throw new Error('Expected exactly one new SDK package.');
 if (!uploads.some(item => item.key.startsWith('engines/')) ||
     (!engineOnly && uploads.filter(item => item.key.startsWith('launcher/')).length !== 1)) {
   throw new Error(engineOnly ? 'Build the SDK first.' : 'Build the SDKs and the production installer first.');

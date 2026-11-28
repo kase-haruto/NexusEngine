@@ -51,7 +51,7 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
         return {};
     }
     bool changed = false;
-    ImGui::TextUnformatted(std::string(options.label).c_str());
+    ImGui::TextWrapped("%s", std::string(options.label).c_str());
     if(property.kind == PropertyKind::MeshNode) {
         auto* number = std::get_if<int>(&value);
         const auto* asset = model_ ? model_(mesh) : nullptr;
@@ -77,7 +77,7 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
         };
         const auto label = path->empty() ? text.Text(texture ? "asset.default" : "asset.none") :
             (!texture && *path == kStartupModelAssetReference ? text.Text("asset.startup") : *path);
-        ImGui::Button((label + "###asset").c_str(), {std::max(60.0f, ImGui::GetContentRegionAvail().x - 40), 0});
+        const auto acceptDrop = [&] {
         if(ImGui::BeginDragDropTarget()) {
             if(const auto* payload = ImGui::AcceptDragDropPayload("NEXUS_ASSET_PATH")) {
                 // Payload長を検証し、外部の任意byte列をC文字列として読まない。
@@ -97,8 +97,38 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
             }
             ImGui::EndDragDropTarget();
         }
+        };
+        // 大きなpreviewを毎Propertyの下へ積まず、割当欄と並ぶ小さなAsset cardにする。
+        ImGui::BeginGroup();
+        const float thumbnail = ImGui::GetFrameHeight() * 1.8f;
+        const auto image = path->empty() ? ImTextureRef{} : PreviewImage(*path, texture, texture ? -1 : node);
+        if (image._TexData || image._TexID != ImTextureID_Invalid) {
+            ImGui::Image(image, {thumbnail, thumbnail});
+        } else {
+            UI::EditorIcon(texture ? "asset_texture" : "asset_model", thumbnail);
+        }
+        acceptDrop();
+        if (!path->empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+            ImGui::BeginTooltip();
+            DrawPreview(*path, texture, texture ? -1 : node, thumbnail * 3);
+            ImGui::TextUnformatted(label.c_str());
+            ImGui::EndTooltip();
+        }
+        ImGui::SameLine();
+        ImGui::BeginGroup();
+        ImGui::Button((label + "###asset").c_str(),
+                      {std::max(1.f, ImGui::GetContentRegionAvail().x - ImGui::GetFontSize() - ImGui::GetStyle().FramePadding.x * 2 - ImGui::GetStyle().ItemInnerSpacing.x), 0});
+        acceptDrop();
         if(ImGui::IsItemClicked()) ImGui::OpenPopup("asset-picker");
-        ImGui::SameLine(); if(ImGui::SmallButton("X")) { changed = !path->empty(); path->clear(); error_.clear(); }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+            ImGui::SetTooltip("%s", label.c_str());
+        }
+        ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+        if (UI::IconButton("delete", text.Label("property.reference.clear", "ClearAsset").c_str(), !path->empty())) {
+            changed = !path->empty();
+            path->clear();
+            error_.clear();
+        }
         if(ImGui::BeginPopup("asset-picker")) {
             ImGui::TextUnformatted(text.Text(texture ? "asset.chooseTexture" : "asset.chooseMesh").c_str());
             if(ImGui::Button(text.Text("asset.up").c_str())) catalog_->Navigate(catalog_->Current().parent_path());
@@ -113,7 +143,9 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
             for(const auto& entry : *catalog_->Snapshot(catalog_->Current())) {
                 if(!entry.directory && entry.typeKey != (texture ? "asset.texture" : "asset.model")) continue;
                 if(!search_.empty() && entry.name.find(search_) == std::string::npos) continue;
-                if(ImGui::Selectable((entry.directory ? "[+] " + entry.name : entry.name).c_str())) {
+                UI::EditorIcon(entry.directory ? "folder" : texture ? "asset_texture" : "asset_model");
+                ImGui::SameLine();
+                if(ImGui::Selectable(entry.name.c_str())) {
                     if(entry.directory) navigate = entry.path;
                     else { assign(entry.path); if(error_.empty()) ImGui::CloseCurrentPopup(); }
                 }
@@ -121,7 +153,11 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
             if(navigate) catalog_->Navigate(*navigate);
             ImGui::EndChild(); ImGui::EndPopup();
         }
-        if(!path->empty()) DrawPreview(*path, texture, texture ? -1 : node);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", text.Text("property.asset.help").c_str());
+        ImGui::PopStyleColor();
+        ImGui::EndGroup();
+        ImGui::EndGroup();
     }
     if(!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
     return changed ? UI::ItemResult{UI::ItemStatus::Activated | UI::ItemStatus::Edited | UI::ItemStatus::EditCompleted} : UI::ItemResult{};

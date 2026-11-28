@@ -3,6 +3,7 @@
 #include "Runtime/Scripting/CSharpRuntime.h"
 #include "Runtime/Scripting/CSharpRuntimeSettings.h"
 #include "Foundation/Logging/Logger.h"
+#include "Platform/Process/Process.h"
 #include "Runtime/Gameplay/GameApiBridge.h"
 #include "Tests/Fixtures/SilentWave.h"
 #include "Runtime/Level/Level.h"
@@ -13,11 +14,29 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <fstream>
 
 using namespace NexusEngine;
 namespace {
 void Require(bool condition, const char* message) { if(!condition) throw std::runtime_error(message); }
 void Check(const Result<void>& result) { if(!result) throw std::runtime_error(result.error().GetMessageText()); }
+/** \brief 長いBuild進捗の後でも失敗したScriptのfile/line/columnをConsoleへ配送できる */
+void BuildDiagnostics() {
+    const auto root = std::filesystem::absolute("Generated/CSharpDiagnosticTests");
+    std::filesystem::create_directories(root);
+    const auto log = root / "compile.log";
+    {
+        std::ofstream output(log, std::ios::binary);
+        for(int index = 0; index < 8000; ++index) {
+            output << "Building dependencies...\n";
+        }
+        output << "Player.cs(12,7): error CS1002: ; expected\n";
+    }
+    const auto output = Process::FailureOutput(log);
+    Require(output.find("Player.cs(12,7): error CS1002") != std::string::npos, "Compiler source location was lost after a long build log.");
+    Require(output.size() < 70000, "Compiler diagnostics exceeded their UI limit.");
+    Require(Process::FailureOutput(root / "missing.log").find("could not be read") != std::string::npos, "Unreadable build log was silently ignored.");
+}
 NexusGameStatus NEXUS_GAME_CALL Log(uint64_t, NexusGameString message) noexcept {
     std::cout.write(message.data, message.length); std::cout << '\n'; return NEXUS_GAME_OK;
 }
@@ -118,6 +137,7 @@ int wmain(int argc, wchar_t** argv) {
     Logger::Get().InitializeDefaultSinks();
     try {
         Require(argc == 5, "Usage: NexusMonoGameplayTests <MonoRoot> <Bootstrap.dll> <v1.dll> <v2.dll>");
+        BuildDiagnostics();
         CSharpRuntimeSettings settings;
         settings.monoRoot = std::filesystem::absolute(argv[1]); settings.bootstrapAssembly = std::filesystem::absolute(argv[2]);
         Hosting(settings);

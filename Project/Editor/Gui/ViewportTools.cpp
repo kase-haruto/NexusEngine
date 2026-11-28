@@ -259,9 +259,33 @@ std::optional<RenderCamera> ViewportTools::ResolveEditCamera(float aspect) const
     const auto projection = MakePerspectiveFovMatrix(fieldOfView_*0.01745329252f,aspect,0.05f,100000.0f);
     return RenderCamera{{}, *view, projection, Multiply(*view,projection)};
 }
-bool ViewportTools::Pick(float x, float y, bool toggle) {
+bool ViewportTools::Pick(float x, float y, bool toggle, bool additive) {
+    if (session_.IsPlaying() || session_.HasAnimationPreview() || IsManipulating() || gizmoOwnsMouse_ ||
+        blockedUntilRelease_ || !frame_ || !frame_->camera || !std::isfinite(x) || !std::isfinite(y) ||
+        x < 0 || x > 1 || y < 0 || y > 1) {
+        return false;
+    }
+    const auto id = HitTest(x, y);
+    properties_.Commit();
+    if (id.IsValid()) {
+        if (!additive || toggle || !session_.Selection().Contains(id)) {
+            session_.Selection().Select(id, toggle || additive);
+        }
+        return true;
+    }
+    if (!toggle && !additive) {
+        session_.Selection().Clear();
+    }
+    return false;
+}
+std::optional<std::array<float, 2>> ViewportTools::TakeContextClick() {
+    const auto click = contextClick_;
+    contextClick_.reset();
+    return click;
+}
+PersistentId ViewportTools::HitTest(float x, float y) const {
     if(session_.IsPlaying() || session_.HasAnimationPreview() || IsManipulating() || gizmoOwnsMouse_ || blockedUntilRelease_ || !frame_ || !frame_->camera ||
-        !std::isfinite(x) || !std::isfinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return false;
+        !std::isfinite(x) || !std::isfinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return {};
     auto* level = session_.GetLevel();
     if(guidesVisible_ && level && level->GetScene() && viewportWidth_>0 && viewportHeight_>0) {
         auto icons=SceneIcons(*level->GetScene(),frame_->camera->viewProjectionMatrix);
@@ -272,17 +296,17 @@ bool ViewportTools::Pick(float x, float y, bool toggle) {
             if(dx*dx+dy*dy>kIconRadius*kIconRadius) continue;
             if(auto* id=it->entity.GetComponent<PersistentIdComponent>()) {
                 const auto value=id->value;
-                properties_.Commit(); session_.Selection().Select(value,toggle); return true;
+                return value;
             }
         }
     }
     if(!model_ || !pose_) {
-        properties_.Commit(); if(!toggle) session_.Selection().Clear(); return false;
+        return {};
     }
     auto inverse = TryInverse(frame_->camera->viewProjectionMatrix);
-    if(!inverse) return false;
+    if(!inverse) return {};
     auto near = Unproject({2*x-1,1-2*y,0},*inverse), far = Unproject({2*x-1,1-2*y,1},*inverse);
-    if(!near || !far) return false;
+    if(!near || !far) return {};
     const auto direction = (*far-*near).Normalized();
     float closest = std::numeric_limits<float>::max(); EntityId picked;
     for(const auto& object : frame_->primitives) {
@@ -349,10 +373,85 @@ bool ViewportTools::Pick(float x, float y, bool toggle) {
         }
     }
     }
-    properties_.Commit();
     auto entity = level && level->GetScene() ? level->GetScene()->GetEntity(picked) : Entity{};
-    if(auto* persistent = entity.GetComponent<PersistentIdComponent>()) { session_.Selection().Select(persistent->value,toggle); return true; }
-    if(!toggle) session_.Selection().Clear(); return false;
+    if (const auto* persistent = entity.GetComponent<PersistentIdComponent>()) {
+        return persistent->value;
+    }
+    return {};
+}
+bool ViewportTools::SelectRectangle(float left, float top, float right, float bottom, bool additive, bool toggle) {
+    if (session_.IsPlaying() || session_.HasAnimationPreview() || !frame_ || !frame_->camera || !session_.GetLevel() ||
+        !std::isfinite(left) || !std::isfinite(top) || !std::isfinite(right) || !std::isfinite(bottom)) {
+        return false;
+    }
+    const float lowX = std::clamp(std::min(left, right), 0.f, 1.f);
+    const float lowY = std::clamp(std::min(top, bottom), 0.f, 1.f);
+    const float highX = std::clamp(std::max(left, right), 0.f, 1.f);
+    const float highY = std::clamp(std::max(top, bottom), 0.f, 1.f);
+    auto* scene = session_.GetLevel()->GetScene();
+    if (!scene || lowX >= highX || lowY >= highY) {
+        return false;
+    }
+    std::vector<PersistentId> hits;
+    const auto append = [&](Entity entity) {
+        if (const auto* id = entity.GetComponent<PersistentIdComponent>(); id && std::ranges::find(hits, id->value) == hits.end()) {
+            hits.push_back(id->value);
+        }
+    };
+    const auto& vp = frame_->camera->viewProjectionMatrix;
+    // 描画済みPrimitiveの投影境界を使う。非表示Objectを全Scene走査から拾い直さない。
+    for (const auto& object : frame_->primitives) {
+        const EntityId local{static_cast<uint32_t>(object.sourceObject.value), static_cast<uint32_t>(object.sourceObject.value >> 32)};
+        auto entity = scene->GetEntity(local);
+        if (!entity.IsAlive()) {
+            continue;
+        }
+        const auto bounds = GetEntityLocalBounds(entity);
+        float minX = std::numeric_limits<float>::max(), minY = minX;
+        float maxX = -minX, maxY = -minX;
+        bool projected = false;
+        for (int corner = 0; corner < (bounds ? 8 : 1); ++corner) {
+            const auto point = bounds ? Vector3{corner & 1 ? bounds->high.x : bounds->low.x,
+                corner & 2 ? bounds->high.y : bounds->low.y, corner & 4 ? bounds->high.z : bounds->low.z} : Vector3{};
+            const auto clip = ToClip(Point(point, object.worldMatrix), vp);
+            if (!Finite(clip) || clip.w <= 1e-5f || clip.z < 0 || clip.z > clip.w) {
+                continue;
+            }
+            const auto screen = Screen(clip, 0, 0, 1, 1);
+            minX = std::min(minX, screen.x);
+            minY = std::min(minY, screen.y);
+            maxX = std::max(maxX, screen.x);
+            maxY = std::max(maxY, screen.y);
+            projected = true;
+        }
+        if (projected && minX <= highX && maxX >= lowX && minY <= highY && maxY >= lowY) {
+            append(entity);
+        }
+    }
+    if (guidesVisible_) {
+        for (const auto& icon : SceneIcons(*scene, vp)) {
+            const auto screen = Screen(icon.clip, 0, 0, 1, 1);
+            if (screen.x >= lowX && screen.x <= highX && screen.y >= lowY && screen.y <= highY) {
+                append(icon.entity);
+            }
+        }
+    }
+    properties_.Commit();
+    std::vector<PersistentId> selected;
+    if (additive || toggle) {
+        const auto previous = session_.Selection().All();
+        selected.assign(previous.begin(), previous.end());
+    }
+    for (const auto id : hits) {
+        const auto found = std::ranges::find(selected, id);
+        if (toggle && found != selected.end()) {
+            selected.erase(found);
+        } else if (found == selected.end()) {
+            selected.push_back(id);
+        }
+    }
+    session_.Selection().Replace(selected);
+    return true;
 }
 void ViewportTools::DrawHeader(const LocalizationService& text) {
     colliderLimitText_ = text.Text("viewport.colliderLimit");
@@ -512,22 +611,45 @@ std::optional<Matrix4x4> ViewportTools::GetSelectionPivot() const {
     return pivot;
 }
 void ViewportTools::FocusSelection() {
-    if(session_.IsPlaying() || session_.HasAnimationPreview()) return;
-    auto pivotMatrix = GetSelectionPivot();
-    if(!pivotMatrix) return;
-    const auto pivot = Point({},*pivotMatrix);
-    float radius = 1;
-    auto entity = session_.GetSelectedEntity();
-    if(auto bounds = GetEntityLocalBounds(entity)) {
-        const auto& world = entity.GetComponent<TransformComponent>()->worldMatrix;
-        radius = 0;
-        for(int corner=0;corner<8;++corner) {
-            auto point = Point({corner&1 ? bounds->high.x : bounds->low.x, corner&2 ? bounds->high.y : bounds->low.y, corner&4 ? bounds->high.z : bounds->low.z},world);
-            radius = std::max(radius,(point-pivot).Length());
+    auto* level = session_.GetLevel();
+    if (session_.IsPlaying() || session_.HasAnimationPreview() || !level) {
+        return;
+    }
+    Vector3 low{}, high{};
+    bool found = false;
+    // 主選択だけでなく、選択集合全体の境界へcameraを合わせる。
+    for (const auto id : session_.Selection().All()) {
+        auto entity = level->FindEntity(id);
+        const auto* transform = entity.GetComponent<TransformComponent>();
+        if (!transform) {
+            continue;
+        }
+        const auto bounds = GetEntityLocalBounds(entity);
+        for (int corner = 0; corner < (bounds ? 8 : 1); ++corner) {
+            const auto local = bounds ? Vector3{corner & 1 ? bounds->high.x : bounds->low.x,
+                corner & 2 ? bounds->high.y : bounds->low.y, corner & 4 ? bounds->high.z : bounds->low.z} : Vector3{};
+            const auto point = Point(local, transform->worldMatrix);
+            if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
+                continue;
+            }
+            if (!found) {
+                low = high = point;
+                found = true;
+            } else {
+                low = {std::min(low.x, point.x), std::min(low.y, point.y), std::min(low.z, point.z)};
+                high = {std::max(high.x, point.x), std::max(high.y, point.y), std::max(high.z, point.z)};
+            }
         }
     }
-    const auto camera = MakeAffineMatrix(Vector3::One(),Quaternion::FromEulerRadians({pitch_,yaw_,0}),{});
-    position_ = pivot-Point({0,0,1},camera,0)*std::max(radius*2.5f,2.0f);
+    if (!found) {
+        return;
+    }
+    const auto pivot = (low + high) * .5f;
+    const float radius = std::max((high - low).Length() * .5f, .5f);
+    const float aspect = viewportWidth_ > 0 && viewportHeight_ > 0 ? std::max(1.f, viewportHeight_ / viewportWidth_) : 1.f;
+    const float halfFov = std::clamp(fieldOfView_, 1.f, 170.f) * .00872664626f;
+    const auto camera = MakeAffineMatrix(Vector3::One(), Quaternion::FromEulerRadians({pitch_, yaw_, 0}), {});
+    position_ = pivot - Point({0, 0, 1}, camera, 0) * std::max(radius / std::sin(halfFov) * aspect * 1.15f, 2.f);
 }
 void ViewportTools::PrepareCameraGuides(float aspect) {
     cameraGuides_.clear();
@@ -707,26 +829,88 @@ void ViewportTools::DrawOverlay(float x, float y, float width, float height, boo
     inputBlocked |= ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     const auto& io = ImGui::GetIO(); const bool hovered = !inputBlocked && ImGui::IsItemHovered();
     if(guidesVisible_) DrawSceneGuides(x,y,width,height);
-    if(hovered && !IsManipulating() && ImGui::IsMouseClicked(1)) { navigating_ = true; ImGui::SetWindowFocus(); }
-    if(!ImGui::IsMouseDown(1) || !ImGui::IsWindowFocused() || io.AppFocusLost || inputBlocked) navigating_ = false;
-    if(navigating_ && !io.WantTextInput) {
-        yaw_ += io.MouseDelta.x*0.004f; pitch_ = std::clamp(pitch_+io.MouseDelta.y*0.004f,-1.55f,1.55f);
-        const auto camera = MakeAffineMatrix(Vector3::One(),Quaternion::FromEulerRadians({pitch_,yaw_,0}),{});
-        const auto right = Point({1,0,0},camera,0), forward = Point({0,0,1},camera,0);
-        const float distance = std::min(io.DeltaTime,0.1f)*cameraSpeed_*(io.KeyShift ? 5.0f : 1.0f);
-        if(ImGui::IsKeyDown(ImGuiKey_W)) position_ = position_+forward*distance;
-        if(ImGui::IsKeyDown(ImGuiKey_S)) position_ = position_-forward*distance;
-        if(ImGui::IsKeyDown(ImGuiKey_D)) position_ = position_+right*distance;
-        if(ImGui::IsKeyDown(ImGuiKey_A)) position_ = position_-right*distance;
-        if(ImGui::IsKeyDown(ImGuiKey_E)) position_.y += distance;
-        if(ImGui::IsKeyDown(ImGuiKey_Q)) position_.y -= distance;
+    selectionFrame_ = ImGui::GetFrameCount();
+    contextClick_.reset();
+    bool focused = ImGui::IsWindowFocused();
+    if (hovered && !IsManipulating() && !marqueePending_ && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        rightPressed_ = true;
+        rightDragged_ = false;
+        ImGui::SetWindowFocus();
+        focused = ImGui::IsWindowFocused();
     }
-    if(hovered && !IsManipulating() && io.MouseWheel != 0) {
-        const auto camera = MakeAffineMatrix(Vector3::One(),Quaternion::FromEulerRadians({pitch_,yaw_,0}),{});
-        position_ = position_+Point({0,0,1},camera,0)*io.MouseWheel*2;
+    const bool movement = ImGui::IsKeyDown(ImGuiKey_W) || ImGui::IsKeyDown(ImGuiKey_A) ||
+        ImGui::IsKeyDown(ImGuiKey_S) || ImGui::IsKeyDown(ImGuiKey_D) || ImGui::IsKeyDown(ImGuiKey_Q) || ImGui::IsKeyDown(ImGuiKey_E);
+    if (rightPressed_ && ImGui::IsMouseDown(ImGuiMouseButton_Right) && !io.WantTextInput &&
+        (ImGui::IsMouseDragging(ImGuiMouseButton_Right) || movement)) {
+        navigating_ = true;
+        rightDragged_ = true;
+    }
+    // 短いRMB clickとcamera dragをrelease時に確定する。移動操作後にはmenuを開かない。
+    if (rightPressed_ && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+        if (!rightDragged_ && hovered && !IsManipulating()) {
+            contextClick_ = std::array{(io.MousePos.x - x) / width, (io.MousePos.y - y) / height};
+        }
+        rightPressed_ = false;
+        navigating_ = false;
+    }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+        navigating_ = false;
+        rightPressed_ = false;
+    }
+    if (hovered && !IsManipulating() && !marqueePending_ && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
+        panning_ = true;
+        ImGui::SetWindowFocus();
+        focused = ImGui::IsWindowFocused();
+    }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+        panning_ = false;
+    }
+    if (!focused || io.AppFocusLost || inputBlocked) {
+        navigating_ = false;
+        rightPressed_ = false;
+        panning_ = false;
+        contextClick_.reset();
+    }
+    if (navigating_ && !io.WantTextInput) {
+        yaw_ += io.MouseDelta.x * .004f;
+        pitch_ = std::clamp(pitch_ + io.MouseDelta.y * .004f, -1.55f, 1.55f);
+        const auto camera = MakeAffineMatrix(Vector3::One(), Quaternion::FromEulerRadians({pitch_, yaw_, 0}), {});
+        const auto right = Point({1, 0, 0}, camera, 0), forward = Point({0, 0, 1}, camera, 0);
+        const float distance = std::min(io.DeltaTime, .1f) * cameraSpeed_ * (io.KeyShift ? 5.f : 1.f);
+        if (ImGui::IsKeyDown(ImGuiKey_W)) {
+            position_ = position_ + forward * distance;
+        }
+        if (ImGui::IsKeyDown(ImGuiKey_S)) {
+            position_ = position_ - forward * distance;
+        }
+        if (ImGui::IsKeyDown(ImGuiKey_D)) {
+            position_ = position_ + right * distance;
+        }
+        if (ImGui::IsKeyDown(ImGuiKey_A)) {
+            position_ = position_ - right * distance;
+        }
+        if (ImGui::IsKeyDown(ImGuiKey_E)) {
+            position_.y += distance;
+        }
+        if (ImGui::IsKeyDown(ImGuiKey_Q)) {
+            position_.y -= distance;
+        }
+    }
+    if (panning_ && !navigating_ && !io.WantTextInput) {
+        const auto camera = MakeAffineMatrix(Vector3::One(), Quaternion::FromEulerRadians({pitch_, yaw_, 0}), {});
+        position_ = position_ + (Point({1, 0, 0}, camera, 0) * -io.MouseDelta.x +
+            Point({0, 1, 0}, camera, 0) * io.MouseDelta.y) * (cameraSpeed_ * .01f);
+    }
+    if (hovered && !IsManipulating() && !marqueePending_ && io.MouseWheel != 0) {
+        if (navigating_) {
+            cameraSpeed_ = std::clamp(cameraSpeed_ * std::pow(1.2f, io.MouseWheel), .1f, 1000.f);
+        } else {
+            const auto camera = MakeAffineMatrix(Vector3::One(), Quaternion::FromEulerRadians({pitch_, yaw_, 0}), {});
+            position_ = position_ + Point({0, 0, 1}, camera, 0) * io.MouseWheel * 2;
+        }
     }
     if(!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId) && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-       !io.WantTextInput && !navigating_ && !IsManipulating() && !ImGui::IsAnyItemActive()) {
+       !io.WantTextInput && !navigating_ && !panning_ && !marqueePending_ && !IsManipulating() && !ImGui::IsAnyItemActive()) {
         toolRegistry_.Commands().Dispatch(io.KeyCtrl,io.KeyShift,io.KeyAlt,[](int key) {
             return ImGui::IsKeyPressed(static_cast<ImGuiKey>(key),false);
         });
@@ -743,7 +927,7 @@ void ViewportTools::DrawOverlay(float x, float y, float width, float height, boo
         ImGuizmo::SetRect(x,y,width,height);
         ImGuizmo::SetOrthographic(false);
         ImGuizmo::PushID("NexusViewport");
-        ImGuizmo::Enable(!inputBlocked && !navigating_ && !blockedUntilRelease_ && !io.AppFocusLost);
+        ImGuizmo::Enable(!inputBlocked && !navigating_ && !panning_ && !marqueePending_ && !blockedUntilRelease_ && !io.AppFocusLost);
         auto edited = *pivot;
         const auto before = edited;
         const ImGuizmo::OPERATION operations[]{ImGuizmo::TRANSLATE,ImGuizmo::ROTATE,ImGuizmo::SCALE};
@@ -764,10 +948,64 @@ void ViewportTools::DrawOverlay(float x, float y, float width, float height, boo
     }
     const bool gizmoOwnedThisFrame = gizmoOwnsMouse_;
     CompleteInteraction();
-    if(hovered && !gizmoHovered && !gizmoOwnedThisFrame && !IsManipulating() && !blockedUntilRelease_ && !ImGui::IsAnyItemActive() && ImGui::IsMouseClicked(0))
-        Pick((io.MousePos.x-x)/width,(io.MousePos.y-y)/height,io.KeyCtrl);
+    if (marqueePending_ && (inputBlocked || io.AppFocusLost || !focused ||
+        marqueeGeneration_ != session_.Generation() || ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+        ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
+        if (marqueeGeneration_ == session_.Generation()) {
+            session_.Selection().Replace(marqueeBefore_);
+        }
+        marqueePending_ = marqueeSelecting_ = false;
+    }
+    if (hovered && !gizmoHovered && !gizmoOwnedThisFrame && !IsManipulating() && !blockedUntilRelease_ &&
+        !navigating_ && !panning_ && !ImGui::IsAnyItemActive() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        ImGui::SetWindowFocus();
+        marqueeBefore_.assign(session_.Selection().All().begin(), session_.Selection().All().end());
+        const bool hit = Pick((io.MousePos.x - x) / width, (io.MousePos.y - y) / height, io.KeyCtrl, io.KeyShift);
+        if (hit && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !io.KeyCtrl && !io.KeyShift) {
+            FocusSelection();
+        }
+        if (!hit) {
+            marqueePending_ = true;
+            marqueeSelecting_ = false;
+            marqueeAdditive_ = io.KeyShift;
+            marqueeToggle_ = io.KeyCtrl;
+            marqueeStart_ = {io.MousePos.x, io.MousePos.y};
+            marqueeGeneration_ = session_.Generation();
+        }
+    }
+    if (marqueePending_) {
+        marqueeSelecting_ |= ImGui::IsMouseDragging(ImGuiMouseButton_Left);
+        const ImVec2 start{marqueeStart_[0], marqueeStart_[1]};
+        const ImVec2 end{std::clamp(io.MousePos.x, x, x + width), std::clamp(io.MousePos.y, y, y + height)};
+        if (marqueeSelecting_) {
+            auto* draw = ImGui::GetWindowDrawList();
+            const ImVec2 low{std::min(start.x, end.x), std::min(start.y, end.y)};
+            const ImVec2 high{std::max(start.x, end.x), std::max(start.y, end.y)};
+            draw->PushClipRect({x, y}, {x + width, y + height}, true);
+            const auto accent = ImGui::GetStyleColorVec4(ImGuiCol_CheckMark);
+            draw->AddRectFilled(low, high, ImGui::GetColorU32(ImVec4{accent.x, accent.y, accent.z, .15f}));
+            draw->AddRect(low, high, ImGui::GetColorU32(ImGuiCol_CheckMark));
+            draw->PopClipRect();
+        }
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+            if (marqueeSelecting_) {
+                // 押下前の選択へ戻してから一度だけ集合演算する。frameごとのCtrl反転を防ぐ。
+                session_.Selection().Replace(marqueeBefore_);
+                SelectRectangle((start.x - x) / width, (start.y - y) / height,
+                    (end.x - x) / width, (end.y - y) / height, marqueeAdditive_, marqueeToggle_);
+            }
+            marqueePending_ = marqueeSelecting_ = false;
+        }
+    }
+
 }
 void ViewportTools::CompleteInteraction() {
+    if (marqueePending_ && selectionFrame_ != ImGui::GetFrameCount()) {
+        if (marqueeGeneration_ == session_.Generation()) {
+            session_.Selection().Replace(marqueeBefore_);
+        }
+        marqueePending_ = marqueeSelecting_ = false;
+    }
     if(!ImGui::IsMouseDown(0)) gizmoOwnsMouse_ = false;
     if(!IsManipulating()) return;
     const bool canceled = !gizmo_.IsCurrent() || ImGui::GetIO().AppFocusLost || ImGui::IsKeyPressed(ImGuiKey_Escape,false);

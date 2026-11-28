@@ -28,7 +28,11 @@ namespace NexusEngine {
 	private:
         AddComponentWindow componentBrowser_; //< 追加UIだけを委譲し、Detailsへ検索描画を詰め込まない
 		PropertyCategoryView categories_; //< ページ別の表示状態。編集履歴は共通サービスが所有する
+        std::array<char, 65> newScriptName_{};
+        std::string scriptError_;
+        bool showScriptCreation_ = false;
         std::string scriptSearch_; //< Script pickerの表示検索。型やManaged objectは保持しない
+        std::string propertySearch_;
 	};
 
 } // namespace NexusEngine

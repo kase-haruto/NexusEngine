@@ -123,7 +123,8 @@ void ContentBrowserPanel::DrawToolbar(const EditorContext &context) {
     if (ImGui::BeginPopup("ContentFilters")) {
         for (const auto &type : catalog.Types().Types()) {
             bool enabled = state_.filters.contains(type.labelKey);
-            if (ImGui::Checkbox(context.text.Text(type.labelKey).c_str(), &enabled)) {
+            if (UI::IconMenuItem(type.icon, context.text.Text(type.labelKey).c_str(), enabled)) {
+                enabled = !enabled;
                 if (enabled) {
                     state_.filters.insert(type.labelKey);
                 } else {

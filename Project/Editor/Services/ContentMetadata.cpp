@@ -161,7 +161,7 @@ bool ReferenceCandidate(const std::string &text) {
     static const std::set<std::string> extensions{
         ".png",        ".jpg",        ".jpeg",    ".tga",      ".bmp",   ".dds",    ".hdr",
         ".gltf",       ".glb",        ".obj",     ".mtl",      ".bin",   ".mat",    ".nxmat",
-        ".level",      ".json",       ".prefab",  ".nxprefab", ".curve", ".nxanim", ".nxcontroller",
+        ".level",      ".json",       ".prefab",  ".nxprefab", ".inputaction", ".inputcontext", ".curve", ".nxanim", ".nxcontroller",
         ".nxtimeline", ".nxretarget", ".nxlayer", ".wav",      ".ogg",   ".mp3",    ".hlsl",
         ".hlsli",      ".h",          ".hpp",     ".cpp",      ".cs"};
     return extensions.contains(extension);
@@ -222,7 +222,7 @@ Result<ContentMetadata> ContentMetadataProvider::Read(const std::filesystem::pat
     });
     static const std::set<std::string> textExtensions{
         ".glb",      ".gltf",  ".obj",      ".mtl",          ".json",       ".level",      ".prefab",
-        ".nxprefab", ".curve", ".nxanim",   ".nxcontroller", ".nxtimeline", ".nxretarget", ".nxlayer",
+        ".nxprefab", ".inputaction", ".inputcontext", ".curve", ".nxanim",   ".nxcontroller", ".nxtimeline", ".nxretarget", ".nxlayer",
         ".hlsl",     ".hlsli", ".cpp",      ".cc",           ".cxx",        ".h",          ".hpp",
         ".hxx",      ".cs",    ".settings", ".mat",          ".nxmat"};
     if (!textExtensions.contains(extension)) {

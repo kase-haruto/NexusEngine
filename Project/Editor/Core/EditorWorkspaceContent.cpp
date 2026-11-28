@@ -1,9 +1,11 @@
 #include "EditorWorkspace.h"
 #include <algorithm>
 #include "Editor/Services/ContentBrowserServices.h"
-#include "Editor/Gui/Panels/InputMapPanel.h"
+#include "Editor/Gui/Panels/InputConfigurationPanel.h"
 #include "Runtime/Project/ProjectContext.h"
 #include "Platform/FileSystem/AtomicFile.h"
+#include "Runtime/Application/ApplicationPaths.h"
+#include "Platform/FileSystem/AssetIdentity.h"
 #include "Foundation/Utility/String/ConvertString.h"
 
 namespace NexusEngine {
@@ -23,6 +25,44 @@ void EditorWorkspace::InitializeContentServices(const std::filesystem::path &roo
         panels_.Open("Details");
     };
     const auto config = project ? project->Config() : root / "Config";
+    for(const bool action : {true, false}) {
+        service.assetCreators.push_back({action ? "input.createAction" : "input.createContext", "settings",
+            [this, action](const std::filesystem::path& directory) -> Result<void> {
+                if(session_.IsPlaying()) {
+                    return std::unexpected(Error(ErrorCategory::Resource, 280, "Stop Play before creating Input Assets."));
+                }
+                const auto destination = ResolveProjectPath(assets_->Root(), directory);
+                if(!destination) {
+                    return std::unexpected(destination.error());
+                }
+                for(size_t index = 1; index < 10000; ++index) {
+                    const auto name = (action ? "IA_Action" : "IMC_Context") + std::to_string(index);
+                    const auto file = *destination / (name + (action ? ".inputaction" : ".inputcontext"));
+                    if(std::filesystem::exists(file)) {
+                        continue;
+                    }
+                    InputActionAsset inputAction;
+                    InputMappingContextAsset inputContext;
+                    inputAction.name = name;
+                    inputContext.name = name;
+                    const auto saved = action ? InputAssets::Save(file, inputAction) : InputAssets::Save(file, inputContext);
+                    if(!saved) {
+                        return saved;
+                    }
+                    const auto reference = EnsureAssetIdentity(assets_->Root(), file);
+                    if(!reference) {
+                        return std::unexpected(reference.error());
+                    }
+                    assets_->Refresh();
+                    pendingInputAsset_ = file;
+                    panels_.Open("InputConfiguration");
+                    return {};
+                }
+                return std::unexpected(Error(ErrorCategory::Resource, 280, "Cannot allocate an Input Asset name."));
+            }, [this](const auto& directory) {
+                return ResolveProjectPath(assets_->Root(), directory).has_value();
+            }});
+    }
     service.library.Initialize(&settings_, AssetCatalog::Utf8(assets_->Root()), config);
     service.AddRoot("Content", "browser.assets", "content", *assets_);
     service.AddRoot("Source", "browser.source", "source", *sources_, false, true);
@@ -124,17 +164,17 @@ void EditorWorkspace::InitializeContentServices(const std::filesystem::path &roo
                                 [this] {
                                     return renderGraph_.Save();
                                 }});
-    const auto input = [this]() -> InputMapPanel * {
+    const auto input = [this]() -> InputConfigurationPanel * {
         for (auto &entry : panels_.Entries()) {
-            if (entry.id == "InputMap") {
-                return dynamic_cast<InputMapPanel *>(entry.panel.get());
+            if (entry.id == "InputConfiguration") {
+                return dynamic_cast<InputConfigurationPanel *>(entry.panel.get());
             }
         }
         return nullptr;
     };
-    service.documents.Register({"InputMap", "Input Map",
+    service.documents.Register({"InputConfiguration", "Input Map",
                                 [config] {
-                                    return config / "InputMap.settings";
+                                    return config / "Input.settings";
                                 },
                                 [input] {
                                     auto *panel = input();
@@ -144,6 +184,17 @@ void EditorWorkspace::InitializeContentServices(const std::filesystem::path &roo
                                     auto *panel = input();
                                     return panel ? panel->SaveDraft() : Result<void>{};
                                 }});
+    service.documents.Register({"InputAsset", "Input Asset",
+        [input] {
+            const auto* panel = input();
+            return panel ? panel->EditedPath() : std::filesystem::path{};
+        }, [input] {
+            const auto* panel = input();
+            return panel && panel->HasUnsavedChanges();
+        }, [input]() -> Result<void> {
+            auto* panel = input();
+            return panel ? panel->SaveDraft() : Result<void>{};
+        }});
     commands_.Register("file.saveAll", {[this] {
                                             Report(contentBrowser_->documents.SaveAll());
                                         },

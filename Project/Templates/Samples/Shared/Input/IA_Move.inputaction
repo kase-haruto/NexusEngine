@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "name": "Move",
+  "type": 2,
+  "consumeInput": true,
+  "modifiers": [
+    {
+      "kind": 4,
+      "value": [
+        1,
+        1
+      ]
+    }
+  ],
+  "trigger": {
+    "kind": 0,
+    "threshold": 0.2,
+    "seconds": 0.5,
+    "chord": ""
+  }
+}

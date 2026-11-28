@@ -27,6 +27,7 @@ enum class ContentInspectorMode { Metadata, Dependencies, References };
  *---------------------------------------------------------------------------------------*/
 class ContentBrowserServices final {
   public:
+    std::vector<ContentItemAction> assetCreators; //< 各機能の作成callback。Browserは具体Asset型を知らない。
     EditorSettingsStore *settings = nullptr; //< Workspaceより短い借用。OriginはUser設定だけへ保存
     std::optional<ContentImportOrigin> Origin(const ContentReference &reference) const;
     Result<void> RememberOrigins(std::span<const std::pair<ContentReference, ContentImportOrigin>> origins);
@@ -37,6 +38,9 @@ class ContentBrowserServices final {
     ContentMetadataRequest metadata;
     std::function<void()> showInspector, contentChanged;
     std::vector<ContentBrowserRoot> roots;
+    std::vector<std::filesystem::path> fileClipboard; //< Browser間で共有するAsset fileの値。Sourceの複製は専用生成器を使う
+    bool clipboardCut = false;
+    std::string fileClipboardText; //< OS clipboardが別の内容へ変わったら古い切り取りを貼り付けない
     void AddRoot(std::string id, std::string label, std::string icon, AssetCatalog &catalog, bool readOnly = false,
                  bool source = false);
     void AddOwnedRoot(std::string id, std::string label, std::string icon, std::filesystem::path path, bool readOnly,

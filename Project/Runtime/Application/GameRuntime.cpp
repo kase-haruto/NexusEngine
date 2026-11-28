@@ -197,7 +197,7 @@ Result<void> GameRuntime::Update(float deltaTime) {
         auto next=std::make_unique<Level>("Level",level_->GetReflectionRegistration());
         auto root=next->SetResourceRoot(level_->ResourceRoot()); if(!root) return root;
         if(!level_->InputConfiguration().empty()) {
-            auto configured = next->SetInputConfiguration(level_->InputConfiguration());
+            auto configured = next->SetInputConfiguration(level_->InputConfiguration(), level_->InputAssetRoot());
             if(!configured) {
                 return configured;
             }

@@ -1,5 +1,7 @@
 # エディタから生成するC#・C++ Behaviour
 
+C#のコードの書き方は、[C#スクリプト入門・APIガイド](CSharpScriptingGuide.md)を参照してください。必要なnamespaceとLifecycle、用途別APIの使用例を説明しています。
+
 参照保存・時計・タイマー・固定更新・Collider／衝突レイヤーの追加APIは[利用ガイド](GameReferencesTimePhysicsREADME.md)を参照してください。
 
 Tools → Project Modules / Build / Packageを開き、Source ModuleとSource nameを指定してCreate Behaviourを押します。C++ではSource typeをEntity Behaviourにします。C#・C++ともに、ゲーム処理を書く5つの関数と、呼ばれるタイミング・書く場所を説明する日本語コメントを生成します。

@@ -57,6 +57,36 @@ bool SceneEditService::AddScriptInstance(const TypeDescriptor& type) {
         return true;
     });
 }
+bool SceneEditService::AttachGeneratedScript(std::string_view type, std::span<const PersistentId> targets) {
+    // 生成器の永続IDはビルド前から保存できる。実行型への解決は既存ランタイムが行う。
+    if(type.empty() || targets.empty()) {
+        return false;
+    }
+    return Execute("edit.addComponent", [type, targets](Level& level) {
+        for(const auto id : targets) {
+            auto entity = level.FindEntity(id);
+            if(!entity.IsAlive()) {
+                return false;
+            }
+            auto* scripts = entity.GetComponent<ScriptComponent>();
+            if(!scripts) {
+                scripts = entity.AddComponent<ScriptComponent>();
+            }
+            if(!scripts || scripts->additional.size() >= 31 || scripts->FindScript(type)) {
+                return false;
+            }
+            if(scripts->scriptType.empty()) {
+                scripts->scriptType = type;
+            } else {
+                ScriptAttachment slot;
+                slot.scriptType = type;
+                scripts->additional.push_back(std::move(slot));
+            }
+        }
+        return true;
+    });
+}
+
 bool SceneEditService::RemoveValueComponent(const TypeDescriptor& type) {
     if(!type.valueBacked) {
         return false;

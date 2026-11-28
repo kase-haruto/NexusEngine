@@ -53,6 +53,11 @@ class ContentBrowserPanel final : public IEditorPanel {
     void DrawEntryActions(const EditorContext &context, const AssetEntry &entry);
     void DrawSourceAttachment(const EditorContext &context, const std::filesystem::path &file);
     void DrawSourceBuild(const EditorContext &context);
+    bool CanCopyFiles() const;
+    bool CanPasteFiles(const std::filesystem::path& directory) const;
+    void CopyFiles(bool cut);
+    void PasteFiles(const EditorContext& context, const std::filesystem::path& directory);
+    void DrawClipboardActions(const EditorContext& context, const std::filesystem::path& directory);
     void DrawAssetView(const EditorContext &context);
     void DrawDialogs(const EditorContext &context);
     void DrawCreateMenu(const EditorContext &context, const std::filesystem::path &directory);

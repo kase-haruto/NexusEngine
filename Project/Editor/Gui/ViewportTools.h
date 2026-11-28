@@ -26,7 +26,11 @@ namespace NexusEngine {
         /** \brief 現在の編集Cameraから行列を求める。位置・回転には触れない */
         std::optional<RenderCamera> ResolveEditCamera(float aspect) const;
 		/** \brief 正規化Viewport座標からCamera/Light/環境アイコン、または最近傍の三角形を選択する */
-		bool Pick(float x, float y, bool toggle);
+		bool Pick(float x, float y, bool toggle, bool additive = false);
+        /** 選択を変えずに対象を調べる。右クリックで既存の複数選択を維持するために使う。 */
+        PersistentId HitTest(float x, float y) const;
+        bool SelectRectangle(float left, float top, float right, float bottom, bool additive = false, bool toggle = false);
+        std::optional<std::array<float, 2>> TakeContextClick();
 		/** \brief 選択の境界へ編集Cameraを寄せる */
 		void FocusSelection();
 		/** \brief 主選択の表示形状の中心とEntityの軸/scaleからGizmo行列を作る。形状がなければEntity原点 */
@@ -92,6 +96,13 @@ namespace NexusEngine {
 		float					  cameraSpeed_ = 10, fieldOfView_ = 60;
 		int						  previewSize_	= 1;	 //< 小・中・大の表示サイズ。描画解像度と構図は固定
 		bool					  navigating_	= false; //< RMB dragのcapture状態
+        bool rightPressed_ = false, rightDragged_ = false, panning_ = false;
+        bool marqueePending_ = false, marqueeSelecting_ = false, marqueeAdditive_ = false, marqueeToggle_ = false;
+        std::array<float, 2> marqueeStart_{};
+        std::vector<PersistentId> marqueeBefore_;
+        size_t marqueeGeneration_ = 0;
+        int selectionFrame_ = -1;
+        std::optional<std::array<float, 2>> contextClick_;
 		bool					  gizmoVisible_ = true;
 		TransformGizmoTransaction gizmo_;						//< ImGuizmoの一操作とLocal TRS履歴の接続
 		bool					  blockedUntilRelease_ = false; //< Escape取消直後の同じmouse pressで再開しない

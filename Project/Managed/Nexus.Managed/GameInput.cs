@@ -102,6 +102,9 @@ public sealed class GamepadInputState
 }
 
 /// <summary>全操作の不変snapshot。同じframeの押下は読むたびに消費しない。</summary>
+[Flags]
+public enum InputTriggerEvent : uint { Started=1, Ongoing=2, Triggered=4, Completed=8, Canceled=16 }
+
 public sealed class InputActions
 {
     private readonly Dictionary<string, ActionValue> actions = new(StringComparer.Ordinal);
@@ -111,17 +114,19 @@ public sealed class InputActions
     {
         public readonly Vector2 Value;
         public readonly bool Down, Pressed, Released;
-        public ActionValue(Vector2 value, bool down, bool pressed, bool released)
+        public readonly uint Events;
+        public ActionValue(Vector2 value, bool down, bool pressed, bool released, uint events)
         {
             Value = value;
             Down = down;
             Pressed = pressed;
             Released = released;
+            Events = events;
         }
     }
     internal InputActions(byte[] data)
     {
-        if(data.Length != 2888 || BitConverter.ToUInt32(data, 0) > 32 || BitConverter.ToUInt32(data, 4) > 1)
+        if(data.Length != 3016 || BitConverter.ToUInt32(data, 0) > 32 || BitConverter.ToUInt32(data, 4) > 1)
             throw new InvalidOperationException("Input Actions ABI mismatch.");
         Context = Name(data, 8);
         Focused = BitConverter.ToUInt32(data, 4) != 0;
@@ -136,8 +141,10 @@ public sealed class InputActions
                 BitConverter.ToUInt32(data, offset + 76) > 1 || BitConverter.ToUInt32(data, offset + 80) > 1 ||
                 BitConverter.ToUInt32(data, offset + 84) > 1 || actions.ContainsKey(name))
                 throw new InvalidOperationException("Invalid Input Action state.");
+            var events = BitConverter.ToUInt32(data, 2888 + index * 4);
+            if (events > 31) throw new InvalidOperationException("Invalid Input trigger events.");
             actions.Add(name, new ActionValue(value, BitConverter.ToUInt32(data, offset + 76) != 0,
-                BitConverter.ToUInt32(data, offset + 80) != 0, BitConverter.ToUInt32(data, offset + 84) != 0));
+                BitConverter.ToUInt32(data, offset + 80) != 0, BitConverter.ToUInt32(data, offset + 84) != 0, events));
         }
     }
     private static string Name(byte[] data, int offset)
@@ -146,6 +153,8 @@ public sealed class InputActions
         if(length < 0) throw new InvalidOperationException("Unterminated Input Action name.");
         return System.Text.Encoding.UTF8.GetString(data, offset, length);
     }
+    public bool HasEvent(string name, InputTriggerEvent events) => actions.TryGetValue(name, out var action) && (action.Events & (uint)events) != 0;
+    public bool Triggered(string name) => HasEvent(name, InputTriggerEvent.Triggered);
     public bool Contains(string name) => actions.ContainsKey(name);
     public bool Down(string name) => actions.TryGetValue(name, out var action) && action.Down;
     public bool Pressed(string name) => actions.TryGetValue(name, out var action) && action.Pressed;
@@ -159,20 +168,22 @@ public sealed partial class GameWorld
     public InputActions ReadActions()
     {
         var request = new byte[68];
-        BitConverter.GetBytes(2u).CopyTo(request, 0);
+        BitConverter.GetBytes(4u).CopyTo(request, 0);
         return new InputActions(InvokeWorldCommand("nexus.engine.input", default, request, false));
     }
-    /// <summary>次の入力frameからContextを切り替える。空Contextの定義は常に有効。</summary>
-    public void SetInputContext(string context)
+    /// <summary>次のframeからContextを追加する。高いpriorityが同じ入力を優先する。</summary>
+    public void AddMappingContext(string context, int priority = 0) => ChangeMappingContext(5u, context, priority);
+    public void RemoveMappingContext(string context) => ChangeMappingContext(6u, context, 0);
+    public void ClearMappingContexts() => ChangeMappingContext(7u, "", 0);
+    private void ChangeMappingContext(uint operation, string context, int priority)
     {
-        if(string.IsNullOrEmpty(context)) throw new ArgumentException("Context is required.", nameof(context));
-        foreach(var character in context)
-            if(character <= 32 || character == 127) throw new ArgumentException("Invalid Context name.", nameof(context));
+        if (context == null || (operation != 7 && context.Length == 0)) throw new ArgumentException("Context is required.", nameof(context));
         var bytes = System.Text.Encoding.UTF8.GetBytes(context);
-        if(bytes.Length > 63) throw new ArgumentException("Context exceeds 63 UTF-8 bytes.", nameof(context));
-        var request = new byte[68];
-        BitConverter.GetBytes(3u).CopyTo(request, 0);
+        if (bytes.Length > 63) throw new ArgumentException("Context exceeds 63 UTF-8 bytes.", nameof(context));
+        var request = new byte[72];
+        BitConverter.GetBytes(operation).CopyTo(request, 0);
         bytes.CopyTo(request, 4);
+        BitConverter.GetBytes(priority).CopyTo(request, 68);
         InvokeWorldCommand("nexus.engine.input", default, request, true);
     }
 }

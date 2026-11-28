@@ -1,5 +1,7 @@
 # NexusEngine ゲーム開発API一覧 — C++ / C#
 
+初めてC#でゲームを作る方は、[C#スクリプト入門・APIガイド](CSharpScriptingGuide.md)から始めてください。必要なusing、関数を書く場所、移動・入力などのコード例、BuildとEntityへのアタッチ手順をまとめています。
+
 参照保存・時計・タイマー・固定更新・Collider／衝突レイヤーの追加APIは[利用ガイド](GameReferencesTimePhysicsREADME.md)を参照してください。
 
 更新日: 2026-11-14。現在の公開ヘッダーとManaged sourceを基準にした一覧。

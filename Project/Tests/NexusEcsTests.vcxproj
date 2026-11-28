@@ -34,7 +34,8 @@
     <ClCompile Include="..\Runtime\Scene\TransformSystem.cpp" />
     <ClCompile Include="..\Runtime\Scene\TransformUpdateSystem.cpp" />
     <ClCompile Include="..\Runtime\Level\Level.cpp" />
-    <ClCompile Include="..\Runtime\Input\InputMap.cpp" />
+    <ClCompile Include="..\Runtime\Input\InputConfiguration.cpp" />
+    <ClCompile Include="..\Runtime\Input\InputAssets.cpp" />
     <ClCompile Include="..\Runtime\Level\LevelSerializer.cpp" />
     <ClCompile Include="..\Runtime\Rendering\RenderSceneExtractor.cpp" />
   </ItemGroup>

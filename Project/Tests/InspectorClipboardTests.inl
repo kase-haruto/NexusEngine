@@ -1,0 +1,40 @@
+void InspectorClipboardTests() {
+    Fixture f;
+    auto first = f.session.GetLevel()->CreateEntity("First");
+    auto second = f.session.GetLevel()->CreateEntity("Second");
+    const auto firstId = Id(first);
+    const auto secondId = Id(second);
+    const PropertyHandle source{firstId, "Transform", "translation"};
+    const PropertyHandle target{secondId, "Transform", "translation"};
+    const std::array<float, 3> copied{2, 3, 4};
+    assert(f.properties.Preview(source, copied));
+    f.properties.Commit();
+    assert(f.properties.CopyValue(source));
+    assert(f.properties.CanPasteValue(target));
+    const PropertyHandle incompatible{secondId, "Name", "name"};
+    assert(!f.properties.CanPasteValue(incompatible));
+    const std::array invalidTargets{target, incompatible};
+    assert(!f.properties.PasteValue(invalidTargets));
+    const std::array<float, 3> zero{};
+    assert((std::get<std::array<float, 3>>(*f.properties.Read(target)) == zero));
+    const std::array targets{target};
+    assert(f.properties.PasteValue(targets));
+    assert((std::get<std::array<float, 3>>(*f.properties.Read(target)) == copied));
+    assert(f.properties.Undo());
+    assert((std::get<std::array<float, 3>>(*f.properties.Read(target)) == zero));
+    assert(f.properties.Redo());
+
+    assert(f.properties.CopyComponent({firstId, "Transform", {}}));
+    const std::array<float, 3> changed{8, 9, 10};
+    assert(f.properties.Preview(source, changed));
+    f.properties.Commit();
+    const std::array components{PropertyHandle{firstId, "Transform", {}}, PropertyHandle{secondId, "Transform", {}}};
+    assert(f.properties.PasteComponent(components));
+    assert((std::get<std::array<float, 3>>(*f.properties.Read(source)) == copied));
+    assert(f.properties.Undo());
+    assert((std::get<std::array<float, 3>>(*f.properties.Read(source)) == changed));
+    assert(!f.properties.CanPasteComponent({secondId, "Name", {}}));
+    assert(f.types.Unregister("Transform"));
+    assert(!f.properties.CanPasteComponent({secondId, "Transform", {}}));
+    std::cout << "PASS: Inspector clipboard type checks, value snapshots, multi-target paste, Undo/Redo and Registry invalidation.\n";
+}

@@ -1,4 +1,5 @@
 #include "OutlinerPanel.h"
+#include "Editor/Gui/Icons/EditorIcons.h"
 #include "Editor/Core/EditorSession.h"
 #include "Editor/Gui/Widgets/SearchBar.h"
 #include "Editor/Gui/Widgets/SourceAttachment.h"
@@ -15,7 +16,7 @@
 #include <set>
 
 namespace NexusEngine {
-	void OutlinerPanel::Rebuild(Level& level) {
+	void OutlinerPanel::Rebuild(Level& level, const TypeRegistry& types) {
 		++builds_;
 		std::set<std::string> expanded;
 		for(const auto& row : rows_)
@@ -26,7 +27,16 @@ namespace NexusEngine {
 			auto*	   hierarchy = entity.GetComponent<HierarchyComponent>();
 			auto	   key		 = std::to_string(persistent.value.high) + ':' + std::to_string(persistent.value.low);
 			const bool open		 = expanded.contains(key);
-			rows_.push_back({persistent.value, entity.GetId(), hierarchy ? hierarchy->parent : EntityId{}, name.name, std::move(key), {}, open});
+			rows_.push_back({persistent.value, entity.GetId(), hierarchy ? hierarchy->parent : EntityId{}, name.name, std::move(key), {}, open, {}});
+			// 必須のName/Transformより、そのObjectの役割を示す追加可能な型を並べる。
+			// FactoryやDescriptorをcacheせず、Reload後も値だけで表示できるようにする。
+			for (const auto& [id, type] : types.Types()) {
+				if (!type.contains || (!type.add && !type.addInstance && !type.remove) || !type.contains(entity)) {
+					continue;
+				}
+				rows_.back().components.push_back({type.editor.icon.empty() ? "component.Default" : type.editor.icon,
+					type.editor.displayName.empty() ? type.labelKey : type.editor.displayName, id});
+			}
 		});
 		using Key				  = std::pair<uint32_t, uint32_t>;
 		const auto			  key = [](EntityId id) { return Key{id.index, id.generation}; };
@@ -67,30 +77,66 @@ namespace NexusEngine {
 		if(!level || !level->GetScene()) return;
 		if(UI::SearchBar("OutlinerSearch", searchText_, context.text.Text("search").c_str())) visibleDirty_ = true;
 		const auto count = level->GetScene()->GetEntityCount();
-		if(scene_ != level->GetScene() || revision_ != context.properties.Revision() || generation_ != context.session.Generation() || count_ != count) {
+		if(scene_ != level->GetScene() || revision_ != context.properties.Revision() || generation_ != context.session.Generation() || count_ != count || typeGeneration_ != context.types.Generation()) {
 			if(generation_ != context.session.Generation()) {
 				rows_.clear();
 				anchor_ = {};
 			}
-			Rebuild(*level);
+			Rebuild(*level, context.types);
+			typeGeneration_ = context.types.Generation();
 			scene_		= level->GetScene();
 			revision_	= context.properties.Revision();
 			generation_ = context.session.Generation();
 			count_		= count;
 		}
 		// Nameの入力中にも検索結果を更新する。確定後はRevisionで通常の無効化へ戻る。
-		if(context.properties.HasPendingChanges()) Rebuild(*level);
+		if(context.properties.HasPendingChanges()) Rebuild(*level, context.types);
 		if(visibleDirty_) RebuildVisible();
 		std::optional<std::pair<PersistentId, PersistentId>> reparent;
-		bool												 remove = false;
 		std::string											 createCommand;
+        std::string pendingCommand;
+        bool openBrowser = false, openRename = false;
+        // 構造変更は行の走査後へ送る。Popup中のRow/Entity参照をWorld交換で無効化しない。
+        const auto commandItem = [&](const char* icon, const char* label, const char* command) {
+            if (UI::IconMenuItem(icon, context.text.Text(label).c_str(), false,
+                                 context.commands.CanExecute(command), context.commands.Shortcut(command))) {
+                pendingCommand = command;
+            }
+        };
+        const auto viewMenu = [&] {
+            if (UI::IconMenuItem("view_list", context.text.Text("outliner.selectVisible").c_str(), false, !visible_.empty())) {
+                context.properties.Commit();
+                std::vector<PersistentId> ids;
+                for (const auto& item : visible_) {
+                    ids.push_back(rows_[item.row].id);
+                }
+                context.selection.Replace(ids);
+            }
+            if (UI::IconMenuItem("viewport.select", context.text.Text("outliner.clearSelection").c_str(), false,
+                                 !context.selection.All().empty())) {
+                context.properties.Commit();
+                context.selection.Clear();
+            }
+            ImGui::Separator();
+            for (const bool expand : {true, false}) {
+                if (UI::IconMenuItem(expand ? "folder_open" : "folder",
+                                     context.text.Text(expand ? "outliner.expandAll" : "outliner.collapseAll").c_str())) {
+                    for (auto& item : rows_) {
+                        item.open = expand;
+                    }
+                    visibleDirty_ = true;
+                }
+            }
+        };
+
 		// Sceneの変更は行の走査後に実行する。既存Commandの実行可否とUndoを共用する。
 		const auto createMenu = [&] {
 			if(ImGui::BeginMenu(context.text.Text("edit.create").c_str())) {
 				for(const auto& [label, command] : {
 						std::pair{"edit.create", "scene.entity"}, {"scene.model", "scene.model"}, {"scene.camera", "scene.camera"}, {"scene.light", "scene.light"}, {"scene.sky", "scene.sky"}}) {
-					if(ImGui::MenuItem(context.text.Label(label, command).c_str(), nullptr, false, context.commands.CanExecute(command)))
+					if (UI::IconMenuItem(command, context.text.Label(label, command).c_str(), false, context.commands.CanExecute(command))) {
 						createCommand = command;
+					}
 				}
 				ImGui::EndMenu();
 			}
@@ -109,13 +155,109 @@ namespace NexusEngine {
                         ImGui::EndDragDropTarget();
                     }
                 };
+                const auto rowMenu = [&](Row& row) {
+                    // 選択済みの行は複数選択を維持し、未選択行だけを右クリック対象へ切り替える。
+                    if (!context.selection.Contains(row.id)) {
+                        context.properties.Commit();
+                        context.selection.Select(row.id);
+                    }
+                    const bool editing = context.commands.CanExecute("edit.delete");
+                    commandItem("viewport.cameraTools", "viewport.focus", "viewport.focus");
+                    commandItem("details.Object", "outliner.details", "focus.details");
+                    if (UI::IconMenuItem("rename", context.text.Text("outliner.rename").c_str(), false,
+                                         editing && row.name.size() < renameBuffer_.size())) {
+                        renameTarget_ = row.id;
+                        renameGeneration_ = context.session.Generation();
+                        renameBuffer_.fill(0);
+                        std::copy(row.name.begin(), row.name.end(), renameBuffer_.begin());
+                        openRename = true;
+                    }
+                    ImGui::Separator();
+                    createMenu();
+                    if (UI::IconMenuItem("add", context.text.Text("edit.addComponent").c_str(), false, editing)) {
+                        openBrowser = true;
+                    }
+                    if (ImGui::BeginMenu(context.text.Text("outliner.hierarchy").c_str())) {
+                        const auto parent = std::ranges::find(rows_, row.parent, &Row::local);
+                        if (UI::IconMenuItem("folder_up", context.text.Text("outliner.selectParent").c_str(), false,
+                                             parent != rows_.end())) {
+                            context.properties.Commit();
+                            context.selection.Select(parent->id);
+                        }
+                        if (UI::IconMenuItem("view_list", context.text.Text("outliner.selectChildren").c_str(), false,
+                                             !row.children.empty())) {
+                            context.properties.Commit();
+                            std::vector<PersistentId> ids;
+                            for (const auto child : row.children) {
+                                ids.push_back(rows_[child].id);
+                            }
+                            context.selection.Replace(ids);
+                        }
+                        if (UI::IconMenuItem("move", context.text.Text("outliner.detach").c_str(), false,
+                                             editing && parent != rows_.end())) {
+                            reparent = std::make_pair(row.id, PersistentId{});
+                        }
+                        ImGui::Separator();
+                        for (const bool expand : {true, false}) {
+                            if (UI::IconMenuItem(expand ? "folder_open" : "folder",
+                                                 context.text.Text(expand ? "outliner.expandBranch" : "outliner.collapseBranch").c_str(),
+                                                 false, !row.children.empty())) {
+                                std::vector<size_t> stack{static_cast<size_t>(&row - rows_.data())};
+                                std::vector<bool> visited(rows_.size());
+                                while (!stack.empty()) {
+                                    const auto index = stack.back();
+                                    stack.pop_back();
+                                    if (visited[index]) {
+                                        continue;
+                                    }
+                                    visited[index] = true;
+                                    rows_[index].open = expand;
+                                    stack.insert(stack.end(), rows_[index].children.begin(), rows_[index].children.end());
+                                }
+                                visibleDirty_ = true;
+                            }
+                        }
+                        ImGui::EndMenu();
+                    }
+                    if (ImGui::BeginMenu(context.text.Text("outliner.copyInfo").c_str())) {
+                        if (UI::IconMenuItem("copy", context.text.Text("outliner.copyName").c_str())) {
+                            ImGui::SetClipboardText(row.name.c_str());
+                        }
+                        if (UI::IconMenuItem("copy_path", context.text.Text("outliner.copyId").c_str())) {
+                            ImGui::SetClipboardText(row.key.c_str());
+                        }
+                        if (UI::IconMenuItem("component.Default", context.text.Text("outliner.copyTypes").c_str())) {
+                            std::string ids;
+                            for (const auto& component : row.components) {
+                                if (!ids.empty()) {
+                                    ids += "\n";
+                                }
+                                ids += component.type;
+                            }
+                            ImGui::SetClipboardText(ids.c_str());
+                        }
+                        ImGui::EndMenu();
+                    }
+                    PropertyHandle handle{row.id, "PrimitiveRender", "enabled"};
+                    const auto value = context.properties.Read(handle);
+                    const bool supported = editing && value && std::holds_alternative<bool>(*value);
+                    if (UI::IconMenuItem("viewport.show", context.text.Text("property.visible").c_str(),
+                                         supported && std::get<bool>(*value), supported)) {
+                        context.properties.Preview(handle, !std::get<bool>(*value));
+                        context.properties.Commit();
+                    }
+                    ImGui::Separator();
+                    commandItem("delete", "edit.delete", "edit.delete");
+                };
                 ImGui::BeginChild("rows", {0, -ImGui::GetFrameHeightWithSpacing()});
                 ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, {ImGui::GetStyle().CellPadding.x, 0});
                 ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt, IM_COL32(45, 45, 45, 255));
-                if (ImGui::BeginTable("Entities", 1,
+                if (ImGui::BeginTable("Entities", 2,
                                       ImGuiTableFlags_RowBg | ImGuiTableFlags_NoSavedSettings |
-                                          ImGuiTableFlags_SizingStretchSame)) {
-                    ImGui::TableSetupColumn("Name");
+                                          ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp)) {
+                    ImGui::TableSetupColumn(context.text.Text("outliner.itemLabel").c_str(), ImGuiTableColumnFlags_WidthStretch, 2.f);
+                    ImGui::TableSetupColumn(context.text.Text("outliner.type").c_str(), ImGuiTableColumnFlags_WidthStretch, 1.f);
+                    ImGui::TableHeadersRow();
                     ImGuiListClipper clipper;
                     clipper.Begin(static_cast<int>(visible_.size()));
 
@@ -139,7 +281,43 @@ namespace NexusEngine {
                                 flags |= ImGuiTreeNodeFlags_Selected;
                             }
                             ImGui::SetNextItemOpen(row.open, ImGuiCond_Always);
-                            const bool expanded = ImGui::TreeNodeEx("entity", flags, "%s", row.name.c_str());
+                            const bool expanded = ImGui::TreeNodeEx("entity", flags, " ");
+                            // 装飾はDrawListだけへ描く。LastItemをTreeNodeのまま保ち、
+                            // 選択・右クリック・Drag/Dropの対象領域を分割しない。
+                            const auto minimum = ImGui::GetItemRectMin();
+                            const auto maximum = ImGui::GetItemRectMax();
+                            const float side = ImGui::GetFontSize();
+                            const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+                            ImVec2 position{minimum.x + ImGui::GetTreeNodeToLabelSpacing(),
+                                            minimum.y + (maximum.y - minimum.y - side) * .5f};
+                            auto* draw = ImGui::GetWindowDrawList();
+                            draw->PushClipRect(minimum, maximum, true);
+                            std::array<std::string_view, 3> shown{};
+                            size_t shownCount = 0;
+                            for (const auto& component : row.components) {
+                                if (shownCount == shown.size() || std::ranges::find(shown, component.icon) != shown.end()) {
+                                    continue;
+                                }
+                                UI::DrawEditorIcon(component.icon, position, side);
+                                position.x += side + gap;
+                                shown[shownCount++] = component.icon;
+                            }
+                            if (shownCount == 0) {
+                                UI::DrawEditorIcon("details.Object", position, side);
+                                position.x += side + gap;
+                            }
+                            draw->AddText(position, ImGui::GetColorU32(ImGuiCol_Text), row.name.c_str());
+                            draw->PopClipRect();
+                            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+                                ImGui::BeginTooltip();
+                                ImGui::TextUnformatted(row.name.c_str());
+                                for (const auto& component : row.components) {
+                                    UI::EditorIcon(component.icon);
+                                    ImGui::SameLine();
+                                    ImGui::Text("%s (%s)", context.text.Text(component.label).c_str(), component.type.c_str());
+                                }
+                                ImGui::EndTooltip();
+                            }
                             if (expanded != row.open) {
                                 row.open = expanded;
                                 visibleDirty_ = true;
@@ -184,48 +362,28 @@ namespace NexusEngine {
                             if (auto type = UI::AcceptSourceAttachment(context)) {
                                 attach = std::make_pair(row.id, std::move(*type));
                             }
-                            if (ImGui::BeginPopupContextItem()) {
-                                if (!context.selection.Contains(row.id)) {
-                                    context.properties.Commit();
-                                    context.selection.Select(row.id);
-                                }
-                                createMenu();
-                                ImGui::Separator();
-                                if (ImGui::MenuItem(context.text.Text("edit.rename").c_str())) {
-                                    context.commands.Execute("focus.details");
-                                }
-                                // Hierarchyからも登録型を選べる。変更は描画終了後、既存の対象ID付きtransactionへ渡す。
-                                if (ImGui::BeginMenu(context.text.Text("script.attach").c_str(),
-                                                     !context.session.IsPlaying())) {
-                                    for (const auto &[typeId, type] : context.types.Types()) {
-                                        if (!typeId.starts_with("ManagedScript:") || !type.add) {
-                                            continue;
-                                        }
-                                        const bool attached = type.contains(level->FindEntity(row.id));
-                                        if (ImGui::MenuItem(context.text.Label(type.labelKey, typeId).c_str(), nullptr,
-                                                            attached, !attached)) {
-                                            attach = std::make_pair(row.id, typeId);
-                                        }
-                                    }
-                                    ImGui::EndMenu();
-                                }
-                                PropertyHandle handle{row.id, "PrimitiveRender", "enabled"};
-                                auto value = context.properties.Read(handle);
-                                const bool supported = value && std::holds_alternative<bool>(*value);
-                                if (ImGui::MenuItem(context.text.Text("property.visible").c_str(), nullptr,
-                                                    supported && std::get<bool>(*value), supported)) {
-                                    context.properties.Preview(handle, !std::get<bool>(*value));
-                                    context.properties.Commit();
-                                }
-                                if (ImGui::MenuItem(context.text.Text("edit.delete").c_str())) {
-                                    remove = true;
-                                }
-                                ImGui::EndPopup();
-                            }
-                            ImGui::PopID();
+                            ImGui::OpenPopupOnItemClick("EntityContext");
                             if (indent > 0) {
                                 ImGui::Unindent(indent);
                             }
+                            // UEのItem Label / Typeと同じく、名前と型を別列にして幅を調整できる。
+                            // 両列のPopupは同じ行IDへ属する。PopIDは種類列の描画後に一度だけ行う。
+                            ImGui::TableSetColumnIndex(1);
+                            std::string typeLabel;
+                            for (const auto& component : row.components) {
+                                if (!typeLabel.empty()) {
+                                    typeLabel += ", ";
+                                }
+                                typeLabel += context.text.Text(component.label);
+                            }
+                            ImGui::AlignTextToFramePadding();
+                            ImGui::TextUnformatted(typeLabel.empty() ? context.text.Text("outliner.entity").c_str() : typeLabel.c_str());
+                            ImGui::OpenPopupOnItemClick("EntityContext");
+                            if (ImGui::BeginPopup("EntityContext")) {
+                                rowMenu(row);
+                                ImGui::EndPopup();
+                            }
+                            ImGui::PopID();
                         }
                     }
                     ImGui::EndTable();
@@ -235,6 +393,11 @@ namespace NexusEngine {
                 if (ImGui::BeginPopupContextWindow("CreateEntity", ImGuiPopupFlags_MouseButtonRight |
                                                                        ImGuiPopupFlags_NoOpenOverItems)) {
                     createMenu();
+                    ImGui::Separator();
+                    commandItem("edit.undo", "edit.undo", "edit.undo");
+                    commandItem("edit.redo", "edit.redo", "edit.redo");
+                    ImGui::Separator();
+                    viewMenu();
                     ImGui::EndPopup();
                 }
                 ImGui::EndChild();
@@ -242,11 +405,57 @@ namespace NexusEngine {
 		target({});
 		if(ImGui::BeginPopupContextItem("RootCreate")) {
 			createMenu();
+            ImGui::Separator();
+            commandItem("edit.undo", "edit.undo", "edit.undo");
+            commandItem("edit.redo", "edit.redo", "edit.redo");
+            ImGui::Separator();
+            viewMenu();
 			ImGui::EndPopup();
 		}
+
+        if (openRename) {
+            ImGui::OpenPopup(context.text.Label("outliner.rename", "RenameEntity").c_str());
+        }
+        if (ImGui::BeginPopupModal(context.text.Label("outliner.rename", "RenameEntity").c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            // 入力中はSceneを変えず、確定時だけ通常のProperty履歴へ一度記録する。
+            const bool valid = renameGeneration_ == context.session.Generation() &&
+                               level->FindEntity(renameTarget_).IsAlive() && !context.session.IsPlaying();
+            if (!valid) {
+                ImGui::CloseCurrentPopup();
+            } else {
+                ImGui::TextUnformatted(context.text.Text("outliner.rename").c_str());
+                if (ImGui::IsWindowAppearing()) {
+                    ImGui::SetKeyboardFocusHere();
+                }
+                const bool enter = ImGui::InputText("##Name", renameBuffer_.data(), renameBuffer_.size(),
+                                                    ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+                const bool apply = ImGui::Button(context.text.Label("apply", "RenameApply").c_str()) || enter;
+                if (apply && renameBuffer_[0] != 0) {
+                    context.properties.Commit();
+                    if (context.properties.Preview({renameTarget_, "Name", "name"}, std::string(renameBuffer_.data()))) {
+                        context.properties.Commit();
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(context.text.Label("cancel", "RenameCancel").c_str()) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+            ImGui::EndPopup();
+        }
+        if (openBrowser) {
+            componentBrowser_.Open(context);
+        }
+        if (componentBrowser_.Draw(context)) {
+            return;
+        }
+        if (!pendingCommand.empty()) {
+            context.commands.Execute(pendingCommand);
+            return;
+        }
 		if(!createCommand.empty()) context.commands.Execute(createCommand);
 		if(reparent && !context.sceneEdits.Reparent(reparent->first, reparent->second)) NEXUS_LOG_WARNING("Outliner", context.text.Text("edit.rejected"));
-		if(remove) context.commands.Execute("edit.delete");
                 if (multipleAttachments) {
                     std::vector<const TypeDescriptor *> types;
                     for (const auto &id : multipleAttachments->second) {

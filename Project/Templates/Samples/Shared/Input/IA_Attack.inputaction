@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "Attack",
+  "type": 0,
+  "consumeInput": true,
+  "modifiers": [],
+  "trigger": {
+    "kind": 0,
+    "threshold": 0.2,
+    "seconds": 0.5,
+    "chord": ""
+  }
+}

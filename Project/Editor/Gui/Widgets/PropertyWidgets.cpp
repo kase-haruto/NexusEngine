@@ -16,10 +16,18 @@ public:
         ImGui::PushID(static_cast<int>(options.id.value >> 32));
         ImGui::PushID(static_cast<int>(options.id.value & 0xffffffffu));
         ImGui::BeginDisabled(!options.enabled);
+        // 角と境界を入力種別で統一する。EditorのDPI倍率はfont寸法から受け取る。
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ImGui::GetFontSize() * .22f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
         label_ += "###PropertyField";
         if(options.size.x > 0) ImGui::SetNextItemWidth(options.size.x);
     }
-    ~PropertyScope() { ImGui::EndDisabled(); ImGui::PopID(); ImGui::PopID(); }
+    ~PropertyScope() {
+        ImGui::PopStyleVar(2);
+        ImGui::EndDisabled();
+        ImGui::PopID();
+        ImGui::PopID();
+    }
     const char* Label() const { return label_.c_str(); }
     PropertyScope(const PropertyScope&) = delete;
     PropertyScope& operator=(const PropertyScope&) = delete;
@@ -55,7 +63,43 @@ template<class Draw> ItemResult DrawProperty(const ItemOptions& options, Draw dr
 }
 }
 ItemResult PropertyBool(const ItemOptions& options, bool& value) {
-    return DrawProperty(options, [&](const char* label) { return ImGui::Checkbox(label, &value); });
+    if (!options.visible || !options.id.IsValid()) {
+        return {};
+    }
+    PropertyScope scope(options);
+    const float height = ImGui::GetFrameHeight();
+    const float trackWidth = height * 1.65f;
+    const float width = options.size.x > 0 ? options.size.x :
+        trackWidth + ImGui::CalcTextSize(std::string(options.label).c_str()).x + ImGui::GetStyle().ItemInnerSpacing.x;
+    // 標準Buttonのfocus・keyboard・disabled判定を利用し、画像だけの独自hit testを作らない。
+    const auto origin = ImGui::GetCursorScreenPos();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::GetStyleColorVec4(ImGuiCol_FrameBgHovered));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::GetStyleColorVec4(ImGuiCol_FrameBgActive));
+    const bool changed = ImGui::Button("###PropertyField", {std::max(height, width), height});
+    ImGui::PopStyleColor(3);
+    if (changed) {
+        value = !value;
+    }
+    const auto result = Capture(changed);
+    auto* draw = ImGui::GetWindowDrawList();
+    const float inset = height * .18f;
+    const float trackHeight = height - inset * 2;
+    const float actualTrack = std::min(trackWidth, std::max(height, width));
+    const ImVec2 minimum{origin.x + inset, origin.y + inset};
+    const ImVec2 maximum{origin.x + actualTrack - inset, origin.y + height - inset};
+    draw->AddRectFilled(minimum, maximum, ImGui::GetColorU32(value ? ImGuiCol_CheckMark : ImGuiCol_Button), trackHeight * .5f);
+    draw->AddRect(minimum, maximum, ImGui::GetColorU32(ImGuiCol_Border), trackHeight * .5f);
+    const float radius = trackHeight * .36f;
+    const float centerX = value ? maximum.x - trackHeight * .5f : minimum.x + trackHeight * .5f;
+    draw->AddCircleFilled({centerX, origin.y + height * .5f}, radius, ImGui::GetColorU32(ImGuiCol_Text));
+    if (!options.label.empty()) {
+        draw->AddText({origin.x + actualTrack + ImGui::GetStyle().ItemInnerSpacing.x,
+                       origin.y + (height - ImGui::GetFontSize()) * .5f}, ImGui::GetColorU32(ImGuiCol_Text),
+                      options.label.data(), options.label.data() + options.label.size());
+    }
+    Tooltip(options);
+    return result;
 }
 ItemResult PropertyInt(const ItemOptions& options, int& value, float speed) {
     return DrawProperty(options, [&](const char* label) { return ImGui::DragInt(label, &value, speed); });
@@ -79,32 +123,59 @@ ItemResult PropertyVector(const ItemOptions& options, std::span<float> values, f
     PropertyScope scope(options);
     const auto theme = CurrentEditorTheme();
     const Color axes[] = {theme.axisX, theme.axisY, theme.axisZ, theme.axisW};
-    const char* formats[] = {"X: %.3f", "Y: %.3f", "Z: %.3f", "W: %.3f"};
+    const char* labels[] = {"X", "Y", "Z", "W"};
     const auto& style = ImGui::GetStyle();
     const float width = ImGui::CalcItemWidth();
     const float count = static_cast<float>(values.size());
     // Keep values readable in narrow docked panels by stacking the components.
-    const bool stacked = width < count * ImGui::GetFontSize() * 4.5f;
+    // 小さいdockでも横並びを優先し、数値欄を確保できない幅だけ縦へ切り替える。
+    const bool stacked = width < count * ImGui::GetFontSize() * 3.6f;
     const float fieldWidth = stacked ? width : (width - style.ItemInnerSpacing.x * (count - 1)) / count;
     ItemResult result;
     ImGui::BeginGroup();
     for(size_t index = 0; index < values.size(); ++index) {
         ImGui::PushID(static_cast<int>(index));
         if(index && !stacked) ImGui::SameLine(0, style.ItemInnerSpacing.x);
-        ImGui::SetNextItemWidth(fieldWidth);
-        const bool changed = ImGui::DragFloat("##axis", &values[index], speed, 0, 0, formats[index]);
+        const bool compact = !stacked && fieldWidth < ImGui::GetFontSize() * 5.f;
+        const float badge = std::min(ImGui::GetFrameHeight() * (compact ? .6f : .8f), fieldWidth * .25f);
+        const auto position = ImGui::GetCursorScreenPos();
+        const auto& axis = axes[index];
+        auto* draw = ImGui::GetWindowDrawList();
+        ImGui::BeginGroup();
+        // 軸名は数値formatから分離し、桁が増えてもX/Y/Zと数値が重ならないようにする。
+        ImGui::Dummy({badge, ImGui::GetFrameHeight()});
+        draw->AddRectFilled(position, {position.x + badge, position.y + ImGui::GetFrameHeight()},
+                            ImGui::GetColorU32(ImVec4{axis.red, axis.green, axis.blue, axis.alpha * .22f}),
+                            ImGui::GetStyle().FrameRounding);
+        draw->AddRectFilled(position, {position.x + std::max(2.f, ImGui::GetFontSize() * .12f), position.y + ImGui::GetFrameHeight()},
+                            ImGui::GetColorU32(ImVec4{axis.red, axis.green, axis.blue, axis.alpha}));
+        const auto textSize = ImGui::CalcTextSize(labels[index]);
+        draw->AddText({position.x + (badge - textSize.x) * .5f,
+                       position.y + (ImGui::GetFrameHeight() - textSize.y) * .5f},
+                      ImGui::GetColorU32(ImVec4{axis.red, axis.green, axis.blue, axis.alpha}), labels[index]);
+        ImGui::SameLine(0, 0);
+        if (compact) {
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {std::min(style.FramePadding.x, 2.f), style.FramePadding.y});
+        }
+        ImGui::SetNextItemWidth(std::max(1.f, fieldWidth - badge));
+        // 表示形式と入力精度は幅で変えず、狭いときはbadgeと左右paddingだけを詰める。
+        const bool changed = ImGui::DragFloat("##axis", &values[index], speed, 0, 0, "%.3f");
+        if (compact) {
+            ImGui::PopStyleVar();
+        }
         // Capture each real input before decoration/grouping changes LastItemData.
         result.status = result.status | Capture(changed).status;
-        if(ImGui::IsItemVisible()) {
-            const auto min = ImGui::GetItemRectMin();
-            const auto max = ImGui::GetItemRectMax();
-            const auto& axis = axes[index];
-            const float thickness = std::max(1.0f, ImGui::GetFontSize() / 9.0f);
-            ImGui::GetWindowDrawList()->AddRectFilled({min.x + style.FrameRounding, max.y - thickness},
-                {max.x - style.FrameRounding, max.y},
-                ImGui::GetColorU32(ImVec4(axis.red, axis.green, axis.blue, axis.alpha)));
+        if (compact && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+            ImGui::BeginTooltip();
+            ImGui::Text("%s: %.9g", labels[index], static_cast<double>(values[index]));
+            if (!options.tooltip.empty()) {
+                ImGui::TextUnformatted(options.tooltip.data(), options.tooltip.data() + options.tooltip.size());
+            }
+            ImGui::EndTooltip();
+        } else {
+            Tooltip(options);
         }
-        Tooltip(options);
+        ImGui::EndGroup();
         ImGui::PopID();
     }
     ImGui::EndGroup();
@@ -151,6 +222,9 @@ ItemResult PropertyRotation(const ItemOptions& options, std::array<float, 4>& va
     return result;
 }
 ItemResult PropertyColor(const ItemOptions& options, std::array<float, 4>& value) {
-    return DrawProperty(options, [&](const char* label) { return ImGui::ColorEdit4(label, value.data()); });
+    return DrawProperty(options, [&](const char* label) {
+        return ImGui::ColorEdit4(label, value.data(), ImGuiColorEditFlags_Float | ImGuiColorEditFlags_AlphaPreviewHalf |
+                                 ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_PickerHueWheel);
+    });
 }
 }

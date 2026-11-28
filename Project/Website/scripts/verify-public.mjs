@@ -22,7 +22,10 @@ if (expectedFiles.length !== publicFiles.length || expectedFiles.some(item => {
   throw new Error('Public catalog does not match this deployment. Wait for propagation and verify again.');
 }
 if (!catalog.launcher?.available || !catalog.releases.length || launcherCatalog.schemaVersion !== 1 || launcherCatalog.releases.length !== catalog.releases.length || catalog.releases.some(item => !launcherCatalog.releases.some(r => r.id === item.id && r.version === item.version && r.sha256 === item.sha256 && r.url === item.url))) throw new Error('Public catalog is incomplete.');
-for (const item of [...catalog.releases, catalog.launcher]) {
+const version = process.env.NEXUS_PUBLISH_VERSION;
+const downloads = version ? catalog.releases.filter(item => item.version === version) : [...catalog.releases, catalog.launcher];
+if (version && downloads.length !== 1) throw new Error('New SDK is missing or ambiguous.');
+for (const item of downloads) {
   if (!item.available || !item.url.startsWith('https://github.com/kase-haruto/NexusEngine/releases/download/')) throw new Error('Invalid download address.');
   const response = await fetch(item.url);
   if (!response.ok) throw new Error(`Download failed: HTTP ${response.status}`);
@@ -31,4 +34,4 @@ for (const item of [...catalog.releases, catalog.launcher]) {
   if (bytes !== item.bytes || hash.digest('hex') !== item.sha256) throw new Error('Public download hash or size mismatch.');
   console.log(`Public download verified: ${item.version || 'Launcher setup'} (${bytes} bytes)`);
 }
-console.log(`Verified site and all ${catalog.releases.length + 1} public downloads: ${origin}`);
+console.log(`Verified site catalogs and ${downloads.length} public download(s): ${origin}`);

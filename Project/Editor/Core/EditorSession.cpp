@@ -76,17 +76,18 @@ NexusEngine::Result<void> NexusEngine::EditorSession::SetCollisionConfiguration(
     collisionConfiguration_ = file;
     return {};
 }
-NexusEngine::Result<void> NexusEngine::EditorSession::SetInputConfiguration(const std::filesystem::path& file) {
+NexusEngine::Result<void> NexusEngine::EditorSession::SetInputConfiguration(const std::filesystem::path& file, const std::filesystem::path& assets) {
     if(IsPlaying()) {
-        return std::unexpected(Error(ErrorCategory::Resource, 280, "Stop Play before changing Input Map."));
+        return std::unexpected(Error(ErrorCategory::Resource, 280, "Stop Play before changing Input configuration."));
     }
     if(GetLevel()) {
-        auto configured = GetLevel()->SetInputConfiguration(file);
+        auto configured = GetLevel()->SetInputConfiguration(file, assets);
         if(!configured) {
             return configured;
         }
     }
     inputConfiguration_ = file;
+    inputAssetRoot_ = assets;
     return {};
 }
 NexusEngine::Result<void> NexusEngine::EditorSession::Create() {
@@ -96,7 +97,7 @@ NexusEngine::Result<void> NexusEngine::EditorSession::Create() {
     if(!document->GetLevel()->SetPhysicsModelSource(physicsModels_)) return std::unexpected(Error(ErrorCategory::Resource,260,"Cannot configure document collision assets."));
     if(!resourceRoot_.empty()) { auto resources=document->GetLevel()->SetResourceRoot(resourceRoot_); if(!resources) return resources; }
     if(!inputConfiguration_.empty()) {
-        auto configured = document->GetLevel()->SetInputConfiguration(inputConfiguration_);
+        auto configured = document->GetLevel()->SetInputConfiguration(inputConfiguration_, inputAssetRoot_);
         if(!configured) {
             return configured;
         }
@@ -141,7 +142,7 @@ bool NexusEngine::EditorSession::StartPlay() {
         return false;
     }
     if(!inputConfiguration_.empty()) {
-        auto configured = level->SetInputConfiguration(inputConfiguration_);
+        auto configured = level->SetInputConfiguration(inputConfiguration_, inputAssetRoot_);
         if(!configured) {
             playError_ = configured.error();
             return false;
@@ -208,7 +209,7 @@ NexusEngine::Result<void> NexusEngine::EditorSession::Open(const std::filesystem
     if(!document->GetLevel()->SetPhysicsModelSource(physicsModels_)) return std::unexpected(Error(ErrorCategory::Resource,260,"Cannot configure document collision assets."));
     if(!resourceRoot_.empty()) { auto resources=document->GetLevel()->SetResourceRoot(resourceRoot_); if(!resources) return resources; }
     if(!inputConfiguration_.empty()) {
-        auto configured = document->GetLevel()->SetInputConfiguration(inputConfiguration_);
+        auto configured = document->GetLevel()->SetInputConfiguration(inputConfiguration_, inputAssetRoot_);
         if(!configured) {
             return configured;
         }

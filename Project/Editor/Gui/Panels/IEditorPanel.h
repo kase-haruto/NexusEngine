@@ -16,6 +16,7 @@ class AssetCatalog;
 class CollisionLayerEditor;
 class CurveEditDocument;
 class ContentBrowserServices;
+class SourceCreationService;
 struct EditorContext {
     EditorSession& session; //< 既存編集documentの非所有参照
     SelectionService& selection; //< 全Panel共通の選択
@@ -31,6 +32,8 @@ struct EditorContext {
     AssetCatalog* content = nullptr; //< Assets root。用途別pickerが安全な相対参照を選ぶ
     CurveEditDocument* curves = nullptr; //< 任意の汎用Curve編集context。Runtime componentを所有しない
     ContentBrowserServices *browser = nullptr; //< Asset選択・文書保存・依存情報の共有窓口
+    SourceCreationService* sourceCreation = nullptr;
+    std::string_view propertyFilter; //< Inspector内だけの表示filter。RuntimeのMetadataは変更しない
 };
 /*-----------------------------------------------------------------------------------------
  * IEditorPanel

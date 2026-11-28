@@ -123,7 +123,8 @@
     <ClCompile Include="..\Runtime\Scripting\CSharpRuntime.cpp" />
     <ClCompile Include="..\Runtime\Scripting\ScriptSystem.cpp" />
     <ClCompile Include="..\Runtime\Level\Level.cpp" />
-    <ClCompile Include="..\Runtime\Input\InputMap.cpp" />
+    <ClCompile Include="..\Runtime\Input\InputConfiguration.cpp" />
+    <ClCompile Include="..\Runtime\Input\InputAssets.cpp" />
     <ClCompile Include="..\Runtime\Level\LevelDocument.cpp" />
     <ClCompile Include="..\Runtime\Level\LevelSerializer.cpp" />
     <ClCompile Include="..\Runtime\Reflection\ComponentReflection.cpp" />

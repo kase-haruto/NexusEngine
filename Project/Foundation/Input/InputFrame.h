@@ -10,6 +10,7 @@ namespace NexusEngine {
  * - edgeはOS messageから生成し、同じframeの複数Scriptが同じpressed/releasedを観測する
  *---------------------------------------------------------------------------------------*/
 struct InputFrame {
+    float deltaSeconds = 0; //< Hostが採取frameへ付与する実時間。Hold/TapはScriptの呼出回数に依存しない。
     std::array<uint8_t, 256> down{}, pressed{}, released{}; //< Windows virtual key/button値。0/1だけを格納する
     float mouseX = 0, mouseY = 0, deltaX = 0, deltaY = 0, wheel = 0; //< client座標とframe差分。wheelはdetent単位
     bool focused = false; //< focusを失ったWindowのゲーム入力は使用しない

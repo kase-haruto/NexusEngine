@@ -130,12 +130,25 @@ void ContentBrowserPanel::DrawCreateMenu(const EditorContext &context, const std
     const auto root = services_->RootFor(directory);
     const bool enabled = available && creation_->CanCreate() && !context.session.IsPlaying() &&
                          (!root || !services_->roots[*root].readOnly);
-    if (ImGui::BeginMenu(context.text.Text("browser.create").c_str(), enabled)) {
+    const bool assetEnabled = root && !services_->roots[*root].readOnly && !services_->roots[*root].source &&
+        !context.session.IsPlaying();
+    if (ImGui::BeginMenu(context.text.Text("browser.create").c_str(), enabled || assetEnabled)) {
+        ImGui::BeginDisabled(!enabled);
         if (UI::IconMenuItem("source_csharp", context.text.Text("source.create.csharp").c_str())) {
             RequestSource(false, directory);
         }
         if (UI::IconMenuItem("source_cpp", context.text.Text("source.create.cpp").c_str())) {
             RequestSource(true, directory);
+        }
+        ImGui::EndDisabled();
+        for(const auto& creator : services_->assetCreators) {
+            if(UI::IconMenuItem(creator.icon, context.text.Text(creator.labelKey).c_str(), false,
+                assetEnabled && (!creator.enabled || creator.enabled(directory)))) {
+                const auto result = creator.execute(directory);
+                if(!result) {
+                    error_ = result.error().GetMessageText();
+                }
+            }
         }
         ImGui::EndMenu();
     }
@@ -233,6 +246,9 @@ void ContentBrowserPanel::DrawSourceCreation(const EditorContext &context) {
                                          ? (sourceCpp_ || sourceKind_ != 0 ? sourceTemplates[sourceKind_].defaultName : "NewScript")
                                          : sourceName_.data();
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+            if (selected.createModule) {
+                ImGui::TextWrapped("%s", context.text.Text("source.create.autoModule").c_str());
+            }
             ImGui::TextWrapped("%s: %s", context.text.Text("source.create.destination").c_str(),
                                AssetCatalog::Utf8(directory.lexically_normal()).c_str());
             if (sourceCpp_ && sourceKind_ != 3) {

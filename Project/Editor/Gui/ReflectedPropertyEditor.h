@@ -4,6 +4,10 @@
 #include <string_view>
 
 namespace NexusEngine {
+struct PropertyDescriptor;
+bool MatchesPropertyFilter(const EditorContext& context, std::string_view typeId, const PropertyDescriptor& property);
+void DrawComponentValueActions(const EditorContext& context, std::string_view typeId, PersistentId instance = {});
+void DrawComponentContextMenu(const EditorContext& context, std::string_view typeId, PersistentId instance = {});
 /*-----------------------------------------------------------------------------------------
  * ReflectedPropertyEditor
  * - Detailsと専門ページから共通Drawer・Asset Widget・編集transactionを利用する
