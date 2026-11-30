@@ -99,7 +99,7 @@ Result<Process> SourceCodeEditor::Open(const ProjectContext& project, const std:
     // shellの文字列組立を避け、空白や日本語を含むSolutionも一つのargvとして渡す。
     return Process::Start(*ide,{solution->wstring()},project.Root());
 }
-Result<void> SourceCodeEditor::OpenFile(const std::filesystem::path& file) {
+Result<void> SourceCodeEditor::OpenFile(const std::filesystem::path& file, const std::filesystem::path& projectRoot) {
     std::error_code error;
     const auto resolved = std::filesystem::canonical(file, error);
     if(error || !std::filesystem::is_regular_file(resolved, error) || error)
@@ -109,6 +109,32 @@ Result<void> SourceCodeEditor::OpenFile(const std::filesystem::path& file) {
     if(extension != L".cs" && extension != L".cpp" && extension != L".cc" && extension != L".cxx" &&
        extension != L".h" && extension != L".hpp" && extension != L".hxx")
         return std::unexpected(Failed("Select a C# or C++ source file."));
+    // C#はworkspaceと同時に開き、単体ファイル用のウィンドウへ送らない。
+    if (extension == L".cs" && projectRoot.is_absolute()) {
+        const auto workspace = projectRoot / "Nexus.CSharp.code-workspace";
+        if (std::filesystem::is_regular_file(workspace, error)) {
+            for (const auto* directory : {L"LOCALAPPDATA", L"ProgramFiles"}) {
+                wchar_t* value = nullptr;
+                size_t length = 0;
+                _wdupenv_s(&value, &length, directory);
+                auto base = value ? std::filesystem::path(value) : std::filesystem::path{};
+                std::free(value);
+                if (!base.is_absolute()) {
+                    continue;
+                }
+                if (directory == std::wstring_view(L"LOCALAPPDATA")) {
+                    base /= L"Programs";
+                }
+                const auto code = base / "Microsoft VS Code/Code.exe";
+                if (std::filesystem::is_regular_file(code, error)) {
+                    auto process = Process::Start(code, {workspace.wstring(), resolved.wstring()}, projectRoot);
+                    if (process) {
+                        return {};
+                    }
+                }
+            }
+        }
+    }
     // 引数列をshell文字列へ連結せず、Windowsのファイル関連付けを使用する。
     SHELLEXECUTEINFOW open{};
     open.cbSize = sizeof(open); open.fMask = SEE_MASK_FLAG_NO_UI;

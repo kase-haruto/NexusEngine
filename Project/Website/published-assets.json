@@ -187,5 +187,11 @@
     "bytes": 199414279,
     "sha256": "1b63280fa8813cdf067ca67e9ea484ab6180682cffc193275287ca59b0770b1e",
     "version": "1.8.0"
+  },
+  "engines/nexus-1.8.1-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-131ca074bce3/nexus-1.8.1-Release.zip",
+    "bytes": 199566040,
+    "sha256": "2f31ce92f8c2f895a7eaa8258a7168f3a193593f85716ef7d82eeedd82f87d70",
+    "version": "1.8.1"
   }
 }

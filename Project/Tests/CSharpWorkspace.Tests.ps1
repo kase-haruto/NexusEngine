@@ -46,4 +46,14 @@ Require ($LASTEXITCODE -eq 0 -and ($references -join "`n") -match 'Nexus.Managed
 Put 'Source/Game/Probe.cs' 'using Nexus.Managed; public sealed class Probe : ScriptBehaviour { protected override void OnUpdate(float dt) { var entity = Entity } }'
 $diagnostics = & dotnet build (Join-Path $root 'GameScripts.csproj') -c Debug --nologo -v:q 2>&1
 Require ($LASTEXITCODE -ne 0 -and ($diagnostics -join "`n") -match 'Probe.cs\(\d+,\d+\): error CS1002') 'Compiler did not emit source/line/column diagnostics.'
+$releaseApi = Join-Path $root 'Build/Bin/x64/Release/Managed/Nexus.Managed.dll'
+[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($releaseApi)) | Out-Null
+Copy-Item -LiteralPath $ApiAssembly -Destination $releaseApi
+& $configure -ProjectFile (Join-Path $root 'Game.nxproject') -EngineManifest (Join-Path $repository 'NexusEngine.Debug.nxengine') -Configuration Release
+$release = Get-Content -LiteralPath $workspacePath -Raw | ConvertFrom-Json
+Require ($release.settings.'[csharp]'.'editor.quickSuggestions'.other -ceq 'on') 'Typed C# suggestions are disabled.'
+Require ($release.settings.'dotnet.server.useOmnisharp' -eq $false -and $release.settings.'dotnet.preferCSharpExtension') 'Mono SDK-style projects must select the standalone Roslyn server.'
+Require ($release.launch.configurations[0].address -ceq '127.0.0.1' -and ($release.tasks.tasks.label -contains 'Nexus: Start Runtime for C# Debug')) 'Release Mono debugging must use a separate loopback-only launch.'
+$references = & dotnet msbuild (Join-Path $root 'GameScripts.csproj') -p:DesignTimeBuild=true -getProperty:NexusManagedApiPath -nologo
+Require ($LASTEXITCODE -eq 0 -and ($references -join "`n") -ceq $releaseApi) 'Release workspace did not resolve its own API.'
 Write-Output 'PASS: workspace, preserved user settings, API resolution, portable symbols, and syntax diagnostics.'

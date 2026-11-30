@@ -15,7 +15,7 @@ function Initialize-NexusManagedStage([string]$Source,[string]$Stage,[Collection
 }
 function New-NexusManagedFileMap([string]$Directory,[string]$Primary='GameScripts.dll') {
  $map=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
- $names=@('Nexus.Managed.dll','Nexus.Managed.Bootstrap.dll',$Primary)
+ $names=@('Nexus.Managed.dll','Nexus.Managed.xml','Nexus.Managed.Bootstrap.dll',$Primary)
  # Mono profileでも安定APIのNuGet依存を同じ世代へcopyするため、Bootstrapのdepsも集約する。
  foreach($depsName in @([IO.Path]::ChangeExtension($Primary,'.deps.json'),'Nexus.Managed.Bootstrap.deps.json','Nexus.Managed.deps.json')) {
  $deps=Join-Path $Directory $depsName

@@ -9,8 +9,16 @@ public readonly struct EntityReference : IEquatable<EntityReference>
 {
     internal readonly ulong High, Low;
     internal EntityReference(ulong high, ulong low) { High = high; Low = low; }
+    /// <summary>参照先が設定されていない場合に true を返します。</summary>
     public bool IsEmpty => (High | Low) == 0;
+    /// <summary>参照先を現在のワールドから取得します。</summary>
+    /// <param name="world">参照先を検索するワールドです。</param>
+    /// <returns>該当するエンティティ。未設定またはワールド内に存在しない場合は null。</returns>
     public Entity? Resolve(GameWorld world) => world.Resolve(this);
+    /// <summary>参照先がワールド内に存在する場合だけ取得します。</summary>
+    /// <param name="world">参照先を検索するワールドです。</param>
+    /// <param name="entity">取得したエンティティ。見つからなければ null。</param>
+    /// <returns>参照先を取得できた場合に true。</returns>
     public bool TryResolve(GameWorld world, out Entity? entity) { entity = Resolve(world); return entity != null; }
     public override string ToString() => IsEmpty ? "" : High.ToString("x16", CultureInfo.InvariantCulture) + Low.ToString("x16", CultureInfo.InvariantCulture);
     public static EntityReference Parse(string text)

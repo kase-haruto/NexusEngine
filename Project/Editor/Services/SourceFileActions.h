@@ -45,6 +45,7 @@ public:
     void Configure(std::filesystem::path project, std::function<bool()> ready,
         std::function<Result<void>(const SourceCreationRequest&)> create);
     bool Available() const noexcept;
+    std::filesystem::path ProjectRoot() const;
     bool CanCreate() const;
     Result<std::vector<SourceCreationModule>> Modules(bool cpp) const;
     Result<void> Create(const SourceCreationModule& module, std::string_view name);

@@ -160,7 +160,12 @@ foreach($relative in $projects) {
     & (Join-Path $PSScriptRoot 'Write-GameBuildStamp.ps1') -ProjectFile $projectFilePath -EngineManifest $engineFilePath -Executable $executablePath -Configuration $Configuration -HostKind $hostKind -NativeModuleLivePP $live
 }
 # 通常の開発Build後にIDE用参照を更新する。独自のVS Code設定は専用workspaceと分離する。
-if($targets.gameScripts -and $Configuration -cne 'Release' -and $BuildProfile -ceq 'Standard') {
-    & (Join-Path $PSScriptRoot 'Configure-CSharpWorkspace.ps1') -ProjectFile $projectFilePath -EngineManifest $engineFilePath -Configuration $Configuration
+if($targets.gameScripts -and $BuildProfile -ceq 'Standard') {
+    try {
+        & (Join-Path $PSScriptRoot 'Configure-CSharpWorkspace.ps1') -ProjectFile $projectFilePath -EngineManifest $engineFilePath -Configuration $Configuration
+    } catch {
+        # IDE設定の出力失敗は、確定済みのゲーム成果物を失敗扱いにしない。
+        Write-Warning ("Game build succeeded, but C# workspace setup failed: " + $_.Exception.Message)
+    }
 }
 exit 0

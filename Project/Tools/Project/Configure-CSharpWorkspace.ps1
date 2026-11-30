@@ -1,8 +1,9 @@
 param(
     [Parameter(Mandatory=$true)][string]$ProjectFile,
     [Parameter(Mandatory=$true)][string]$EngineManifest,
-    [ValidateSet('Debug','Develop')][string]$Configuration = 'Debug',
-    [ValidateRange(1,65535)][int]$DebugPort = 55555
+    [ValidateSet('Debug','Develop','Release')][string]$Configuration = 'Debug',
+    [ValidateRange(1,65535)][int]$DebugPort = 55555,
+    [switch]$PrepareApi
 )
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ProjectFile))
@@ -41,6 +42,19 @@ foreach($id in $ids) {
 $solution += "`tEndGlobalSection`r`nEndGlobal`r`n"
 Write-Changed (Join-Path $root '.vscode/NexusScripts.sln') $solution
 $api = Join-Path ([IO.Path]::GetDirectoryName($managed[0].output)) 'Nexus.Managed.dll'
+if(-not [IO.File]::Exists($api) -and $PrepareApi) {
+    # 初回のC++ホストBuildを待たず、選択SDKとRuntimeのAPIだけをIDE用の出力に作る。
+    $engine = Get-Content -Raw -LiteralPath $enginePath | ConvertFrom-Json
+    $sdk = Join-Path ([IO.Path]::GetDirectoryName($enginePath)) $engine.paths.sdk
+    $apiProject = Join-Path $sdk 'Managed/Nexus.Managed/Nexus.Managed.csproj'
+    if(-not [IO.File]::Exists($apiProject)) { throw 'This SDK does not contain the Managed API project.' }
+    $tfm = if($runtime -ceq 'Mono') { 'net48' } else { 'net10.0' }
+    $ideOutput = Join-Path $root "Intermediate/IDE/$runtime/$Configuration"
+    $escapedIntermediate = $ideOutput.Replace('%','%25').Replace('$','%24').Replace(';','%3B')
+    & dotnet build $apiProject -c $Configuration -o $ideOutput "-p:NexusManagedRuntime=$runtime" "-p:TargetFramework=$tfm" "-p:NexusManagedIntermediateRoot=$escapedIntermediate/obj/" --nologo -v:q
+    if($LASTEXITCODE -ne 0) { throw 'Could not build the Managed API for the IDE.' }
+    $api = Join-Path $ideOutput 'Nexus.Managed.dll'
+}
 if(-not [IO.File]::Exists($api)) { throw "Build the Project host first; C# API reference is missing: $api" }
 # DesignTimeBuild専用の参照解決。実Build/Reloadの明示APIパスは上書きしない。
 $escapedApi = Xml $api.Replace('%','%25').Replace('$','%24').Replace(';','%3B')
@@ -56,25 +70,29 @@ if(-not $directoryProps.SelectSingleNode('//*[local-name()="Import" and @Project
 }
 $settings = [ordered]@{
     'dotnet.defaultSolution' = '.vscode/NexusScripts.sln'
-    'omnisharp.defaultLaunchSolution' = '.vscode/NexusScripts.sln'
-    'omnisharp.enableRoslynAnalyzers' = $true
+    'dotnet.server.useOmnisharp' = $false
     'editor.renderValidationDecorations' = 'on'
+    '[csharp]' = @{ 'editor.quickSuggestions' = @{ other = 'on' }; 'editor.suggestOnTriggerCharacters' = $true }
 }
 $extensions = @('ms-dotnettools.csharp')
 $configurations = @()
 if($runtime -ceq 'Mono') {
+    # SDK形式のnet48もRoslynで解析する。旧OmniSharpと新しいMSBuildの組み合わせではproject loadが失敗する。
     $settings['dotnet.preferCSharpExtension'] = $true
-    $settings['dotnet.server.useOmnisharp'] = $true
-    $settings['omnisharp.useModernNet'] = $false
     $extensions += 'ms-vscode.mono-debug'
     $configurations += @{ name='Nexus: Attach C# (Mono)'; type='mono'; request='attach'; address='127.0.0.1'; port=$DebugPort }
+} else {
+    # CoreCLRはネイティブホスト内にロードされるため、実行中のホストを選択する。
+    $configurations += @{ name='Nexus: Attach C# (CoreCLR)'; type='coreclr'; request='attach'; processId='${command:pickProcess}' }
 }
 $buildScript = Join-Path $PSScriptRoot 'Build-Game.ps1'
 $debugScript = Join-Path $PSScriptRoot 'Start-CSharpDebug.ps1'
 $commonArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File')
 $tasks = @(@{label='Nexus: Build Editor';type='process';command='powershell.exe';args=@($commonArgs+$buildScript+@('-ProjectFile',[IO.Path]::GetFullPath($ProjectFile),'-EngineManifest',$enginePath,'-Configuration',$Configuration));problemMatcher=@('$msCompile');group='build'})
 if($runtime -ceq 'Mono') {
-    $tasks += @{label='Nexus: Start Editor for C# Debug';type='process';command='powershell.exe';args=@($commonArgs+$debugScript+@('-ProjectFile',[IO.Path]::GetFullPath($ProjectFile),'-Configuration',$Configuration,'-DebugPort',"$DebugPort"));problemMatcher=@()}
+    $debugArgs = $commonArgs+$debugScript+@('-ProjectFile',[IO.Path]::GetFullPath($ProjectFile),'-EngineManifest',$enginePath,'-Configuration',$Configuration,'-DebugPort',"$DebugPort")
+    $tasks += @{label='Nexus: Start Editor for C# Debug';type='process';command='powershell.exe';args=@($debugArgs);problemMatcher=@()}
+    $tasks += @{label='Nexus: Start Runtime for C# Debug';type='process';command='powershell.exe';args=@($debugArgs+@('-Kind','Runtime'));problemMatcher=@()}
 }
 $workspace = [ordered]@{folders=@(@{path='.'});settings=$settings;extensions=@{recommendations=$extensions};launch=@{version='0.2.0';configurations=$configurations};tasks=@{version='2.0.0';tasks=$tasks}}
 $workspacePath = Join-Path $root 'Nexus.CSharp.code-workspace'

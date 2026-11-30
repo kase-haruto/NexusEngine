@@ -256,7 +256,8 @@ void DetailsPanel::Draw(const EditorContext& inputContext) {
                         ImGui::SameLine();
                     }
                     if(UI::IconTextButton("code_editor", openLabel.c_str())) {
-                        if(const auto opened = SourceCodeEditor::OpenFile(resolved); !opened) {
+                        const auto root = context.sourceCreation ? context.sourceCreation->ProjectRoot() : std::filesystem::path{};
+                        if(const auto opened = SourceCodeEditor::OpenFile(resolved, root); !opened) {
                             NEXUS_LOG_ERROR("Details", opened.error().GetMessageText());
                         }
                     }

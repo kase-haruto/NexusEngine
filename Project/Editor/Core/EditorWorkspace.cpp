@@ -303,7 +303,7 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
                             pendingCurve_ = path;
                             panels_.Open("CurveEditor");
                         } else if (SourceFileActions::Contains(sources_->Root(), path)) {
-                            Report(SourceCodeEditor::OpenFile(path));
+                            Report(SourceCodeEditor::OpenFile(path, SourceCreation().ProjectRoot()));
                         } else {
                             notifications_.Push(AssetCatalog::Utf8(path));
                         }
