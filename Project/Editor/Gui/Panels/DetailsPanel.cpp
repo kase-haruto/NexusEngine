@@ -82,7 +82,8 @@ void DetailsPanel::Draw(const EditorContext& inputContext) {
         ImGui::EndPopup();
     }
     ImGui::SameLine();
-    if (UI::IconButton("add", context.text.Label("edit.addComponent", "DetailsAdd").c_str(), !context.session.IsPlaying())) {
+    if (UI::IconButton("add", context.text.Label("edit.addComponent", "AddComponentButton").c_str(),
+                       !context.session.IsPlaying())) {
         componentBrowser_.Open(context);
     }
     if (componentBrowser_.Draw(context)) {

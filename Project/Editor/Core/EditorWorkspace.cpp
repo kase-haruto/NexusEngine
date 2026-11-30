@@ -399,6 +399,11 @@ void EditorWorkspace::RememberLevel(const std::filesystem::path& path) {
     settings_.user.recentLevels = recent_;
     if(!settings_.SaveUser()) notifications_.Push(text_.Text("settings.saveFailed"), true);
 }
+// 保存と終了を扱う描画ループに、Workspace所有の文書サービスを渡す。
+EditorDocumentService& EditorWorkspace::Documents() noexcept {
+    return documents_;
+}
+
 void EditorWorkspace::RequestExit() {
     for(const auto& entry : panels_.Entries()) {
         if(entry.Id() == "InputConfiguration" && entry.panel &&
@@ -792,7 +797,6 @@ void EditorWorkspace::Draw() {
         ImGui::EndPopup();
     }
     DrawEditorNotifications(notifications_);
-    if(documents_.ExitRequested()) PostQuitMessage(0);
 }
 void EditorWorkspace::Shutdown() {
     if(!initialized_) return;

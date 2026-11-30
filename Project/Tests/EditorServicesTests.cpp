@@ -899,15 +899,19 @@ void CacheAndWorkspaceIntegration() {
         assert(!workspace.Toolbar().Unregister("scene.entity"));
         LocalizationService menuText; assert(menuText.Load("Project/Resources/Editor/Localization"));
         menuText.SetLanguage(legacySettings.user.language);
-        io.AddMousePosEvent(rowsWindow->WorkRect.Min.x + 60, rowsWindow->WorkRect.Min.y + ImGui::GetFrameHeight() * .5f);
+        // 列ヘッダーが追加されたため、先頭付近のエンティティ行へ入力する。
+        io.AddMousePosEvent(rowsWindow->WorkRect.Min.x + 60,
+                            rowsWindow->WorkRect.Min.y + ImGui::GetFrameHeightWithSpacing() * 1.5f);
         frame();
         io.AddMouseButtonEvent(ImGuiMouseButton_Right, true); frame();
         io.AddMouseButtonEvent(ImGuiMouseButton_Right, false); frame(); frame();
         auto& popups = ImGui::GetCurrentContext()->OpenPopupStack;
         assert(!popups.empty() && popups.back().Window);
+        ImGui::FocusWindow(popups.back().Window);
         ImGui::ActivateItemByID(popups.back().Window->GetID(menuText.Text("edit.create").c_str()));
         frame(); frame();
         assert(popups.Size == 2 && popups.back().Window);
+        ImGui::FocusWindow(popups.back().Window);
         ImGui::ActivateItemByID(popups.back().Window->GetID("###scene.entity"));
         frame(); frame();
         assert(f.session.GetLevel()->GetScene()->GetEntityCount() == 10001);

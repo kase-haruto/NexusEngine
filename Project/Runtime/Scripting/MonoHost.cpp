@@ -104,9 +104,10 @@ Result<void> InitializeProcess(const std::filesystem::path& directory) {
         const auto configuration = ProjectJson::Utf8(directory / "etc");
         const auto configFile = ProjectJson::Utf8(directory / "etc/mono/config");
         api.setDirs(libraries.c_str(), configuration.c_str()); api.configParse(configFile.c_str());
-        // Soft DebuggerはJIT初期化前に指定する。通常起動ではsocketを開かず、Releaseでも無効にする。
+        // Soft DebuggerはJIT初期化前に指定する。Releaseでは明示起動時だけデバッグ情報を有効にする。
 #if !defined(NDEBUG)
         api.debugInitialize(1); // MonoDebugFormat::MONO_DEBUG_FORMAT_MONO（公開C APIの値）。
+#endif
         wchar_t portText[16]{};
         const auto portLength = GetEnvironmentVariableW(L"NEXUS_MONO_DEBUG_PORT", portText, static_cast<DWORD>(std::size(portText)));
         if(portLength) {
@@ -133,10 +134,12 @@ Result<void> InitializeProcess(const std::filesystem::path& directory) {
                 (suspend ? ",suspend=y" : ",suspend=n");
             std::string breakpoints = "--soft-breakpoints";
             char* options[] = {agent.data(), breakpoints.data()};
+#if defined(NDEBUG)
+            api.debugInitialize(1);
+#endif
             api.parseOptions(2, options);
             NEXUS_LOG_INFO("MonoHost", "C# debugger endpoint: 127.0.0.1:" + std::to_string(port));
         }
-#endif
         api.root = api.initialize("NexusEngine", "v4.0.30319");
         if(!api.root) throw std::runtime_error("mono_jit_init_version failed.");
         // 埋込みHostにはmono_mainがないため、所有Threadを明示してDebuggerの停止対象にする。

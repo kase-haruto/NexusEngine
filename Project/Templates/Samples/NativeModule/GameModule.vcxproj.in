@@ -11,6 +11,7 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <Import Project="$(ProjectDir)Nexus.Engine.local.props" Condition="Exists('$(ProjectDir)Nexus.Engine.local.props')" />
   <Import Project="$(NexusEngineRoot)\Build\Nexus.GameModule.props" />
+  <ItemDefinitionGroup><ClCompile><AdditionalIncludeDirectories>$(ProjectDir)@SOURCE@\Game;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile></ItemDefinitionGroup>
   <PropertyGroup><TargetName>Game</TargetName><OutDir>$(ProjectDir)Build\Bin\$(NexusNativePatchProfile)$(Platform)\$(Configuration)\</OutDir><IntDir>$(ProjectDir)Intermediate\$(NexusNativePatchProfile)$(ProjectName)\$(Platform)\$(Configuration)\</IntDir></PropertyGroup>
   <ItemGroup><ClCompile Include="$(ProjectDir)@SOURCE@\Game\**\*.cpp" /><ClInclude Include="$(ProjectDir)@SOURCE@\Game\**\*.h" /></ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

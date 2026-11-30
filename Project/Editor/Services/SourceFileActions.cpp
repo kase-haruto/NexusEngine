@@ -62,16 +62,22 @@ void SourceCreationService::Configure(std::filesystem::path project, std::functi
     project_ = std::move(project);
     ready_ = std::move(ready);
     create_ = std::move(create);
-    buildState_ = BuildState::Idle;
 }
-void SourceCreationService::SetBuildState(BuildState state) noexcept {
+bool SourceCreationService::Available() const noexcept {
+    return !project_.empty() && static_cast<bool>(create_);
+}
+std::filesystem::path SourceCreationService::ProjectRoot() const {
+    return project_.parent_path();
+}
+void SourceCreationService::SetBuildState(BuildState state, std::string error) {
     buildState_ = state;
+    buildError_ = std::move(error);
 }
 SourceCreationService::BuildState SourceCreationService::GetBuildState() const noexcept {
     return buildState_;
 }
-bool SourceCreationService::Available() const noexcept {
-    return !project_.empty() && static_cast<bool>(create_);
+const std::string &SourceCreationService::BuildError() const noexcept {
+    return buildError_;
 }
 bool SourceCreationService::CanCreate() const {
     return Available() && (!ready_ || ready_());
@@ -146,6 +152,9 @@ Result<void> SourceCreationService::Create(const SourceCreationModule &selected,
         options.kind != "Source") {
         return std::unexpected(Error(ErrorCategory::Resource, 281, "Unknown source kind."));
     }
+    if (!found->cpp && (options.kind == "Header" || options.kind == "Source")) {
+        return std::unexpected(Error(ErrorCategory::Resource, 281, "C# supports Class or Behaviour."));
+    }
     const std::regex qualified(R"([A-Za-z_][A-Za-z_0-9]*(?:(?:::|\.)[A-Za-z_][A-Za-z_0-9]*)*)");
     for (const auto &value : {options.nameSpace, options.baseClass}) {
         if (!value.empty() && (value.size() > 256 || !std::regex_match(value, qualified))) {
@@ -159,7 +168,15 @@ Result<void> SourceCreationService::Create(const SourceCreationModule &selected,
     }
     const std::string className(name);
     std::error_code error;
-    for(const char* extension : {".cs", ".h", ".cpp"}) {
+    // 単体ヘッダーと実装は別々に作れる。重複検査は今回生成するファイルに限定する。
+    const bool header = found->cpp && options.kind != "Source";
+    const bool implementation = found->cpp && options.kind != "Header";
+    const auto *primaryExtension = found->cpp ? (implementation ? ".cpp" : ".h") : ".cs";
+    const auto *secondaryExtension = header && implementation ? ".h" : nullptr;
+    for (const auto *extension : {primaryExtension, secondaryExtension}) {
+        if (!extension) {
+            continue;
+        }
         const auto file = *target / (className + extension);
         if(std::filesystem::exists(file, error) || error) {
             return std::unexpected(Error(ErrorCategory::Resource, 281, "A source with this name already exists or cannot be inspected."));
@@ -167,7 +184,7 @@ Result<void> SourceCreationService::Create(const SourceCreationModule &selected,
     }
     SourceCreationRequest request{
         found->id, className, found->cpp,
-        *target / (className + (found->cpp ? (options.kind == "Header" ? ".h" : ".cpp") : ".cs")), options, found->createModule, std::move(attachment)};
+        *target / (className + primaryExtension), options, found->createModule, std::move(attachment)};
     auto started = create_(request);
     if(started) {
         error_.clear();

@@ -261,6 +261,10 @@ void RegisterProjectDevelopmentCommands(EditorWorkspace& workspace, std::shared_
         [job, &workspace] { job->Start(workspace, "Build"); },
         [&workspace] { return workspace.SourceCreation().CanCreate(); }
     });
+    workspace.Commands().Register("project.build", {
+        [&workspace] { workspace.Commands().Execute("project.buildGeneratedScript"); },
+        [&workspace] { return workspace.Commands().CanExecute("project.buildGeneratedScript"); }
+    });
     workspace.Menu().RegisterTool({"Project Modules / Build / Package", "project.development"});
     workspace.AddFramePoller([job, &workspace] { job->Poll(workspace); });
     workspace.Toolbar().RegisterSection({"project.operations", 215, 7, [job](const auto&, const auto&) { if(job->future.valid()) ImGui::TextUnformatted("Project operation..."); }});

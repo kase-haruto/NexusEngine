@@ -166,6 +166,7 @@ public sealed class InputActions
 public sealed partial class GameWorld
 {
     /// <summary>全Actionを1回のInteropで取得。未登録名の読み取りはfalse/zero。</summary>
+    /// <returns>取得時点の入力スナップショット。押下状態や数値はこの値から参照できます。</returns>
     public InputActions ReadActions()
     {
         var request = new byte[68];

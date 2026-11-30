@@ -127,16 +127,45 @@ void ContentSourceCreationIntegration() {
         const auto title = text.Label("source.create.title", "CreateSource");
         auto* modal = ImGui::FindWindowByName(title.c_str());
         assert(modal && modal->Active);
-        ImGui::FocusWindow(modal);
-        ImGui::ActivateItemByID(ImHashStr(text.Label("source.create.confirm", "CreateSourceConfirm").c_str(), 0, modal->ID));
+        const auto font = ImGui::GetFontSize();
+        const ImVec2 card{modal->Pos.x + 80, modal->InnerRect.Min.y + font * 3.5f};
+        io.AddMousePosEvent(card.x, card.y);
+        frame();
+        const auto before = requests.size();
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMouseButtonEvent(0, false);
+        frame();
+        assert(requests.size() == before);
+        assert(ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId));
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMouseButtonEvent(0, false);
+        frame();
+        frame();
+        assert(requests.size() == before);
+        assert(!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId));
+        // 名前入力が一覧フォルダー切り替え後にもフォーカスを取得することを確認する。
+        for (int attempt = 0; attempt < 4 && !ImGui::IsAnyItemActive(); ++attempt) {
+            frame();
+        }
+        assert(ImGui::GetActiveID() == ImHashStr("##PendingSourceName", 0, child()->ID));
+        if (!cpp) {
+            io.AddInputCharactersUTF8("EnemyAttack");
+        }
+        // InputTextの確定キーはフォーカス取得の次のframeでroutingされる。
+        frame();
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+        frame();
+        io.AddKeyEvent(ImGuiKey_Enter, false);
         frame();
         frame();
     };
     createFromMenu(false);
-    assert(requests.size() == 1 && requests[0].module == "Scripts" && requests[0].name == "NewScript");
-    assert(opened == project->Source() / "Scripts/NewScript.cs" && std::filesystem::exists(opened));
+    assert(requests.size() == 1 && requests[0].module == "Scripts" && requests[0].name == "EnemyAttack");
+    assert(opened == project->Source() / "Scripts/EnemyAttack.cs" && std::filesystem::exists(opened));
     assert(sources.Current() == opened.parent_path());
-    assert(!creation.Create(managed->front(), "NewScript"));
+    assert(!creation.Create(managed->front(), "EnemyAttack"));
     std::ifstream existing(opened);
     std::string contents{std::istreambuf_iterator<char>(existing), std::istreambuf_iterator<char>()};
     assert(contents == "// generated source fixture");

@@ -1,6 +1,10 @@
 #pragma once
 #include <Nexus/EntityBehaviourSystem.hpp>
 
+// Detailsに公開する値は既存Native Metadataの形式で追記し、context_.Readで取得します。
+// 各プロパティの先頭にカンマを付けます。Enabledは生成器が追加します。
+// 例: #define NEXUS_BEHAVIOUR_PROPERTIES_@CLASS@ R"(,{"id":"attackPower","label":"Attack Power","aliases":[],"kind":"Int","default":10})"
+
 /*-----------------------------------------------------------------------------------------
  * @CLASS@
  * - エディタでこのBehaviourを関連付けたEntityに対するゲーム処理です。

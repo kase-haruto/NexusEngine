@@ -94,10 +94,8 @@ void GeneratedComponentMenuAndDetails() {
         ImGui::NewFrame(); ImGui::SetNextWindowPos({0,0}); ImGui::SetNextWindowSize({600,750});
         ImGui::Begin("Generated Component Details");
         if(open) {
-            const auto key = std::to_string(id.high) + ":" + std::to_string(id.low);
-            const auto entitySeed = ImHashStr(key.c_str(), 0, ImGui::GetCurrentWindow()->ID);
             ImGui::FocusWindow(ImGui::GetCurrentWindow());
-            ImGui::ActivateItemByID(ImHashStr("###AddComponentButton", 0, entitySeed));
+            ImGui::ActivateItemByID(ImHashStr("###AddComponentButton", 0, ImGui::GetCurrentWindow()->ID));
         }
         panel.Draw(context); ImGui::End(); ImGui::Render();
     };

@@ -16,14 +16,17 @@ if($Name -cnotmatch '\A[A-Za-z][A-Za-z0-9_]{0,63}\z' -or $Name -cmatch '\A(Nexus
 $directoryPath=[IO.Path]::GetFullPath($Directory)
 $utf8=[Text.UTF8Encoding]::new($false)
 $locations=@{}
+$metadataFromHeaders=$false
 $before=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
+$originalBytes=[Collections.Generic.Dictionary[string,byte[]]]::new([StringComparer]::OrdinalIgnoreCase)
 $writes=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
 function Original([string]$Name) {
  $path=Join-Path $directoryPath $Name
  if(-not $before.ContainsKey($path)) {
   if([IO.File]::Exists($path)) {
    if((Get-Item -Force -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Generated source cannot be a reparse point.' }
-   $before[$path]=[IO.File]::ReadAllText($path)
+   $originalBytes[$path]=[IO.File]::ReadAllBytes($path)
+   $before[$path]=[Text.Encoding]::UTF8.GetString($originalBytes[$path]).TrimStart([char]0xfeff)
   } elseif([IO.Directory]::Exists($path)) { throw "A directory occupies the generated file: $Name" }
   else { $before[$path]=$null }
  }
@@ -37,12 +40,22 @@ function Plan([string]$File,[string]$Text,[bool]$New=$false) {
 function CppString([string]$Value) { return '"'+$Value.Replace('\','\\').Replace('"','\"')+'"' }
 function Registry([string[]]$Names) {
  $types=@(); $includes=''; $register=''; $connect=''
+ $propertyIncludes=''; $propertyFallbacks=''; $metadataParts=@()
  foreach($class in $Names) {
   $header=if($locations.ContainsKey($class)) { $locations[$class] } else { $class+'.h' }
   $source=[IO.Path]::ChangeExtension($header,'.cpp').Replace('\','/')
   $typeId=$ModuleId+'.behaviours.'+$class
   $types+=,[ordered]@{id=$typeId;fullName=$ModuleId+'.'+$class;version=1;aliases=@();properties=@(
    [ordered]@{id='enabled';label='Enabled';aliases=@();kind='Bool';default=$true});sourceFiles=@($header,$source)}
+  if($metadataFromHeaders) {
+   # クラスの公開値を通常のNative Metadataへ合成する。旧ヘッダーはEnabledだけを維持する。
+   $macro='NEXUS_BEHAVIOUR_PROPERTIES_'+$class
+   $propertyIncludes+='#include "'+$header+'"'+"`n"
+   $propertyFallbacks+="#ifndef $macro`n#define $macro `"`"`n#endif`n"
+   $typeJson=ConvertTo-Json -InputObject $types[-1] -Depth 10 -Compress
+   $boundary=$typeJson.IndexOf('],"sourceFiles":',[StringComparison]::Ordinal)
+   $metadataParts+=((CppString (','+$typeJson.Substring(0,$boundary)))+' '+$macro+' '+(CppString ($typeJson.Substring($boundary))))
+  }
   $includes+='#include "'+$header+'"'+"`n"
   $system='behaviour.'+$class
   $systemLiteral=CppString $system; $typeLiteral=CppString $typeId
@@ -78,12 +91,14 @@ function Registry([string[]]$Names) {
  }
  $json=','+(($types | ForEach-Object { ConvertTo-Json -InputObject $_ -Depth 10 -Compress }) -join ',')
  if([Text.Encoding]::UTF8.GetByteCount($json) -gt 60000) { throw 'Generated Behaviour metadata exceeds the supported source size.' }
+ $metadataLiteral=CppString $json
+ if($metadataFromHeaders) { $metadataLiteral=$metadataParts -join " \`n    " }
  $header=@"
 // Nexus generated Behaviour registry v1. Edit the Behaviour .h/.cpp files instead.
 #pragma once
 #include <Nexus/NativeGameSystemApi.h>
 #include <Nexus/GameServices.h>
-#define NEXUS_GENERATED_BEHAVIOUR_METADATA $(CppString $json)
+$propertyIncludes$propertyFallbacks#define NEXUS_GENERATED_BEHAVIOUR_METADATA $metadataLiteral
 NexusGameStatus RegisterGeneratedBehaviours(const NexusNativeSystemsRegistrationV1& registration) noexcept;
 NexusGameStatus ConnectGeneratedBehaviours(const NexusNativeSystemsRegistrationV1& registration, const NexusGameServicesContextV1& services) noexcept;
 "@
@@ -111,9 +126,13 @@ $configuration=Original 'NexusGeneratedBehaviours.json'
 $names=@()
 if($null -ne $configuration) {
  $saved=$configuration | ConvertFrom-Json
- if($saved.schemaVersion -ne 1 -or $saved.moduleId -cne $ModuleId -or @($saved.classes).Count -ge 254) { throw 'Invalid or full generated Behaviour registry.' }
+ if($saved.schemaVersion -notin @(1,2) -or $saved.moduleId -cne $ModuleId -or @($saved.classes).Count -ge 254) { throw 'Invalid or full generated Behaviour registry.' }
+ $metadataFromHeaders=$saved.schemaVersion -eq 2
  if($saved.PSObject.Properties['locations']) { foreach($entry in $saved.locations.PSObject.Properties) {
-  if($entry.Value -notmatch '\A(?:[A-Za-z0-9_-]+/)*[A-Za-z][A-Za-z0-9_]*\.h\z') { throw 'Invalid registered source path.' }; $locations[$entry.Name]=$entry.Value
+  $path=$entry.Value
+  if($path -isnot [string] -or $path -cnotmatch '\A(?:[^/\\<>:"|?*\x00-\x1f]+/)*[A-Za-z][A-Za-z0-9_]*\.h\z' -or
+      $path.Split('/') -match '[. ]$') { throw 'Invalid registered source path.' }
+  $locations[$entry.Name]=$path
  } }
  $names=@($saved.classes)
  foreach($class in $names) {
@@ -164,6 +183,7 @@ foreach($extension in @('h','cpp')) {
   $original=[IO.Path]::GetFullPath((Join-Path $directoryPath ([IO.Path]::ChangeExtension($CloneFrom,'.'+$extension))))
   if(-not $original.StartsWith($directoryPath+'\',[StringComparison]::OrdinalIgnoreCase) -or -not [IO.File]::Exists($original)) { throw 'Clone source pair is invalid.' }
   $text=Rename-NexusSourceIdentifier ([IO.File]::ReadAllText($original)) $CloneClass $Name
+  $text=$text.Replace('NEXUS_BEHAVIOUR_PROPERTIES_'+$CloneClass,'NEXUS_BEHAVIOUR_PROPERTIES_'+$Name)
   $text=$text.Replace('"'+[IO.Path]::GetFileNameWithoutExtension($CloneFrom)+'.h"','"'+$Name+'.h"')
  }
  if($CloneFrom) {
@@ -185,14 +205,16 @@ foreach($extension in @('h','cpp')) {
 }
 if($RelativeDirectory) { $locations[$Name]=$RelativeDirectory.TrimEnd('/','\').Replace('\','/')+'/'+$Name+'.h' }
 $names+=,$Name
+$metadataFromHeaders=$true
 $registry=Registry $names
 Plan 'NexusGeneratedBehaviours.h' $registry.Header
 Plan 'NexusGeneratedBehaviours.cpp' $registry.Source
-$configuration=[ordered]@{schemaVersion=1;moduleId=$ModuleId;classes=@($names)}
+$configuration=[ordered]@{schemaVersion=2;moduleId=$ModuleId;classes=@($names)}
 if($locations.Count) { $configuration.locations=$locations }
 Plan 'NexusGeneratedBehaviours.json' (ConvertTo-Json -InputObject $configuration -Depth 4 -Compress)
 
 $committed=@()
+$staged=@{}
 try {
  foreach($entry in $writes.GetEnumerator()) {
   $current=if([IO.File]::Exists($entry.Key)) { [IO.File]::ReadAllText($entry.Key) } else { $null }
@@ -201,22 +223,30 @@ try {
  foreach($entry in $writes.GetEnumerator()) {
   [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($entry.Key)) | Out-Null
   $temporary=$entry.Key+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
-  try {
-   [IO.File]::WriteAllText($temporary,$entry.Value,$utf8)
-   $current=if([IO.File]::Exists($entry.Key)) { [IO.File]::ReadAllText($entry.Key) } else { $null }
-   if($current -cne $before[$entry.Key]) { throw 'Concurrent source modification before commit.' }
-   if($null -eq $before[$entry.Key]) { [IO.File]::Move($temporary,$entry.Key) }
-   else { [IO.File]::Replace($temporary,$entry.Key,[System.Management.Automation.Language.NullString]::Value) }
-   $committed+=,$entry.Key
-  } finally { if([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
+  $staged[$entry.Key]=$temporary
+  [IO.File]::WriteAllText($temporary,$entry.Value,$utf8)
+ }
+ foreach($path in $writes.Keys) {
+  if($null -eq $before[$path]) {
+   [IO.File]::Move($staged[$path],$path)
+  } else {
+   if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne [Convert]::ToBase64String($originalBytes[$path])) {
+    throw 'Concurrent source modification before commit.'
+   }
+   [IO.File]::Replace($staged[$path],$path,[System.Management.Automation.Language.NullString]::Value)
+  }
+  $committed+=,$path
  }
 } catch {
- foreach($path in $committed) {
+ for($index=$committed.Count-1;$index -ge 0;$index--) {
+  $path=$committed[$index]
   # この処理が書いた内容だけを巻き戻し、途中で利用者が変更したファイルは保持する。
   if([IO.File]::Exists($path) -and [IO.File]::ReadAllText($path) -ceq $writes[$path]) {
    if($null -eq $before[$path]) { [IO.File]::Delete($path) }
-   else { [IO.File]::WriteAllText($path,$before[$path],$utf8) }
+   else { [IO.File]::WriteAllBytes($path,$originalBytes[$path]) }
   }
  }
  throw
+} finally {
+ foreach($temporary in $staged.Values) { [IO.File]::Delete($temporary) }
 }

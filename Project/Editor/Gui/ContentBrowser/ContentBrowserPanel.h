@@ -51,6 +51,8 @@ class ContentBrowserPanel final : public IEditorPanel {
     void ChooseFolder(size_t root, const std::filesystem::path &path, bool toggle);
 
     void DrawEntryActions(const EditorContext &context, const AssetEntry &entry);
+    void DrawSourceAttachment(const EditorContext &context, const std::filesystem::path &file);
+    void DrawSourceBuild(const EditorContext &context);
     bool CanCopyFiles() const;
     bool CanPasteFiles(const std::filesystem::path& directory) const;
     void CopyFiles(bool cut);
@@ -72,11 +74,11 @@ class ContentBrowserPanel final : public IEditorPanel {
     std::string sourceError_;
     std::array<char, 257> sourceNamespace_{}, sourceBase_{}, sourceBaseHeader_{}, sourceDirectory_{};
     int sourceKind_ = 0;
+    std::filesystem::path sourceClone_;
+    std::string sourceCloneClass_;
     std::optional<SourceCreationModule> pendingSourceModule_;
     SourceCreationOptions pendingSourceOptions_;
     bool focusSourceName_ = false;
-    std::filesystem::path sourceClone_;
-    std::string sourceCloneClass_;
     bool waitingForCreation_ = false;
     bool sourceRequested_ = false, sourceCpp_ = false, sourceOpen_ = true;
     int sourceModule_ = 0;
@@ -116,6 +118,7 @@ class ContentBrowserPanel final : public IEditorPanel {
     bool archiveRequested_ = false, moveRequested_ = false;
     std::shared_ptr<size_t> fileRevision_;
     std::optional<std::string> attach_;
+    size_t attachSelectionRevision_ = 0;
     std::optional<ContentLocation> pendingNavigate_;
 };
 } // namespace NexusEngine
