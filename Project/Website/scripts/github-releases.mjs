@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repo = 'kase-haruto/NexusEngine';
 const api = `https://api.github.com/repos/${repo}`;
-const credential = execFileSync('git', ['credential', 'fill'], { cwd: resolve(root, '../..'), input: `protocol=https\nhost=github.com\npath=${repo}.git\n\n`, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' }, stdio: ['pipe', 'pipe', 'pipe'] });
+const credential = execFileSync('git', ['credential', 'fill'], { cwd: resolve(root, '../..'), input: `protocol=https\nhost=github.com\nusername=kase-haruto\npath=${repo}.git\n\n`, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' }, stdio: ['pipe', 'pipe', 'pipe'] });
 const token = credential.split(/\r?\n/).find(line => line.startsWith('password='))?.slice(9);
 if (!token) throw new Error('GitHub authentication is required. Sign in through Git Credential Manager.');
 const headers = { Authorization: `Bearer ${token}`, 'User-Agent': 'NexusEngine-Website', Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
