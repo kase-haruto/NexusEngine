@@ -674,3 +674,8 @@ viewport.resetPosition "Reset position"
 viewport.resetRotation "Reset rotation"
 viewport.resetScale "Reset scale"
 viewport.selectAll "Select all objects"
+
+source.build.project "Build Project"
+source.build.running "Building..."
+source.build.succeeded "Build complete"
+source.build.failed "Build failed. See Output Log."

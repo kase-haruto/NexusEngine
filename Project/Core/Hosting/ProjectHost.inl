@@ -379,7 +379,7 @@ int wmain(int argc, wchar_t** argv) {
 				auto opened = NexusEngine::SourceCodeEditor::Open(*context);
 				if(!opened) workspace.Report(std::unexpected(opened.error()));
 			}});
-			workspace.Menu().RegisterTool({"Open game in Visual Studio", "project.openVisualStudio"});
+			workspace.Menu().RegisterTool({"Open game in IDE", "project.openVisualStudio"});
 			NexusEngine::RegisterStandaloneCommands(workspace,standalone,standaloneOptions);
             NexusEngine::RegisterProjectDevelopmentCommands(workspace, context, engine, standaloneOptions.build);
 		});

@@ -147,6 +147,7 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
         }
     }
     ImGui::BeginChild("asset-list", {0, -ImGui::GetFrameHeightWithSpacing()});
+    DrawPendingSource(context);
     const bool grid = state_.view == ContentViewMode::Grid;
     const bool details = state_.view == ContentViewMode::Details;
     const float tile = state_.thumbnailSize * ImGui::GetFontSize() / 18.f;
@@ -313,7 +314,7 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
         }
         ImGui::EndPopup();
     }
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
+    if (!pendingSourceModule_ && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
         ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A)) {
         state_.selection.clear();
         for (const auto &entry : visible_) {
@@ -322,7 +323,7 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
         services_->Select(state_.selection, context.selection.Revision());
     }
     // Text入力・Popupと競合させず、このBrowserにfocusがある時だけfile操作を受け取る。
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
+    if (!pendingSourceModule_ && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
         const auto& io = ImGui::GetIO();
         if (io.KeyCtrl && !io.KeyAlt && !io.KeyShift) {

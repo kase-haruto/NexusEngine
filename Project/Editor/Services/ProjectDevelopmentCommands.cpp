@@ -40,6 +40,9 @@ struct ProjectDevelopmentJob {
         // ビルド診断は長い複数行を含むため、Content Browserに重なる前景通知へ渡さない。
         workspace.Report(std::unexpected(error), !building);
         status = building ? "Build failed. See Output Log." : error.GetMessageText();
+        if(building && sourceCreation) {
+            sourceCreation->SetBuildState(SourceCreationService::BuildState::Failed);
+        }
     }
     /** \brief 完了を所有Threadで回収する。futureの例外も既存Consoleへ値として通知する */
     void Poll(EditorWorkspace& workspace) {
@@ -61,6 +64,9 @@ struct ProjectDevelopmentJob {
                 }
                 if(result) {
                     status = "Completed. Build and restart after changing Modules.";
+                    if(building && sourceCreation) {
+                        sourceCreation->SetBuildState(SourceCreationService::BuildState::Succeeded);
+                    }
                 } else {
                     ReportFailure(workspace, result.error());
                 }
@@ -80,6 +86,9 @@ struct ProjectDevelopmentJob {
     void Start(EditorWorkspace& workspace, std::string action, std::vector<std::wstring> arguments = {}, std::vector<std::wstring> setup = {}) {
         if(future.valid() || workspace.Session().IsPlaying() || workspace.Commands().IsChecked("project.runStandalone") || workspace.IsProjectOperationActive()) return;
         building = action == "Build" || action == "Rebuild" || action == "RebuildScripts";
+        if(building && sourceCreation) {
+            sourceCreation->SetBuildState(SourceCreationService::BuildState::Building);
+        }
         try {
             auto id = CreateUuid();
             if(!id) {
@@ -111,8 +120,19 @@ struct ProjectDevelopmentJob {
                         auto state = process->Poll(); if(!state) return std::unexpected(state.error());
                         if(*state) {
                             if(**state) {
+                                const auto diagnostics = Process::FailureOutput(log);
+                                if(script == "Add-GameSource") {
+                                    constexpr std::string_view marker = "NEXUS_SOURCE_ERROR: ";
+                                    const auto position = diagnostics.find(marker);
+                                    if(position != std::string::npos) {
+                                        const auto start = position + marker.size();
+                                        const auto end = diagnostics.find_first_of("\r\n", start);
+                                        return std::unexpected(Error(ErrorCategory::Resource, 281,
+                                            diagnostics.substr(start, end - start)));
+                                    }
+                                }
                                 return std::unexpected(Error(ErrorCategory::Framework, 246,
-                                    "Project operation failed. Log: " + ProjectJson::Utf8(log) + Process::FailureOutput(log)));
+                                    "Project operation failed. Log: " + ProjectJson::Utf8(log) + diagnostics));
                             }
                             return {};
                         }

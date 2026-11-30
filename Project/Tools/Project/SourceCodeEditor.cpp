@@ -17,6 +17,36 @@
 namespace NexusEngine {
 namespace {
 Error Failed(std::string message) { return Error(ErrorCategory::Framework,206,std::move(message)); }
+
+std::filesystem::path CodeExecutable() {
+    wchar_t resolved[32768]{};
+    // ゲームの作業ディレクトリを実行ファイルの検索に使わず、VS Codeの標準配置を検査する。
+    for(const auto* variable : {L"LOCALAPPDATA", L"ProgramFiles"}) {
+        const auto length = GetEnvironmentVariableW(variable, resolved, static_cast<DWORD>(std::size(resolved)));
+        if(!length || length >= std::size(resolved)) {
+            continue;
+        }
+        auto directory = std::filesystem::path(resolved);
+        if(std::wstring_view(variable) == L"LOCALAPPDATA") {
+            directory /= "Programs";
+        }
+        const auto executable = directory / "Microsoft VS Code/Code.exe";
+        std::error_code error;
+        if(std::filesystem::is_regular_file(executable, error)) {
+            return executable;
+        }
+    }
+    return {};
+}
+
+std::filesystem::path CSharpWorkspace(const ProjectContext& project) {
+    const auto workspace = ResolveProjectPath(project.Root(), "Nexus.CSharp.code-workspace");
+    std::error_code error;
+    if(workspace && std::filesystem::is_regular_file(*workspace, error)) {
+        return *workspace;
+    }
+    return {};
+}
 }
 ////////////////////////////
 // GameのSolutionを解決する
@@ -95,6 +125,13 @@ Result<std::filesystem::path> SourceCodeEditor::VisualStudio(const ProjectContex
 // 選択GameのSolutionをIDEへ渡す
 ////////////////////////////
 Result<Process> SourceCodeEditor::Open(const ProjectContext& project, const std::filesystem::path& executable) {
+    if(executable.empty()) {
+        const auto workspace = CSharpWorkspace(project);
+        const auto code = workspace.empty() ? std::filesystem::path{} : CodeExecutable();
+        if(!code.empty()) {
+            return Process::Start(code, {L"--reuse-window", workspace.wstring()}, project.Root());
+        }
+    }
     auto solution = Solution(project); if(!solution) return std::unexpected(solution.error());
     auto ide = executable.empty() ? VisualStudio(project) : Result<std::filesystem::path>{executable};
     if(!ide) return std::unexpected(ide.error());
@@ -116,6 +153,15 @@ Result<void> SourceCodeEditor::OpenFile(const std::filesystem::path& file, const
         if(!script) {
             return std::unexpected(script.error());
         }
+        const auto workspace = CSharpWorkspace(*project);
+        const auto code = workspace.empty() ? std::filesystem::path{} : CodeExecutable();
+        if(!code.empty()) {
+            auto process = Process::Start(code, {L"--reuse-window", workspace.wstring(), script->wstring()}, project->Root());
+            if(!process) {
+                return std::unexpected(process.error());
+            }
+            return {};
+        }
         // 関連付け先がIDEなら、関連付けの単一ファイル起動をProject付きの引数に置き換える。
         wchar_t associated[32768]{};
         DWORD size = static_cast<DWORD>(std::size(associated));
@@ -127,8 +173,7 @@ Result<void> SourceCodeEditor::OpenFile(const std::filesystem::path& file, const
             }
             std::vector<std::wstring> arguments;
             if(name == L"code.exe" || name == L"code - insiders.exe") {
-                const auto workspace = project->Root() / "Nexus.CSharp.code-workspace";
-                arguments = {L"--reuse-window", (std::filesystem::is_regular_file(workspace) ? workspace : project->Root()).wstring(), script->wstring()};
+                arguments = {L"--reuse-window", (workspace.empty() ? project->Root() : workspace).wstring(), script->wstring()};
             } else if(name == L"devenv.exe" || name == L"vslauncher.exe" || name == L"rider64.exe" || name == L"rider.exe") {
                 auto solution = Solution(*project);
                 if(!solution) {

@@ -1,4 +1,9 @@
 {
+  "engines/nexus-1.8.2-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-e39b03f2eab4/nexus-1.8.2-Release.zip",
+    "sha256": "11bcf2f67ca9f05ea72dde79762596f1810c52570c27c6da7d39cb1cb920c27a",
+    "bytes": 202859146
+  },
   "engines/nexus-1.8.1-Release.zip": {
     "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-131ca074bce3/nexus-1.8.1-Release.zip",
     "sha256": "2f31ce92f8c2f895a7eaa8258a7168f3a193593f85716ef7d82eeedd82f87d70",
@@ -109,6 +114,20 @@
     "sha256": "12125680e59a7afc410d364634824502b8b63ecbd9c63f43f5494d2bfef478c8",
     "bytes": 76096459
   },
+  "launcher/c8618fa4b20d78f08e2c456f05e081e662cacd0d37db37d4b4836a80edf35d11/launcherSetup.exe": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-205e0b87efde/launcherSetup.exe",
+    "sha256": "c8618fa4b20d78f08e2c456f05e081e662cacd0d37db37d4b4836a80edf35d11",
+    "bytes": 215020620,
+    "version": "1.4.2",
+    "changes": "# NexusEngine Launcher 1.4.2\n\n- C#／WPF 版のランチャーとセットアップを復元しました。1.4.1 のインストーラーに WinForms 版が同梱された問題を修正しました。\n- NexusEngine 1.8.2 の C# 開発用 SDK を新規作成時とエンジン移行時に準備する ProjectTool を同梱します。\n- 既存のエンジンとプロジェクトは引き続き利用できます。\r\n"
+  },
+  "launcher/ce53d5389c45ac7da1ac593388abc02a92c9f78ac3843afb3a33a1fa508896e7/launcherSetup.exe": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-e39b03f2eab4/launcherSetup.exe",
+    "sha256": "ce53d5389c45ac7da1ac593388abc02a92c9f78ac3843afb3a33a1fa508896e7",
+    "bytes": 177645734,
+    "version": "1.4.1",
+    "changes": "NexusEngine Launcher のインストーラー"
+  },
   "launcher/61b16b67df10606c312518a580943ff20f5dea6225d19199f72c07b4a3068714/launcherSetup.exe": {
     "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-072146434fe1/launcherSetup.exe",
     "sha256": "61b16b67df10606c312518a580943ff20f5dea6225d19199f72c07b4a3068714",
@@ -172,23 +191,10 @@
     "version": "1.0.0-dffe159ef2b5",
     "changes": "NexusEngine Launcher のインストーラー"
   },
-  "engines/nexus-1.8.2-Release.zip": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-e39b03f2eab4/nexus-1.8.2-Release.zip",
-    "bytes": 202859146,
-    "sha256": "11bcf2f67ca9f05ea72dde79762596f1810c52570c27c6da7d39cb1cb920c27a",
-    "version": "1.8.2"
-  },
-  "launcher/ce53d5389c45ac7da1ac593388abc02a92c9f78ac3843afb3a33a1fa508896e7/launcherSetup.exe": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-e39b03f2eab4/launcherSetup.exe",
-    "bytes": 177645734,
-    "sha256": "ce53d5389c45ac7da1ac593388abc02a92c9f78ac3843afb3a33a1fa508896e7",
-    "version": "1.4.1"
-  },
-  "launcher/c8618fa4b20d78f08e2c456f05e081e662cacd0d37db37d4b4836a80edf35d11/launcherSetup.exe": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-205e0b87efde/launcherSetup.exe",
-    "bytes": 215020620,
-    "sha256": "c8618fa4b20d78f08e2c456f05e081e662cacd0d37db37d4b4836a80edf35d11",
-    "version": "1.4.2",
-    "changes": "# NexusEngine Launcher 1.4.2\n\n- C#／WPF 版のランチャーとセットアップを復元しました。1.4.1 のインストーラーに WinForms 版が同梱された問題を修正しました。\n- NexusEngine 1.8.2 の C# 開発用 SDK を新規作成時とエンジン移行時に準備する ProjectTool を同梱します。\n- 既存のエンジンとプロジェクトは引き続き利用できます。\r\n"
+  "engines/nexus-1.8.3-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-9e5c14404e09/nexus-1.8.3-Release.zip",
+    "bytes": 203171616,
+    "sha256": "f42612918194b867f48804db56459c28cea19fef81a3ff1233bcd62ceec82ad0",
+    "version": "1.8.3"
   }
 }

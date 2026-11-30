@@ -4,6 +4,7 @@
 #include "Editor/Gui/Properties/PropertyCategoryView.h"
 
 namespace NexusEngine {
+    class ProjectContext;
 
 	/*-----------------------------------------------------------------------------------------
 	 * DetailsPanel
@@ -16,7 +17,8 @@ namespace NexusEngine {
 		//===================================================================*/
 		//                    public methods
 		//===================================================================*/
-		explicit DetailsPanel(const PropertyCategoryRegistry& registry, EditorSettingsStore* settings = nullptr);
+		explicit DetailsPanel(const PropertyCategoryRegistry& registry, EditorSettingsStore* settings = nullptr,
+                              const ProjectContext* project = nullptr);
 		~DetailsPanel()								 = default;
 		DetailsPanel(const DetailsPanel&)			 = delete;
 		DetailsPanel& operator=(const DetailsPanel&) = delete;
@@ -33,6 +35,7 @@ namespace NexusEngine {
         bool showScriptCreation_ = false;
         std::string scriptSearch_; //< Script pickerの表示検索。型やManaged objectは保持しない
         std::string propertySearch_;
+        const ProjectContext* project_ = nullptr; //< ApplicationがWorkspaceより長く所有するProject
 	};
 
 } // namespace NexusEngine

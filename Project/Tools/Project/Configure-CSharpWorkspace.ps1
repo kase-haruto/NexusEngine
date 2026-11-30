@@ -133,20 +133,18 @@ foreach($item in $managed) {
 }
 $settings = [ordered]@{
     'dotnet.defaultSolution' = '.vscode/NexusScripts.sln'
-    'omnisharp.defaultLaunchSolution' = '.vscode/NexusScripts.sln'
-    'omnisharp.enableRoslynAnalyzers' = $true
+    'dotnet.server.useOmnisharp' = $false
     'editor.renderValidationDecorations' = 'on'
+    '[csharp]' = @{ 'editor.quickSuggestions' = @{ other = 'on' }; 'editor.suggestOnTriggerCharacters' = $true }
 }
 $extensions = @('ms-dotnettools.csharp')
 $configurations = @()
 if($runtime -ceq 'Mono') {
     $settings['dotnet.preferCSharpExtension'] = $true
-    $settings['dotnet.server.useOmnisharp'] = $true
-    $settings['omnisharp.useModernNet'] = $false
     $extensions += 'ms-vscode.mono-debug'
-    if($Configuration -cne 'Release') {
-        $configurations += @{ name='Nexus: Attach C# (Mono)'; type='mono'; request='attach'; address='127.0.0.1'; port=$DebugPort }
-    }
+    $configurations += @{ name='Nexus: Attach C# (Mono)'; type='mono'; request='attach'; address='127.0.0.1'; port=$DebugPort }
+} else {
+    $configurations += @{ name='Nexus: Attach C# (CoreCLR)'; type='coreclr'; request='attach'; processId='${command:pickProcess}' }
 }
 # ルートを直接開く場合にも自動選択する。既存のJSONCは専用workspaceと共存させる。
 $settingsPath = Join-Path $root '.vscode/settings.json'
@@ -158,8 +156,10 @@ $debugScript = Join-Path $PSScriptRoot 'Start-CSharpDebug.ps1'
 $commonArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File')
 $workspaceProject = '${workspaceFolder}/' + [IO.Path]::GetFileName($ProjectFile)
 $tasks = @(@{label='Nexus: Build Editor';type='process';command='powershell.exe';args=@($commonArgs+$buildScript+@('-ProjectFile',$workspaceProject,'-EngineManifest',$enginePath,'-Configuration',$Configuration));problemMatcher=@('$msCompile');group='build'})
-if($runtime -ceq 'Mono' -and $Configuration -cne 'Release') {
-    $tasks += @{label='Nexus: Start Editor for C# Debug';type='process';command='powershell.exe';args=@($commonArgs+$debugScript+@('-ProjectFile',$workspaceProject,'-Configuration',$Configuration,'-DebugPort',"$DebugPort"));problemMatcher=@()}
+if($runtime -ceq 'Mono') {
+    $debugArgs = $commonArgs + $debugScript + @('-ProjectFile',$workspaceProject,'-EngineManifest',$enginePath,'-Configuration',$Configuration,'-DebugPort',"$DebugPort")
+    $tasks += @{label='Nexus: Start Editor for C# Debug';type='process';command='powershell.exe';args=@($debugArgs);problemMatcher=@()}
+    $tasks += @{label='Nexus: Start Runtime for C# Debug';type='process';command='powershell.exe';args=@($debugArgs+@('-Kind','Runtime'));problemMatcher=@()}
 }
 $workspace = [ordered]@{folders=@(@{path='.'});settings=$settings;extensions=@{recommendations=$extensions};launch=@{version='0.2.0';configurations=$configurations};tasks=@{version='2.0.0';tasks=$tasks}}
 $workspacePath = Join-Path $root 'Nexus.CSharp.code-workspace'

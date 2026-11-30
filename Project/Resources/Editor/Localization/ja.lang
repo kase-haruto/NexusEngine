@@ -674,3 +674,8 @@ viewport.resetPosition "位置をリセット"
 viewport.resetRotation "回転をリセット"
 viewport.resetScale "拡縮をリセット"
 viewport.selectAll "すべてのオブジェクトを選択"
+
+source.build.project "プロジェクトをビルド"
+source.build.running "ビルド中…"
+source.build.succeeded "ビルド完了"
+source.build.failed "ビルド失敗。Output Log を確認してください。"

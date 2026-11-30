@@ -62,6 +62,13 @@ void SourceCreationService::Configure(std::filesystem::path project, std::functi
     project_ = std::move(project);
     ready_ = std::move(ready);
     create_ = std::move(create);
+    buildState_ = BuildState::Idle;
+}
+void SourceCreationService::SetBuildState(BuildState state) noexcept {
+    buildState_ = state;
+}
+SourceCreationService::BuildState SourceCreationService::GetBuildState() const noexcept {
+    return buildState_;
 }
 bool SourceCreationService::Available() const noexcept {
     return !project_.empty() && static_cast<bool>(create_);

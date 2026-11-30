@@ -257,7 +257,9 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
     auto sink = std::make_unique<BufferedLogSink>(logs_); logSink_ = sink.get();
     if(!Logger::Get().AddSink(std::move(sink))) logSink_ = nullptr;
     panels_.RegisterFactory("Outliner", "panel.outliner", [] { return std::make_unique<OutlinerPanel>(); });
-    panels_.RegisterFactory("Details", "panel.details", [this] { return std::make_unique<DetailsPanel>(categories_, &settings_); });
+    panels_.RegisterFactory("Details", "panel.details", [this, project] {
+        return std::make_unique<DetailsPanel>(categories_, &settings_, project);
+    });
     panels_.RegisterFactory("CollisionLayers", "physics.settings", [this] {
         return std::make_unique<CollisionLayersPanel>(collisionLayers_);
     }, false);

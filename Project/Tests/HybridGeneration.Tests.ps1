@@ -1,4 +1,4 @@
-﻿# ユーザー実行用の生成回帰検証。Build / dotnet / Game / Runtimeは呼び出さない。
+﻿# ユーザー実行用の生成回帰検証。Game / Runtimeは起動しない。
 $ErrorActionPreference='Stop'
 $engineSource=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $workspace=[IO.Path]::GetDirectoryName($engineSource)
@@ -29,7 +29,8 @@ $baseUri=[Uri]($artifacts.TrimEnd('\')+'\')
 $templatesUri=[Uri](Join-Path $engineSource 'Templates')
 $templatePath=[Uri]::UnescapeDataString($baseUri.MakeRelativeUri($templatesUri).ToString())
 $manifest=Join-Path $artifacts 'Engine.nxengine'
-Put $manifest (@{schemaVersion=1;id='fixture';association='development';version='0.1.0';configuration='Debug';paths=@{templates=$templatePath;sdk='.'};runtimeFiles=@()} | ConvertTo-Json -Depth 10)
+$sdkPath=[Uri]::UnescapeDataString($baseUri.MakeRelativeUri([Uri]$engineSource).ToString())
+Put $manifest (@{schemaVersion=1;id='fixture';association='development';version='0.1.0';configuration='Debug';paths=@{templates=$templatePath;sdk=$sdkPath};runtimeFiles=@()} | ConvertTo-Json -Depth 10)
 $targets=@{schemaVersion=1;runtimeProject='GameRuntime.vcxproj';editorProject='GameEditor.vcxproj';runtimeExecutable='Build/Bin/x64/{configuration}/GameRuntime.exe';editorExecutable='Build/Bin/x64/{configuration}/GameEditor.exe';nativeModule='Build/Bin/x64/{configuration}/Game.dll';managedBootstrap='Build/Bin/x64/{configuration}/Managed/Nexus.Managed.Bootstrap.dll';gameScripts='Build/Bin/x64/{configuration}/Managed/GameScripts.dll'}
 Put (Join-Path $game 'Config/BuildTargets.json') ($targets | ConvertTo-Json -Depth 10)
 Put (Join-Path $game 'Levels/Main.level') 'unchanged Level bytes'

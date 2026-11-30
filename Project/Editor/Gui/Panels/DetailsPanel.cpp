@@ -26,8 +26,8 @@ std::string ShortScriptName(std::string_view name) {
 }
 }
 
-DetailsPanel::DetailsPanel(const PropertyCategoryRegistry& registry, EditorSettingsStore* settings)
-    : componentBrowser_(settings), categories_(registry) {
+DetailsPanel::DetailsPanel(const PropertyCategoryRegistry& registry, EditorSettingsStore* settings, const ProjectContext* project)
+    : componentBrowser_(settings), categories_(registry), project_(project) {
 }
 ////////////////////////////////////////////////////////////////////////////////////////////
 // 名前とComponent追加を常時表示し、設定項目は登録済みカテゴリへ委譲する。
@@ -255,7 +255,7 @@ void DetailsPanel::Draw(const EditorContext& inputContext) {
                         ImGui::SameLine();
                     }
                     if(UI::IconTextButton("code_editor", openLabel.c_str())) {
-                        if(const auto opened = SourceCodeEditor::OpenFile(resolved); !opened) {
+                        if(const auto opened = SourceCodeEditor::OpenFile(resolved, project_); !opened) {
                             NEXUS_LOG_ERROR("Details", opened.error().GetMessageText());
                         }
                     }
@@ -268,11 +268,6 @@ void DetailsPanel::Draw(const EditorContext& inputContext) {
     }
     ImGui::BeginDisabled(!hasScript || context.session.IsPlaying());
     if(UI::IconTextButton("delete", context.text.Label("script.detachAll", "DetachScript").c_str())) detach = true;
-    ImGui::EndDisabled();
-    ImGui::BeginDisabled(context.session.IsPlaying());
-    if(UI::IconTextButton("add", context.text.Label("edit.addComponent", "AddComponentButton").c_str())) {
-        componentBrowser_.Open(context);
-    }
     ImGui::EndDisabled();
     ImGui::Separator();
     if(DrawRemoveComponentMenu(context)) {

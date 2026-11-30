@@ -62,6 +62,7 @@ class ContentBrowserPanel final : public IEditorPanel {
     void RequestSourceClone(const std::filesystem::path &file);
     void RequestSource(bool cpp, const std::filesystem::path &hint);
     void DrawSourceCreation(const EditorContext &context);
+    void DrawPendingSource(const EditorContext &context);
     void Open(const std::filesystem::path &path);
     void RunBatch(const EditorContext &context, ContentFileOperation operation,
                   const std::filesystem::path &destination = {});
@@ -71,6 +72,9 @@ class ContentBrowserPanel final : public IEditorPanel {
     std::string sourceError_;
     std::array<char, 257> sourceNamespace_{}, sourceBase_{}, sourceBaseHeader_{}, sourceDirectory_{};
     int sourceKind_ = 0;
+    std::optional<SourceCreationModule> pendingSourceModule_;
+    SourceCreationOptions pendingSourceOptions_;
+    bool focusSourceName_ = false;
     std::filesystem::path sourceClone_;
     std::string sourceCloneClass_;
     bool waitingForCreation_ = false;

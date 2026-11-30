@@ -44,6 +44,26 @@ void ContentBrowserPanel::DrawToolbar(const EditorContext &context) {
         }
         ImGui::EndPopup();
     }
+    if (roots_[rootIndex_].source && creation_ && creation_->Available()) {
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!context.commands.CanExecute("project.buildGeneratedScript"));
+        if (ImGui::Button(context.text.Text("source.build.project").c_str())) {
+            context.commands.Execute("project.buildGeneratedScript");
+        }
+        ImGui::EndDisabled();
+        const char *status = nullptr;
+        switch (creation_->GetBuildState()) {
+        case SourceCreationService::BuildState::Idle: break;
+        case SourceCreationService::BuildState::Building: status = "source.build.running"; break;
+        case SourceCreationService::BuildState::Succeeded: status = "source.build.succeeded"; break;
+        case SourceCreationService::BuildState::Failed: status = "source.build.failed"; break;
+        }
+        // Browserは操作結果の短い表示だけを行い、診断本文はOutput Logに残す。
+        if (status) {
+            ImGui::SameLine();
+            ImGui::TextUnformatted(context.text.Text(status).c_str());
+        }
+    }
     ImGui::SameLine();
     if (button("import", "cb.import",
                !context.session.IsPlaying() && !roots_[rootIndex_].readOnly && !roots_[rootIndex_].source)) {

@@ -8,7 +8,7 @@
 
 ワークスペースは全C#モジュールを `.vscode/NexusScripts.sln` にまとめる。補完・引数情報・型検査には、エンジンがゲームの `SDK/Managed` に配置する DLL と XML を使う。新規作成時に配置され、初回ビルド前と `Build` 削除後にも利用できる。
 
-Mono/net48ではC#拡張のOmniSharp経路を指定する。Microsoftの[C#拡張の.NET Framework対応手順](https://marketplace.visualstudio.com/items?itemName=ms-dotnettools.csharp)に従い、`dotnet.server.useOmnisharp=true`、`omnisharp.useModernNet=false` を使用する。Visual StudioのMSBuildと.NET Framework 4.8の開発ツールも必要。`.cs` 単体を開いただけのウィンドウでは、必ずゲームのワークスペースを開き直す。
+SDK 形式の Mono/net48 プロジェクトは 1.8.1 と同じく C# 拡張の Roslyn 言語サーバーを使う。ビルドには .NET Framework 4.8 の参照アセンブリが必要。Content Browser、Details、Tools の「Open game in IDE」からゲームのワークスペースを開ける。
 
 ゲームルートを直接開く場合は、生成時に用意される `.vscode/settings.json` が C# 専用 Solution を指定する。既存の設定がある場合は `Nexus.CSharp.code-workspace` を開く。Mono の `net48` は Microsoft C# 拡張で読み込む。CoreCLR は `net10.0` を使用する。[C# Dev Kit FAQ](https://code.visualstudio.com/docs/csharp/cs-dev-kit-faq)
 
@@ -32,6 +32,8 @@ EditorのOutput Logに `Player.cs(12,7): error CS1002: ...` のように、ソ�
 4. 対象行で停止する。F5で続行し、接続解除後もEditorは継続する。
 
 接続先はloopbackの55555。並行して複数のゲームをデバッグするときは、設定生成時に `-DebugPort 55556` などを渡す。[Mono Debugの公式attach設定](https://marketplace.visualstudio.com/items?itemName=ms-vscode.mono-debug)と同じSoft Debugger経路を使う。`coreclr` デバッガーではMono上のScriptへ接続できない。
+
+別プロセスのゲームを停止して調べるには、Runtime をビルドしてから **Nexus: Start Runtime for C# Debug** を使う。Mono は Debug、Develop、Release で明示的なデバッグ起動が使える。CoreCLR プロジェクトは **Nexus: Attach C# (CoreCLR)** からゲームのプロセスを選ぶ。
 
 デバッグ起動の子Editorへだけ `NEXUS_MONO_DEBUG_PORT` と `NEXUS_MONO_DEBUG_WAIT=1` を渡す。通常起動ではデバッグsocketを開かない。Releaseホストではデバッグを有効にしない。ブレーク中はエンジンのメインThreadも止まるため、Editor操作の前に続行する。コード変更後のReloadではDLLとPDBが更新され、ブレークポイントは新しいDomainへ再設定される必要がある。
 
