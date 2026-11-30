@@ -18,6 +18,7 @@
 #include "ProjectMigration.h"
 #include "Platform/FileSystem/AtomicFile.h"
 #include <iostream>
+#include <algorithm>
 #include <chrono>
 #include <thread>
 #include <iterator>
@@ -112,7 +113,24 @@ int RunProjectTool(int argc, wchar_t** argv) {
     if(command == L"migration-apply" && argc == 4 && std::wstring_view(argv[3]) == L"--accept-api-risk") {
         auto plan = ProjectMigration::LoadPlan(argv[2]); if(!plan) return Fail(plan.error());
         auto result = ProjectMigration::Apply(*plan,true); if(!result) return Fail(result.error());
-        std::cout << "Recovery: " << Utf8(*result) << '\n'; return 0;
+        std::cout << "Recovery: " << Utf8(*result) << '\n';
+        auto engine = EngineManifest::Load(plan->targetManifest);
+        if(!engine) {
+            return Fail(engine.error());
+        }
+        auto project = ProjectService::Open(plan->projectFile);
+        if(!project) {
+            return Fail(project.error());
+        }
+        // 関連付けの保存後にSDKを同期する。失敗時も移行receiptで復旧できる。
+        if(std::filesystem::is_directory(engine->sdk / "Managed/Reference") &&
+            std::ranges::any_of(project->Descriptor().modules, [](const auto& module) { return module.language == ProjectModuleLanguage::CSharp; })) {
+            auto prepared = ProjectBuild::PrepareCSharpWorkspace(*project, *engine);
+            if(!prepared) {
+                return Fail(prepared.error());
+            }
+        }
+        return 0;
     }
     if(command == L"migration-restore" && argc == 4) {
         auto result = ProjectMigration::Restore(argv[2],argv[3]); return result ? 0 : Fail(result.error());

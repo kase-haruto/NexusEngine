@@ -7,6 +7,7 @@ namespace Nexus.Managed;
  * - 既存Native Worldへの権限と関数表を保持する。ECSやEntityの別Storageは作らない
  * - 所有threadとセッション寿命を毎回検証し、static等に残ったwrapperもStopで無効化する
  *---------------------------------------------------------------------------------------*/
+/// <summary>現在のゲームセッションの World。所有スレッドでエンティティやサービスにアクセスできます。</summary>
 public sealed unsafe partial class GameWorld
 {
     private NativeGameApi api;

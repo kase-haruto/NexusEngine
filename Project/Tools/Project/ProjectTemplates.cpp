@@ -1,4 +1,5 @@
 #include "ProjectTemplates.h"
+#include "ProjectBuild.h"
 #include "Runtime/Project/ProjectJson.h"
 #include "Runtime/Project/ProjectContext.h"
 #include "Runtime/Application/ApplicationPaths.h"
@@ -284,7 +285,16 @@ Result<ProjectContext> ProjectTemplates::Create(const std::filesystem::path& roo
                 auto saved = WriteFileAtomically(*destination, bytes, false); if(!saved) return saved;
             }
             // Levelの要求条件はTemplateが所有する。UI名やIDでScene内容を分岐しない。
-            return ValidateStartup(context.StartupLevel(), definition->value("requiresCamera", false));
+            auto validated = ValidateStartup(context.StartupLevel(), definition->value("requiresCamera", false));
+            if(!validated) {
+                return validated;
+            }
+            // 既存リリースのProject作成も同じToolで扱う。
+            if((engine.identity.association == "development" || std::filesystem::is_directory(engine.sdk / "Managed/Reference")) &&
+                std::ranges::any_of(project.modules, [](const auto& module) { return module.language == ProjectModuleLanguage::CSharp; })) {
+                return ProjectBuild::PrepareCSharpWorkspace(context, engine);
+            }
+            return {};
         } catch(const std::exception& exception) { return std::unexpected(Invalid(exception.what())); }
     });
 }

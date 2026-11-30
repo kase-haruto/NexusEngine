@@ -8,6 +8,11 @@
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+function Get-Digest([IO.Stream]$Stream) {
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($hash.ComputeHash($Stream)).Replace('-','') }
+    finally { $hash.Dispose() }
+}
 function Canonical([string]$Path) { return [IO.Path]::GetFullPath($Path).TrimEnd('\','/') }
 function No-Links([string]$Path) {
     $current = [IO.Path]::GetFullPath($Path)
@@ -39,7 +44,9 @@ try {
     $expected = @{}
     foreach($property in $receipt.files.PSObject.Properties) { $null = Within $property.Name; $expected[$property.Name] = [string]$property.Value }
     if(-not $expected.ContainsKey('NexusLauncher.exe') -or -not $expected.ContainsKey('launcher.json')) { throw 'インストール記録が不完全です。' }
-    $expected['.nexus-launcher-install.json'] = (Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash
+    $markerStream = [IO.File]::OpenRead($marker)
+    try { $expected['.nexus-launcher-install.json'] = Get-Digest $markerStream }
+    finally { $markerStream.Dispose() }
     $directories = @{}
     foreach($relative in $receipt.directories) { $directories[(Within $relative)] = $true }
     $pending = New-Object 'System.Collections.Generic.Stack[string]'
@@ -64,8 +71,7 @@ try {
     foreach($file in $files) {
         $stream = [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Delete)
         $opened += $stream
-        $hash = [Security.Cryptography.SHA256]::Create()
-        try { $digest = [BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-','') } finally { $hash.Dispose() }
+        $digest = Get-Digest $stream
         if($digest -ine $expected[$file.Substring($Root.Length + 1)]) { throw "変更されたファイルを保護しました: $file" }
     }
     # メモリーへ配置済みのEXEも確認し、ほかの実行中プロセスを強制終了しない。

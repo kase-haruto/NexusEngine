@@ -71,7 +71,7 @@ namespace NexusEngine {
 		MainMenuBar&					   Menu() { return menu_; }
 		EditorCommandRegistry&			   Commands() { return commands_; }
 		/** \brief 拡張commandの失敗も既存のログと通知へ表示する */
-		void Report(const Result<void>& result);
+		void Report(const Result<void>& result, bool notify = true);
         /** \brief 候補Registryを事前検証し、Reload成功後に履歴と型情報を差し替える */
         [[nodiscard]] Result<void> StartPreparedCSharp(CSharpRuntimeSettings settings);
         [[nodiscard]] Result<void> ReloadCSharp(const std::filesystem::path& assembly, ManagedReloadState* outcome = nullptr);

@@ -4,7 +4,8 @@ param(
     [string]$ReleaseRoot,
     [string]$LauncherOutput,
     [string]$LauncherSetup,
-    [string]$PublishVersion
+    [string]$PublishVersion,
+    [switch]$LauncherOnly
 )
 $ErrorActionPreference = 'Stop'
 $siteRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -13,6 +14,7 @@ if($SiteOrigin.Scheme -ne 'https' -or $SiteOrigin.UserInfo -or $SiteOrigin.Absol
 if(-not $ReleaseRoot) { $ReleaseRoot = Join-Path $repository 'Generated/EngineReleases' }
 if(-not $LauncherOutput) { $LauncherOutput = Join-Path $repository ('Generated/LauncherDistribution/Website-' + [guid]::NewGuid().ToString('N')) }
 $previousVersion = $env:NEXUS_PUBLISH_VERSION
+$previousLauncherOnly = $env:NEXUS_PUBLISH_LAUNCHER_ONLY
 $previousRoot = $env:NEXUS_RELEASE_ROOT
 $previousSetup = $env:NEXUS_LAUNCHER_SETUP
 $previousOrigin = $env:NEXUS_SITE_ORIGIN
@@ -20,6 +22,8 @@ $previousCloudflareToken = $env:CLOUDFLARE_API_TOKEN
 $previousCloudflareAccount = $env:CLOUDFLARE_ACCOUNT_ID
 Push-Location $siteRoot
 try {
+    if($LauncherOnly -and ($PublishVersion -or -not $LauncherSetup)) { throw 'LauncherOnly requires LauncherSetup and cannot be combined with PublishVersion.' }
+    $env:NEXUS_PUBLISH_LAUNCHER_ONLY = if($LauncherOnly) { '1' } else { $null }
     # CI can supply its own credentials. Locally, use the encrypted Windows credential if configured.
     if (!$env:CLOUDFLARE_API_TOKEN -and $env:LOCALAPPDATA) {
         $credentialPath = Join-Path $env:LOCALAPPDATA 'NexusEngine/Release/CloudflareDeployment.xml'
@@ -53,6 +57,7 @@ try {
     Write-Output "Published and verified: $($SiteOrigin.AbsoluteUri)"
 } finally {
     $env:NEXUS_PUBLISH_VERSION = $previousVersion
+    $env:NEXUS_PUBLISH_LAUNCHER_ONLY = $previousLauncherOnly
     $env:NEXUS_RELEASE_ROOT = $previousRoot
     $env:NEXUS_LAUNCHER_SETUP = $previousSetup
     $env:NEXUS_SITE_ORIGIN = $previousOrigin

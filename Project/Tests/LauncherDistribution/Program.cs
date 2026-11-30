@@ -176,7 +176,7 @@ try
         var assembly = System.Reflection.Assembly.LoadFile(Path.GetFullPath(args[0]));
         using var payload = assembly.GetManifestResourceStream("payload.zip") ?? throw new Exception("Setup payload missing");
         using var package = new ZipArchive(payload);
-        foreach (var required in new[] { "NexusLauncher.exe", "launcher.json", "Tools/NexusProjectTool.exe", "Tools/dxcompiler.dll", "Tools/dxil.dll", "coreclr.dll", "System.Windows.Forms.dll", "Remove-Launcher.ps1" })
+        foreach (var required in new[] { "NexusLauncher.exe", "launcher.json", "Tools/NexusProjectTool.exe", "Tools/dxcompiler.dll", "Tools/dxil.dll", "coreclr.dll", "PresentationFramework.dll", "Remove-Launcher.ps1" })
         {
             if (!package.Entries.Any(e => e.FullName.Replace('\\', '/') == required)) throw new Exception("Missing payload file: " + required);
             passed++;

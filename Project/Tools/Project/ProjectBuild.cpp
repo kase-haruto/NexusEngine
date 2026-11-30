@@ -65,6 +65,55 @@ Result<void> VerifyManagedFiles(const ProjectContext& project, const Json& entri
     return {};
 }
 }
+Result<void> ProjectBuild::PrepareCSharpWorkspace(const ProjectContext& project, const EngineInstallation& engine) {
+    auto compatible = CheckProjectEngine(project.Descriptor().engine, engine.identity);
+    if(!compatible) {
+        return std::unexpected(compatible.error());
+    }
+    wchar_t system[MAX_PATH]{};
+    const auto length = GetSystemDirectoryW(system, MAX_PATH);
+    if(!length || length >= MAX_PATH) {
+        return std::unexpected(Invalid("Cannot locate Windows PowerShell."));
+    }
+    auto id = CreateUuid();
+    if(!id) {
+        return std::unexpected(id.error());
+    }
+    auto log = ResolveProjectPath(project.Root(), std::filesystem::path("Intermediate/Managed") / (*id + ".log"));
+    if(!log) {
+        return std::unexpected(log.error());
+    }
+    std::error_code error;
+    std::filesystem::create_directories(log->parent_path(), error);
+    if(error) {
+        return std::unexpected(Invalid("Cannot create Managed SDK log directory: " + error.message()));
+    }
+    // Project作成のstagingが公開される前に、DLLと参照設定を同じProjectへ揃える。
+    const auto powershell = std::filesystem::path(system) / "WindowsPowerShell/v1.0/powershell.exe";
+    auto child = Process::Start(powershell, {L"-NoProfile", L"-ExecutionPolicy", L"Bypass", L"-File",
+        (engine.sdk / "Tools/Project/Configure-CSharpWorkspace.ps1").wstring(), L"-ProjectFile", project.File().wstring(),
+        L"-EngineManifest", engine.manifest.wstring(), L"-Configuration", Path(engine.configuration).wstring()},
+        project.Root(), true, *log, true);
+    if(!child) {
+        return std::unexpected(child.error());
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+    while(std::chrono::steady_clock::now() < deadline) {
+        auto state = child->Poll();
+        if(!state) {
+            return std::unexpected(state.error());
+        }
+        if(*state) {
+            if(**state != 0) {
+                return std::unexpected(Invalid("Managed SDK setup failed." + Process::FailureOutput(*log)));
+            }
+            std::filesystem::remove(*log, error);
+            return {};
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return std::unexpected(Invalid("Managed SDK setup timed out."));
+}
 Result<ProjectBuildTargets> ProjectBuild::Targets(const ProjectContext& project, const std::string& configuration, ProjectBuildProfile profile) {
     auto compatibleModules = CheckProjectRuntimeModules(project.Descriptor()); if(!compatibleModules) return std::unexpected(compatibleModules.error());
     if(profile != ProjectBuildProfile::Standard && profile != ProjectBuildProfile::NativeLivePatch) return std::unexpected(Invalid("Unknown Build profile."));

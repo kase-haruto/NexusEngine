@@ -284,10 +284,10 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
         const auto title = index == 1 ? std::string("panel.content") : "panel.content" + std::to_string(index);
         panels_.RegisterFactory(
             browserId, title,
-            [this, browserId] {
+            [this, browserId, project] {
                 return std::make_unique<ContentBrowserPanel>(
                     *assets_,
-                    [this](const auto &path) {
+                    [this, project](const auto &path) {
                         if ((path.extension() == ".json" || path.extension() == ".level") &&
                             path.parent_path() == levels_->Root()) {
                             OpenLevel(path);
@@ -303,7 +303,7 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
                             pendingCurve_ = path;
                             panels_.Open("CurveEditor");
                         } else if (SourceFileActions::Contains(sources_->Root(), path)) {
-                            Report(SourceCodeEditor::OpenFile(path));
+                            Report(SourceCodeEditor::OpenFile(path, project));
                         } else {
                             notifications_.Push(AssetCatalog::Utf8(path));
                         }
@@ -357,8 +357,14 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
     initialized_ = true;
     NEXUS_LOG_SUCCESS("Editor", "Editor workspace initialized.");
 }
-void EditorWorkspace::Report(const Result<void>& result) {
-    if(!result) { NEXUS_LOG_ERROR("Editor", result.error().GetMessageText()); notifications_.Push(result.error().GetMessageText(), true); }
+void EditorWorkspace::Report(const Result<void>& result, bool notify) {
+    if(!result) {
+        const auto message = result.error().GetMessageText();
+        NEXUS_LOG_ERROR("Editor", message);
+        if(notify) {
+            notifications_.Push(message, true);
+        }
+    }
 }
 void EditorWorkspace::ReportDocumentError() {
     if(documents_.Error().empty()) { lastDocumentError_.clear(); return; }

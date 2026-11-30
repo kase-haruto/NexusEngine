@@ -23,8 +23,9 @@ if (expectedFiles.length !== publicFiles.length || expectedFiles.some(item => {
 }
 if (!catalog.launcher?.available || !catalog.releases.length || launcherCatalog.schemaVersion !== 1 || launcherCatalog.releases.length !== catalog.releases.length || catalog.releases.some(item => !launcherCatalog.releases.some(r => r.id === item.id && r.version === item.version && r.sha256 === item.sha256 && r.url === item.url))) throw new Error('Public catalog is incomplete.');
 const version = process.env.NEXUS_PUBLISH_VERSION;
-const downloads = version ? catalog.releases.filter(item => item.version === version) : [...catalog.releases, catalog.launcher];
+const downloads = process.env.NEXUS_PUBLISH_LAUNCHER_ONLY === '1' ? [catalog.launcher] : version ? catalog.releases.filter(item => item.version === version) : [...catalog.releases, catalog.launcher];
 if (version && downloads.length !== 1) throw new Error('New SDK is missing or ambiguous.');
+if (version && process.env.NEXUS_LAUNCHER_SETUP) downloads.push(catalog.launcher);
 for (const item of downloads) {
   if (!item.available || !item.url.startsWith('https://github.com/kase-haruto/NexusEngine/releases/download/')) throw new Error('Invalid download address.');
   const response = await fetch(item.url);

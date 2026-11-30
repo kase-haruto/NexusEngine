@@ -1,58 +1,135 @@
-param(
+﻿param(
     [Parameter(Mandatory=$true)][string]$ProjectFile,
     [Parameter(Mandatory=$true)][string]$EngineManifest,
-    [ValidateSet('Debug','Develop')][string]$Configuration = 'Debug',
+    [ValidateSet('Debug','Develop','Release')][string]$Configuration = 'Debug',
     [ValidateRange(1,65535)][int]$DebugPort = 55555
 )
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $root = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ProjectFile))
-$project = Get-Content -Raw -LiteralPath $ProjectFile | ConvertFrom-Json
+$project = Get-Content -Raw -Encoding UTF8 -LiteralPath $ProjectFile | ConvertFrom-Json
 $enginePath = [IO.Path]::GetFullPath($EngineManifest)
-$targets = Get-Content -Raw -LiteralPath (Join-Path $root ($project.paths.config+'/BuildTargets.json')) | ConvertFrom-Json
+$engine = Get-Content -Raw -Encoding UTF8 -LiteralPath $enginePath | ConvertFrom-Json
+$targets = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $root ($project.paths.config+'/BuildTargets.json')) | ConvertFrom-Json
 . (Join-Path $PSScriptRoot 'Managed-Runtime.ps1')
 . (Join-Path $PSScriptRoot 'Project-ModuleOrder.ps1')
 $runtime = Get-NexusManagedRuntime $targets
-$plans = @(Get-NexusModuleBuildPlan $project $targets $root $Configuration)
+$plans = @(Get-NexusModuleBuildPlan $project $targets $root $Configuration 'Standard' $engine)
 $managed = @($plans | Where-Object { $_.language -ceq 'CSharp' -and $_.project -and $_.output })
 if(-not $managed.Count) { throw 'This Project has no C# modules.' }
+foreach($key in @('association','id','version')) {
+    if($project.engine.$key -cne $engine.$key -and ($key -ne 'version' -or $engine.association -cne 'development')) {
+        throw "Managed SDK does not match the Project engine ($key)."
+    }
+}
+$sdk = Join-Path ([IO.Path]::GetDirectoryName($enginePath)) $engine.paths.sdk
+$framework = if($runtime -ceq 'Mono') { 'net48' } else { 'net10.0' }
+$apiSource = Join-Path $sdk "Managed/Reference/$framework"
+if($engine.association -ceq 'development') {
+    $apiSource = Join-Path ([IO.Path]::GetDirectoryName($enginePath)) "Generated/ManagedReference/$framework"
+    $arguments = Get-NexusManagedArguments $runtime
+    & dotnet build (Join-Path $sdk 'Managed/Nexus.Managed/Nexus.Managed.csproj') @arguments -c Release --output $apiSource --nologo -v:q
+    if($LASTEXITCODE -ne 0) { throw 'Development Managed SDK build failed.' }
+}
+$apiDirectory = Resolve-NexusProjectReference $root 'SDK/Managed'
+function Get-ApiHash([string]$Path) {
+    # Launcherが継承したPSModulePathに依存せずWindows PowerShellでも照合する。
+    $stream = [IO.File]::OpenRead($Path)
+    $sha = [Security.Cryptography.SHA256Managed]::new()
+    try {
+        $bytes = $sha.ComputeHash($stream)
+        return [BitConverter]::ToString($bytes) -replace '-'
+    }
+    finally { $sha.Dispose(); $stream.Dispose() }
+}
+foreach($name in @('Nexus.Managed.dll','Nexus.Managed.xml')) {
+    $source = Join-Path $apiSource $name
+    if(-not [IO.File]::Exists($source)) { throw "Managed SDK file missing: $source" }
+    $hash = Get-ApiHash $source
+    if($engine.association -ceq 'installed') {
+        $entry = "$($engine.paths.sdk)/Managed/Reference/$framework/$name".Replace('\','/')
+        if($engine.inventory.$entry -ine $hash) { throw "Managed SDK inventory mismatch: $source" }
+    }
+    $destination = Join-Path $apiDirectory $name
+    if([IO.File]::Exists($destination) -and (Get-ApiHash $destination) -eq $hash) { continue }
+    [void][IO.Directory]::CreateDirectory($apiDirectory)
+    $temporary = $destination + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        [IO.File]::Copy($source,$temporary)
+        if([IO.File]::Exists($destination)) {
+            [IO.File]::Replace($temporary,$destination,[System.Management.Automation.Language.NullString]::Value)
+        } else {
+            [IO.File]::Move($temporary,$destination)
+        }
+    } finally { [IO.File]::Delete($temporary) }
+}
 $utf8 = [Text.UTF8Encoding]::new($false)
 function Write-Changed([string]$Path,[string]$Value) {
     if([IO.File]::Exists($Path) -and [IO.File]::ReadAllText($Path) -ceq $Value) { return }
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path)) | Out-Null
-    [IO.File]::WriteAllText($Path,$Value,$utf8)
+    $temporary = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        [IO.File]::WriteAllText($temporary,$Value,$utf8)
+        if([IO.File]::Exists($Path)) {
+            [IO.File]::Replace($temporary,$Path,[System.Management.Automation.Language.NullString]::Value)
+        } else {
+            [IO.File]::Move($temporary,$Path)
+        }
+    } finally { [IO.File]::Delete($temporary) }
 }
-function Xml([string]$Value) { return [Security.SecurityElement]::Escape($Value) }
 # 言語serverがC++混在slnxの対応状況に依存しない、C#専用の従来形式Solutionを生成する。
 # .vscode内に置き、既存のGame.slnx選択やユーザーのlaunch/settings.jsonを変更しない。
 $solution = "Microsoft Visual Studio Solution File, Format Version 12.00`r`n# Visual Studio Version 17`r`n"
 $ids = @()
 foreach($item in $managed) {
     $relative = $item.project.Substring($root.Length+1).Replace('/','\')
-    $sha = [Security.Cryptography.SHA256]::Create()
+    $sha = [Security.Cryptography.SHA256Managed]::new()
     try { $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($relative)) } finally { $sha.Dispose() }
     $id = ([guid]::new([byte[]]$hash[0..15])).ToString().ToUpperInvariant()
     $ids += $id
     $solution += 'Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "'+[IO.Path]::GetFileNameWithoutExtension($relative)+'", "..\'+$relative+'", "{'+$id+'}"'+"`r`nEndProject`r`n"
 }
-$solution += "Global`r`n`tGlobalSection(SolutionConfigurationPlatforms) = preSolution`r`n`t`t${Configuration}|Any CPU = ${Configuration}|Any CPU`r`n`tEndGlobalSection`r`n`tGlobalSection(ProjectConfigurationPlatforms) = postSolution`r`n"
+$solution += "Global`r`n`tGlobalSection(SolutionConfigurationPlatforms) = preSolution`r`n"
+$solutionConfigurations = @('Debug','Develop','Release')
+foreach($config in $solutionConfigurations) {
+    $solution += "`t`t${config}|Any CPU = ${config}|Any CPU`r`n"
+}
+$solution += "`tEndGlobalSection`r`n`tGlobalSection(ProjectConfigurationPlatforms) = postSolution`r`n"
 foreach($id in $ids) {
-    $solution += "`t`t{$id}.${Configuration}|Any CPU.ActiveCfg = ${Configuration}|Any CPU`r`n`t`t{$id}.${Configuration}|Any CPU.Build.0 = ${Configuration}|Any CPU`r`n"
+    foreach($config in $solutionConfigurations) {
+        $solution += "`t`t{$id}.${config}|Any CPU.ActiveCfg = ${config}|Any CPU`r`n`t`t{$id}.${config}|Any CPU.Build.0 = ${config}|Any CPU`r`n"
+    }
 }
 $solution += "`tEndGlobalSection`r`nEndGlobal`r`n"
 Write-Changed (Join-Path $root '.vscode/NexusScripts.sln') $solution
-$api = Join-Path ([IO.Path]::GetDirectoryName($managed[0].output)) 'Nexus.Managed.dll'
-if(-not [IO.File]::Exists($api)) { throw "Build the Project host first; C# API reference is missing: $api" }
-# DesignTimeBuild専用の参照解決。実Build/Reloadの明示APIパスは上書きしない。
-$escapedApi = Xml $api.Replace('%','%25').Replace('$','%24').Replace(';','%3B')
-$props = '<Project><PropertyGroup Condition="&apos;$(MSBuildProjectExtension)&apos;==&apos;.csproj&apos;"><DebugType>portable</DebugType><DebugSymbols>true</DebugSymbols><Optimize Condition="&apos;$(Configuration)&apos;!=&apos;Release&apos;">false</Optimize><AssemblySearchPath_UseCandidateAssemblyFiles>false</AssemblySearchPath_UseCandidateAssemblyFiles><BaseIntermediateOutputPath Condition="&apos;$(NexusManagedIntermediateRoot)&apos;==&apos;&apos;">$(MSBuildThisFileDirectory)Intermediate/Managed/$(MSBuildProjectName)/</BaseIntermediateOutputPath></PropertyGroup><PropertyGroup Condition="&apos;$(DesignTimeBuild)&apos;==&apos;true&apos;"><NexusManagedApiPath>'+$escapedApi+'</NexusManagedApiPath></PropertyGroup></Project>'
+$props = '<Project><PropertyGroup Condition="&apos;$(MSBuildProjectExtension)&apos;==&apos;.csproj&apos;"><DebugType>portable</DebugType><DebugSymbols>true</DebugSymbols><Optimize Condition="&apos;$(Configuration)&apos;!=&apos;Release&apos;">false</Optimize><AssemblySearchPath_UseCandidateAssemblyFiles>false</AssemblySearchPath_UseCandidateAssemblyFiles><BaseIntermediateOutputPath Condition="&apos;$(NexusManagedIntermediateRoot)&apos;==&apos;&apos;">$(MSBuildThisFileDirectory)Intermediate/Managed/$(MSBuildProjectName)/</BaseIntermediateOutputPath><NexusManagedApiPath Condition="&apos;$(NexusManagedApiPath)&apos;==&apos;&apos;">$(MSBuildThisFileDirectory)SDK/Managed/Nexus.Managed.dll</NexusManagedApiPath></PropertyGroup></Project>'
 Write-Changed (Join-Path $root 'Nexus.CSharp.props') $props
 $propsPath = Join-Path $root 'Directory.Build.props'
-[xml]$directoryProps = if([IO.File]::Exists($propsPath)) { [IO.File]::ReadAllText($propsPath) } else { '<Project />' }
+$directoryProps = [xml]::new()
+$directoryProps.PreserveWhitespace = $true
+$directoryProps.LoadXml($(if([IO.File]::Exists($propsPath)) { [IO.File]::ReadAllText($propsPath) } else { '<Project />' }))
 if(-not $directoryProps.SelectSingleNode('//*[local-name()="Import" and @Project="Nexus.CSharp.props"]')) {
     $import = $directoryProps.CreateElement('Import',$directoryProps.DocumentElement.NamespaceURI)
     $import.SetAttribute('Project','Nexus.CSharp.props')
     [void]$directoryProps.DocumentElement.AppendChild($import)
     Write-Changed $propsPath $directoryProps.OuterXml
+}
+foreach($item in $managed) {
+    # 旧テンプレートの参照だけを移行し、ユーザー独自の参照とその他のXMLを保持する。
+    $document = [xml]::new()
+    $document.PreserveWhitespace = $true
+    $document.Load($item.project)
+    $changed = $false
+    foreach($node in $document.SelectNodes('//*[local-name()="NexusManagedApiPath" or (local-name()="HintPath" and parent::*[local-name()="Reference" and @Include="Nexus.Managed"])]')) {
+        if($node.InnerText.Replace('\','/') -ceq '$(MSBuildThisFileDirectory)Build/Bin/x64/$(Configuration)/Managed/Nexus.Managed.dll') {
+            $node.InnerText = '$(NexusManagedApiPath)'
+            if($node.LocalName -eq 'NexusManagedApiPath') {
+                $node.InnerText = '$(MSBuildThisFileDirectory)SDK/Managed/Nexus.Managed.dll'
+            }
+            $changed = $true
+        }
+    }
+    if($changed) { Write-Changed $item.project $document.OuterXml }
 }
 $settings = [ordered]@{
     'dotnet.defaultSolution' = '.vscode/NexusScripts.sln'
@@ -67,14 +144,22 @@ if($runtime -ceq 'Mono') {
     $settings['dotnet.server.useOmnisharp'] = $true
     $settings['omnisharp.useModernNet'] = $false
     $extensions += 'ms-vscode.mono-debug'
-    $configurations += @{ name='Nexus: Attach C# (Mono)'; type='mono'; request='attach'; address='127.0.0.1'; port=$DebugPort }
+    if($Configuration -cne 'Release') {
+        $configurations += @{ name='Nexus: Attach C# (Mono)'; type='mono'; request='attach'; address='127.0.0.1'; port=$DebugPort }
+    }
+}
+# ルートを直接開く場合にも自動選択する。既存のJSONCは専用workspaceと共存させる。
+$settingsPath = Join-Path $root '.vscode/settings.json'
+if(-not [IO.File]::Exists($settingsPath)) {
+    Write-Changed $settingsPath ($settings | ConvertTo-Json)
 }
 $buildScript = Join-Path $PSScriptRoot 'Build-Game.ps1'
 $debugScript = Join-Path $PSScriptRoot 'Start-CSharpDebug.ps1'
 $commonArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File')
-$tasks = @(@{label='Nexus: Build Editor';type='process';command='powershell.exe';args=@($commonArgs+$buildScript+@('-ProjectFile',[IO.Path]::GetFullPath($ProjectFile),'-EngineManifest',$enginePath,'-Configuration',$Configuration));problemMatcher=@('$msCompile');group='build'})
-if($runtime -ceq 'Mono') {
-    $tasks += @{label='Nexus: Start Editor for C# Debug';type='process';command='powershell.exe';args=@($commonArgs+$debugScript+@('-ProjectFile',[IO.Path]::GetFullPath($ProjectFile),'-Configuration',$Configuration,'-DebugPort',"$DebugPort"));problemMatcher=@()}
+$workspaceProject = '${workspaceFolder}/' + [IO.Path]::GetFileName($ProjectFile)
+$tasks = @(@{label='Nexus: Build Editor';type='process';command='powershell.exe';args=@($commonArgs+$buildScript+@('-ProjectFile',$workspaceProject,'-EngineManifest',$enginePath,'-Configuration',$Configuration));problemMatcher=@('$msCompile');group='build'})
+if($runtime -ceq 'Mono' -and $Configuration -cne 'Release') {
+    $tasks += @{label='Nexus: Start Editor for C# Debug';type='process';command='powershell.exe';args=@($commonArgs+$debugScript+@('-ProjectFile',$workspaceProject,'-Configuration',$Configuration,'-DebugPort',"$DebugPort"));problemMatcher=@()}
 }
 $workspace = [ordered]@{folders=@(@{path='.'});settings=$settings;extensions=@{recommendations=$extensions};launch=@{version='0.2.0';configurations=$configurations};tasks=@{version='2.0.0';tasks=$tasks}}
 $workspacePath = Join-Path $root 'Nexus.CSharp.code-workspace'

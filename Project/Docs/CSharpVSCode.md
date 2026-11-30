@@ -1,26 +1,23 @@
 # VS CodeでのC#補完・診断・ブレークポイント
 
-2026-11-27の開発ソースに追加。配布済みSDKへ自動では反映されない。
-
 ## 編集の準備
 
-1. 修正版SDKでゲームのEditorを **DebugまたはDevelop** でBuildする。
-2. ゲーム直下へ生成された `Nexus.CSharp.code-workspace` をVS Codeで開く。
-3. 推奨拡張の **C#** (`ms-dotnettools.csharp`) と、Mono Projectでは **Mono Debug** (`ms-vscode.mono-debug`) をインストールする。
-4. VS Codeのウィンドウを再読み込みし、C#プロジェクトの読み込みとrestoreの完了を待つ。
+1. v1.8.2 のエンジンを選んで C# プロジェクトを作成する。
+2. ゲーム直下の `Nexus.CSharp.code-workspace` を VS Code で開く。
+3. Microsoft の **C#** 拡張 (`ms-dotnettools.csharp`) をインストールし、プロジェクトの読み込みと復元の完了を待つ。Mono でデバッグする場合は **Mono Debug** (`ms-vscode.mono-debug`) も使用する。
 
-ワークスペースは全C#モジュールを `.vscode/NexusScripts.sln` にまとめ、エンジンAPIへの参照を言語サーバーへ渡す。これによりNexus.Managedの補完・引数情報・型検査と、構文エラーの赤い波線を利用できる。追加モジュール後は再Buildする。APIを追加した場合もエンジンとゲームを再Buildする。
+ワークスペースは全C#モジュールを `.vscode/NexusScripts.sln` にまとめる。補完・引数情報・型検査には、エンジンがゲームの `SDK/Managed` に配置する DLL と XML を使う。新規作成時に配置され、初回ビルド前と `Build` 削除後にも利用できる。
 
 Mono/net48ではC#拡張のOmniSharp経路を指定する。Microsoftの[C#拡張の.NET Framework対応手順](https://marketplace.visualstudio.com/items?itemName=ms-dotnettools.csharp)に従い、`dotnet.server.useOmnisharp=true`、`omnisharp.useModernNet=false` を使用する。Visual StudioのMSBuildと.NET Framework 4.8の開発ツールも必要。`.cs` 単体を開いただけのウィンドウでは、必ずゲームのワークスペースを開き直す。
 
-生成するものは専用workspace、C#専用solution、`Nexus.CSharp.props` とその `Directory.Build.props` へのImport。既存の `.vscode/settings.json` / `launch.json` / `tasks.json` は変更しない。専用生成ファイルは次のBuildで更新されるので、個人用設定は別workspaceへ保存する。
+ゲームルートを直接開く場合は、生成時に用意される `.vscode/settings.json` が C# 専用 Solution を指定する。既存の設定がある場合は `Nexus.CSharp.code-workspace` を開く。Mono の `net48` は Microsoft C# 拡張で読み込む。CoreCLR は `net10.0` を使用する。[C# Dev Kit FAQ](https://code.visualstudio.com/docs/csharp/cs-dev-kit-faq)
 
-既存のビルド済みゲームにも手動で設定を生成できる。
+既存ゲームはランチャーで v1.8.2 への移行を適用すると、開発用 DLL とプロジェクト参照が同期される。DLL の欠落を修復する場合は、ゲームが参照する v1.8.2 のマニフェストを指定して同じ処理を実行できる。
 
 ```powershell
 & '<修正版SDK>/Tools/Project/Configure-CSharpWorkspace.ps1' `
   -ProjectFile '<ゲーム>/Game.nxproject' `
-  -EngineManifest '<Engine>/Engine.nxengine' -Configuration Debug
+  -EngineManifest '<Engine>/NexusEngine.nxengine'
 ```
 
 ## コンパイル失敗箇所

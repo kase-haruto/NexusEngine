@@ -48,6 +48,8 @@ struct ProjectLaunchOptions {
  *---------------------------------------------------------------------------------------*/
 class ProjectBuild final {
 public:
+    /** \brief 選択済みEngineの開発用Managed SDKとIDEファイルを配置する */
+    [[nodiscard]] static Result<void> PrepareCSharpWorkspace(const ProjectContext& project, const EngineInstallation& engine);
     /** \brief 共通Module構成とprofileを検証し、既存BuildTargetsから絶対配置を計画する。ファイルを書き換えない */
     [[nodiscard]] static Result<ProjectBuildTargets> Targets(const ProjectContext& project, const std::string& configuration,
         ProjectBuildProfile profile = ProjectBuildProfile::Standard);

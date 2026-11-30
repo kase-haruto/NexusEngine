@@ -20,6 +20,7 @@ public struct LocalTransform
  * - 共通Worldの世代付きEntity Handleを操作するManaged wrapper
  * - Native Entity / Componentポインタを保持せず、アクセスのたびにEngineで解決する
  *---------------------------------------------------------------------------------------*/
+/// <summary>セッション内のエンティティとそのコンポーネントにアクセスするハンドルです。</summary>
 public sealed class Entity : IEquatable<Entity>
 {
     private readonly GameWorld world; //< セッション終了で失効するManaged capability
@@ -44,6 +45,7 @@ public sealed class Entity : IEquatable<Entity>
     public bool HasTransform => World.TryTransform(Handle, out _);
     /// <summary>既存TransformComponentのLocal値を取得する。Entity破棄・Component不在ならfalse。返す値の変更は明示的にTransformへ書き戻す。</summary>
     public bool TryGetTransform(out LocalTransform value) => World.TryTransform(Handle, out value);
+    /// <summary>エンティティのローカル座標での移動、回転、拡大率を取得または設定します。</summary>
     public LocalTransform Transform { get => World.Transform(Handle); set => World.Transform(Handle, value); }
     public Matrix4x4 LocalMatrix { get { var value = Transform; return GameMath.TRS(value.Translation, value.Rotation, value.Scale); } }
     /// <summary>現在のLocal値と親階層から計算したコピー。Engine側のmatrix cache更新を待たない。</summary>

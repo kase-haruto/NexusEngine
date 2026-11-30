@@ -34,7 +34,13 @@ struct ProjectDevelopmentJob {
     SourceCreationTarget pendingTarget;
     std::string pendingType;
     std::filesystem::path log; //< 子processごとに新規作成するログ
+    bool building = false; //< コンパイラ診断をOutput Logへ配送する実行中の操作
     ~ProjectDevelopmentJob() { cancel.request_stop(); if(future.valid()) future.wait(); }
+    void ReportFailure(EditorWorkspace& workspace, const Error& error) {
+        // ビルド診断は長い複数行を含むため、Content Browserに重なる前景通知へ渡さない。
+        workspace.Report(std::unexpected(error), !building);
+        status = building ? "Build failed. See Output Log." : error.GetMessageText();
+    }
     /** \brief 完了を所有Threadで回収する。futureの例外も既存Consoleへ値として通知する */
     void Poll(EditorWorkspace& workspace) {
         if(future.valid() && future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -53,10 +59,16 @@ struct ProjectDevelopmentJob {
                     }
                     pendingSource.clear();
                 }
-                workspace.Report(result);
-                status = result ? "Completed. Build and restart after changing Modules." : result.error().GetMessageText();
-            } catch(const std::exception& exception) { status = exception.what(); workspace.Report(std::unexpected(Error(ErrorCategory::Framework, 246, status))); }
-              catch(...) { status = "Unknown project operation failure."; workspace.Report(std::unexpected(Error(ErrorCategory::Framework, 246, status))); }
+                if(result) {
+                    status = "Completed. Build and restart after changing Modules.";
+                } else {
+                    ReportFailure(workspace, result.error());
+                }
+            } catch(const std::exception& exception) {
+                ReportFailure(workspace, Error(ErrorCategory::Framework, 246, exception.what()));
+            } catch(...) {
+                ReportFailure(workspace, Error(ErrorCategory::Framework, 246, "Unknown project operation failure."));
+            }
             // future自体の例外でもBrowserへ失敗を配送し、要求を次jobへ持ち越さない。
             if(sourceCreation && !pendingSource.empty()) {
                 sourceCreation->Complete(std::unexpected(Error(ErrorCategory::Framework, 246, status)));
@@ -67,15 +79,20 @@ struct ProjectDevelopmentJob {
     /** \brief 描画上の無効化に加えて実行直前にも競合を確認する。Worldはworkerへ渡さない */
     void Start(EditorWorkspace& workspace, std::string action, std::vector<std::wstring> arguments = {}, std::vector<std::wstring> setup = {}) {
         if(future.valid() || workspace.Session().IsPlaying() || workspace.Commands().IsChecked("project.runStandalone") || workspace.IsProjectOperationActive()) return;
+        building = action == "Build" || action == "Rebuild" || action == "RebuildScripts";
         try {
-            auto id = CreateUuid(); if(!id) { status = id.error().GetMessageText(); workspace.Report(std::unexpected(id.error())); return; }
+            auto id = CreateUuid();
+            if(!id) {
+                ReportFailure(workspace, id.error());
+                return;
+            }
             log = project->Root() / "Build/Logs/Project" / (*id + ".log"); std::filesystem::create_directories(log.parent_path());
             cancel = std::stop_source{}; status = "Working...";
-            future = std::async(std::launch::async, [project = project, engine = engine, options = options, action, arguments = std::move(arguments), setup = std::move(setup), log = log, stop = cancel.get_token()]() mutable -> Result<void> {
+            future = std::async(std::launch::async, [project = project, engine = engine, options = options, action, building = building, arguments = std::move(arguments), setup = std::move(setup), log = log, stop = cancel.get_token()]() mutable -> Result<void> {
             try {
                 auto current = ProjectService::Open(project->File()); if(!current) return std::unexpected(current.error());
                 project = std::make_shared<const ProjectContext>(std::move(*current));
-                if(action == "Build" || action == "Rebuild" || action == "RebuildScripts") {
+                if(building) {
                     // Script再構築の要求を通常Buildへ潰さず、追加Managed Moduleまで伝える。
                     // Nativeは差分Buildのままにし、共通の配置・Metadata・stamp確定を通す。
                     options.rebuild = action == "Rebuild";
@@ -114,8 +131,11 @@ struct ProjectDevelopmentJob {
             } catch(const std::exception& exception) { return std::unexpected(Error(ErrorCategory::Framework, 246, exception.what())); }
               catch(...) { return std::unexpected(Error(ErrorCategory::Framework, 246, "Unknown project operation failure.")); }
             });
-        } catch(const std::exception& exception) { status = exception.what(); workspace.Report(std::unexpected(Error(ErrorCategory::Framework, 246, status))); }
-          catch(...) { status = "Cannot start project operation."; workspace.Report(std::unexpected(Error(ErrorCategory::Framework, 246, status))); }
+        } catch(const std::exception& exception) {
+            ReportFailure(workspace, Error(ErrorCategory::Framework, 246, exception.what()));
+        } catch(...) {
+            ReportFailure(workspace, Error(ErrorCategory::Framework, 246, "Cannot start project operation."));
+        }
     }
 };
 /*-----------------------------------------------------------------------------------------

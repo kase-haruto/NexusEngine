@@ -159,8 +159,8 @@ foreach($relative in $projects) {
     $live=if($BuildProfile -ceq 'NativeLivePatch') { 'true' } else { 'false' }
     & (Join-Path $PSScriptRoot 'Write-GameBuildStamp.ps1') -ProjectFile $projectFilePath -EngineManifest $engineFilePath -Executable $executablePath -Configuration $Configuration -HostKind $hostKind -NativeModuleLivePP $live
 }
-# 通常の開発Build後にIDE用参照を更新する。独自のVS Code設定は専用workspaceと分離する。
-if($targets.gameScripts -and $Configuration -cne 'Release' -and $BuildProfile -ceq 'Standard') {
+# SDKの欠落時も通常のBuildから修復できる。実行用DLLは上記の配置からロードする。
+if($targets.gameScripts -and $BuildProfile -ceq 'Standard') {
     & (Join-Path $PSScriptRoot 'Configure-CSharpWorkspace.ps1') -ProjectFile $projectFilePath -EngineManifest $engineFilePath -Configuration $Configuration
 }
 exit 0

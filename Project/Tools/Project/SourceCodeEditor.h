@@ -18,6 +18,6 @@ public:
     /** \brief 選択GameのSolutionをIDEへ渡す。空のexecutableはVisual Studioを自動検出する */
     [[nodiscard]] static Result<Process> Open(const ProjectContext& project, const std::filesystem::path& executable = {});
     /** \brief ソースをOSの関連付け済みEditorで開く。関連付けがない場合はWindowsのNotepadを使う */
-    [[nodiscard]] static Result<void> OpenFile(const std::filesystem::path& file);
+    [[nodiscard]] static Result<void> OpenFile(const std::filesystem::path& file, const ProjectContext* project = nullptr);
 };
 }

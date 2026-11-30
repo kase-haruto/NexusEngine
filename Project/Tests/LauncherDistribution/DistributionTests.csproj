@@ -1,16 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0-windows</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><Configurations>Debug;Develop;Release</Configurations><PlatformTarget>x64</PlatformTarget></PropertyGroup>
-  <PropertyGroup><UseWindowsForms>true</UseWindowsForms><DisableWinExeOutputInference>true</DisableWinExeOutputInference></PropertyGroup>
+  <PropertyGroup><UseWPF>true</UseWPF><DisableWinExeOutputInference>true</DisableWinExeOutputInference></PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Develop'">
     <DebugSymbols>true</DebugSymbols><DebugType>portable</DebugType><Optimize>false</Optimize>
     <DefineConstants>$(DefineConstants);DEBUG;TRACE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Content Include="../../Templates/**/*" Exclude="../../Templates/Samples/**/*;../../Templates/Behaviour/**/*" Link="Templates/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../Templates/Samples/Shared/Input/**/*" Link="Templates/Samples/Shared/Input/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Compile Include="../../Launcher/Standalone/ProjectCreationService.cs" Link="ProjectCreationService.cs" />
-    <Compile Include="../../Launcher/Standalone/ProjectCreationPanel.cs" Link="ProjectCreationPanel.cs" />
-    <Compile Include="../../Launcher/Standalone/ResponsiveFlowPanel.cs" Link="ResponsiveFlowPanel.cs" />
-    <Compile Include="../../Launcher/Standalone/LauncherTheme.cs" Link="LauncherTheme.cs" />
+    <Compile Include="../../Launcher/Standalone/GlobalUsings.cs" Link="GlobalUsings.cs" />
+    <Compile Include="../../Launcher/Standalone/PreviewImages.cs" Link="PreviewImages.cs" />
     <Compile Include="../../Launcher/Standalone/Distribution.cs" Link="Distribution.cs" />
     <Compile Include="../../Launcher/Standalone/LauncherUpdates.cs" Link="LauncherUpdates.cs" />
     <Compile Include="../../Launcher/Standalone/ProjectRemoval.cs" Link="ProjectRemoval.cs" />

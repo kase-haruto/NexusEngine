@@ -24,11 +24,14 @@ if (repository.private || !repository.permissions?.push) throw new Error('A publ
 if (process.argv.includes('--check')) console.log(`Authenticated write access confirmed: ${repo} (public).`);
 else {
 const manifest = JSON.parse(await readFile(resolve(root, 'upload-manifest.json'), 'utf8'));
-const engineOnly = process.argv.includes('--engine-only') || !!process.env.NEXUS_PUBLISH_VERSION;
 const version = process.env.NEXUS_PUBLISH_VERSION;
-const uploads = version ? manifest.filter(item => item.key.startsWith('engines/') && item.version === version) : engineOnly ? manifest.filter(item => item.key.startsWith('engines/')) : manifest;
-if (version && uploads.length !== 1) throw new Error('Expected exactly one new SDK package.');
-if (!uploads.some(item => item.key.startsWith('engines/')) ||
+const launcherOnly = process.env.NEXUS_PUBLISH_LAUNCHER_ONLY === '1';
+const engineOnly = process.argv.includes('--engine-only') || (!!version && !process.env.NEXUS_LAUNCHER_SETUP);
+const uploads = version ? manifest.filter(item =>
+  (item.key.startsWith('engines/') && item.version === version) || (!engineOnly && item.key.startsWith('launcher/'))
+) : engineOnly ? manifest.filter(item => item.key.startsWith('engines/')) : manifest;
+if (version && uploads.filter(item => item.key.startsWith('engines/')).length !== 1) throw new Error('Expected exactly one new SDK package.');
+if ((!launcherOnly && !uploads.some(item => item.key.startsWith('engines/'))) ||
     (!engineOnly && uploads.filter(item => item.key.startsWith('launcher/')).length !== 1)) {
   throw new Error(engineOnly ? 'Build the SDK first.' : 'Build the SDKs and the production installer first.');
 }
@@ -50,8 +53,8 @@ const versions = uploads
   })
   .join(' / ');
 const launcher = uploads.find(item => item.key.startsWith('launcher/'));
-const contents = launcher ? `SDK ${versions}とLauncher ${launcher.version || ''} setup` : `SDK ${versions}`;
-const notes = engineOnly && uploads.length === 1 && /^\d+\.\d+\.\d+$/.test(versions)
+const contents = launcherOnly ? `Launcher ${launcher.version} setup` : launcher ? `SDK ${versions}とLauncher ${launcher.version || ''} setup` : `SDK ${versions}`;
+const notes = (version || engineOnly) && /^\d+\.\d+\.\d+$/.test(versions)
   ? (await readFile(resolve(root, '../Docs', `Release-${versions}.md`), 'utf8')) + '\n\n'
   : '';
 const body = `NexusEngine Windows x64配布物。添付ファイルは${contents}です。\n\n` + notes + (launcher?.changes ? launcher.changes + '\n\n' : '') + '導入方法・変更点: https://nexus-engine.nexus-engine-website.workers.dev/\n\nこのタグは配布バッチを識別します。GitHubが自動生成するSource codeアーカイブは、タグが指すコミットのソースです。実行用ファイルはSDK ZIPを使用してください。\n\nSHA-256:\n' + uploads.map(item => `- ${item.key.split('/').at(-1)}: ${item.sha256}`).join('\n');
@@ -68,7 +71,7 @@ if (!release) {
   } else if (!commitResponse.ok) {
     throw new Error(`Cannot verify release target commit: HTTP ${commitResponse.status}`);
   }
-  const name = engineOnly ? `NexusEngine ${versions} Windows x64` : 'NexusEngine Windows SDK / Launcher';
+  const name = launcherOnly ? `NexusEngine Launcher ${launcher.version} Windows x64` : engineOnly ? `NexusEngine ${versions} Windows x64` : 'NexusEngine Windows SDK / Launcher';
   release = await call(api + '/releases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tag_name: tag, target_commitish: targetCommit, name, body, draft: true }) });
   console.log(`Created draft release: ${tag}`);
 }

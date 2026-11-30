@@ -78,7 +78,7 @@ function NativeProject([string]$Id,[string]$Directory) {
 function ManagedProject([string]$Id,[string]$Directory,[string[]]$References) {
  $framework=if($targets.managedRuntime -ceq 'Mono') { 'net48' } else { 'net10.0' }
  $refs=''; foreach($reference in $References) { $refs+='<ProjectReference Include="'+(Xml $reference)+'" />' }
- return '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>'+$framework+'</TargetFramework><LangVersion>latest</LangVersion><AssemblyName>'+(Xml $Id)+'</AssemblyName><AllowUnsafeBlocks>true</AllowUnsafeBlocks><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><PlatformTarget>x64</PlatformTarget><EnableDynamicLoading>true</EnableDynamicLoading><EnableDefaultCompileItems>false</EnableDefaultCompileItems><Configurations>Debug;Develop;Release</Configurations><SelfContained>false</SelfContained><NexusManagedApiPath Condition="&apos;$(NexusManagedApiPath)&apos;==&apos;&apos;">$(MSBuildThisFileDirectory)Build/Bin/x64/$(Configuration)/Managed/Nexus.Managed.dll</NexusManagedApiPath></PropertyGroup><ItemGroup><Reference Include="Nexus.Managed"><HintPath>$(NexusManagedApiPath)</HintPath><Private>false</Private></Reference><Compile Include="$(MSBuildThisFileDirectory)'+(Xml $Directory)+'/**/*.cs" />'+$refs+'</ItemGroup><ItemGroup Condition="&apos;$(TargetFramework)&apos;==&apos;net48&apos;"><PackageReference Include="System.Memory" Version="4.6.3" /></ItemGroup></Project>'
+ return '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>'+$framework+'</TargetFramework><LangVersion>latest</LangVersion><AssemblyName>'+(Xml $Id)+'</AssemblyName><AllowUnsafeBlocks>true</AllowUnsafeBlocks><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><PlatformTarget>x64</PlatformTarget><EnableDynamicLoading>true</EnableDynamicLoading><EnableDefaultCompileItems>false</EnableDefaultCompileItems><Configurations>Debug;Develop;Release</Configurations><SelfContained>false</SelfContained><NexusManagedApiPath Condition="&apos;$(NexusManagedApiPath)&apos;==&apos;&apos;">$(MSBuildThisFileDirectory)SDK/Managed/Nexus.Managed.dll</NexusManagedApiPath></PropertyGroup><ItemGroup><Reference Include="Nexus.Managed"><HintPath>$(NexusManagedApiPath)</HintPath><Private>false</Private></Reference><Compile Include="$(MSBuildThisFileDirectory)'+(Xml $Directory)+'/**/*.cs" />'+$refs+'</ItemGroup><ItemGroup Condition="&apos;$(TargetFramework)&apos;==&apos;net48&apos;"><PackageReference Include="System.Memory" Version="4.6.3" /></ItemGroup></Project>'
 }
 if($Language -ceq 'Cpp') {
  foreach($file in @('CrowdSimulationSystem.h','CrowdSimulationSystem.cpp','CrowdBinding.h','NativeModuleState.h','NativePatchHooks.cpp','NativeMover.h','NativeMover.cpp','GameComponents.h','Main.cpp')) {
@@ -242,6 +242,9 @@ try {
   try { [IO.File]::WriteAllBytes($temporary,$bytes); if([IO.File]::Exists($file)) { [IO.File]::Replace($temporary,$file,[System.Management.Automation.Language.NullString]::Value) } else { [IO.File]::Move($temporary,$file) } }
   finally { if([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
   $written[$file]=[Convert]::ToBase64String($bytes); $committed.Add($file)
+ }
+ if($Language -ceq 'CSharp') {
+  & (Join-Path $PSScriptRoot 'Configure-CSharpWorkspace.ps1') -ProjectFile $ProjectFile -EngineManifest $EngineManifest -Configuration $engine.configuration
  }
 } catch {
  for($index=$committed.Count-1;$index -ge 0;$index--) { $file=$committed[$index]; if([IO.File]::Exists($file) -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($file)) -ceq $written[$file]) { if($null -ne $before[$file]) { [IO.File]::WriteAllBytes($file,$before[$file]) } else { [IO.File]::Delete($file) } } }

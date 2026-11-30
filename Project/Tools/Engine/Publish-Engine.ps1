@@ -109,6 +109,17 @@ function Remove-Owned([string]$Path) {
     }
 }
 try {
+    . (Join-Path $sdkSource 'Tools/Project/Managed-Runtime.ps1')
+    # 実行時と同じソース・Runtime定義から、IDE用の両Frameworkを発行する。
+    foreach($runtime in @('Mono','CoreCLR')) {
+        $framework = if($runtime -ceq 'Mono') { 'net48' } else { 'net10.0' }
+        $apiOutput = Join-Path $work "ManagedReference/$framework"
+        $arguments = Get-NexusManagedArguments $runtime
+        Invoke-Child 'dotnet.exe' (@('build',(Join-Path $sdkSource 'Managed/Nexus.Managed/Nexus.Managed.csproj')) + $arguments + @('-c','Release','--output',$apiOutput)) $sdkSource
+        foreach($file in @('Nexus.Managed.dll','Nexus.Managed.xml')) {
+            Copy-File (Join-Path $apiOutput $file) (Join-Path $sdk "Managed/Reference/$framework/$file")
+        }
+    }
     $locator = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
     $msbuild = @(& $locator -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\amd64\MSBuild.exe')[0]
     if(-not $msbuild -or -not [IO.File]::Exists($msbuild)) { throw 'MSBuild with C++ v145 is required to publish hosts.' }

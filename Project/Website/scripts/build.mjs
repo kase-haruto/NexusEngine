@@ -69,6 +69,11 @@ async function build() {
     if (keys.has(key)) throw new Error('Duplicate release key.');
     keys.add(key);
     const release = { id: r.id, version: r.version, configuration: r.configuration, changes: r.changes, sha256: r.sha256, bytes: r.bytes, key };
+    if (process.env.NEXUS_PUBLISH_LAUNCHER_ONLY === '1') {
+      if (!publishedDownload(release, published).available) throw new Error(`SDK must already be published: ${r.version}`);
+      releases.push(release);
+      continue;
+    }
     if (process.env.NEXUS_PUBLISH_VERSION && r.version !== process.env.NEXUS_PUBLISH_VERSION && publishedDownload(release, published).available) {
       releases.push(release);
       continue;

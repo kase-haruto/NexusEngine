@@ -52,25 +52,3 @@ internal static class ProjectCreationService
  * - MetadataのSource種別に応じて画像を読み込み、画像の寿命を呼出元へ渡す
  * - 将来のthumbnail SourceもUIカードやProject生成処理を変更せずに追加できる
  *---------------------------------------------------------------------------------------*/
-internal static class ProjectTemplatePreview
-{
-    /** \brief 欠落・破損・未対応Sourceではnullを返し、Preview unavailableへFallbackする */
-    internal static Image? Load(ProjectTemplateDescriptor template)
-    {
-        if (template.PreviewKind is not ("image" or "thumbnail")) return null;
-        try
-        {
-            var file = new FileInfo(template.PreviewImage);
-            if (!file.Exists || file.Length > 8 * 1024 * 1024) return null;
-            using var stream = file.OpenRead();
-            using var image = Image.FromStream(stream);
-            if (image.Width > 4096 || image.Height > 4096) return null;
-            // ファイルハンドルとGDI+の遅延読込をUIの寿命へ持ち込まない。
-            return new Bitmap(image);
-        }
-        catch (Exception ex) when (ex is IOException or ArgumentException or OutOfMemoryException or UnauthorizedAccessException or System.Runtime.InteropServices.ExternalException)
-        {
-            return null;
-        }
-    }
-}

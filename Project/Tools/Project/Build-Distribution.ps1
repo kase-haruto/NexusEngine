@@ -3,7 +3,7 @@ param(
     [uri]$CatalogUrl,
     [string]$CatalogFile,
     [uri]$LauncherCatalogUrl,
-    [ValidatePattern('^\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?$')][string]$LauncherVersion = '1.3.0',
+    [ValidatePattern('^\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?$')][string]$LauncherVersion = '1.4.2',
     [string]$LauncherChangesFile,
     [string]$ProjectToolDirectory,
     [string]$OutputDirectory = (Join-Path $PSScriptRoot ('../../../Generated/LauncherDistribution/' + [guid]::NewGuid().ToString('N'))),
@@ -33,6 +33,15 @@ $selfContained = if($FrameworkDependent) { 'false' } else { 'true' }
 New-Item -ItemType Directory -Path $output | Out-Null
 & dotnet publish (Join-Path $launcherSource 'Standalone/Launcher.csproj') -c Release -r win-x64 --self-contained $selfContained "-p:Version=$LauncherVersion" -o $launcherOutput
 if($LASTEXITCODE -ne 0) { throw 'Launcher publish failed.' }
+$launcherDependencies = Get-Content -LiteralPath (Join-Path $launcherOutput 'NexusLauncher.deps.json') -Raw
+$launcherProject = [xml](Get-Content -LiteralPath (Join-Path $launcherSource 'Standalone/Launcher.csproj') -Raw)
+$setupProject = [xml](Get-Content -LiteralPath (Join-Path $launcherSource 'Setup/LauncherSetup.csproj') -Raw)
+# 公開用パッケージで、WPF移行前のランチャー・セットアップへの差し戻りを検出する。
+if($launcherProject.Project.PropertyGroup.UseWPF -cnotcontains 'true' -or
+    $setupProject.Project.PropertyGroup.UseWPF -cnotcontains 'true' -or
+    (-not $FrameworkDependent -and $launcherDependencies -notmatch '"PresentationFramework\.dll"')) {
+    throw 'Launcher distribution requires the WPF launcher and setup.'
+}
 $catalogAddress = if($CatalogUrl) { $CatalogUrl.AbsoluteUri } else { '' }
 $launcherCatalogAddress = if($LauncherCatalogUrl) { $LauncherCatalogUrl.AbsoluteUri } elseif($CatalogUrl) { [uri]::new($CatalogUrl, 'launcher-releases.json').AbsoluteUri } else { '' }
 $launcherSettings = @{catalogUrl=$catalogAddress;catalogFile=$CatalogFile;projectTool='Tools/NexusProjectTool.exe';launcherCatalogUrl=$launcherCatalogAddress;launcherVersion=$LauncherVersion}

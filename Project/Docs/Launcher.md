@@ -1,11 +1,11 @@
 # NexusEngine Launcher
 
-現在のLauncherは `Launcher/Standalone/Launcher.csproj` のWinForms版です。C++版Launcherと専用のcaptureテストは削除しました。Engine / Project生成・移行・起動のC++サービスと `NexusProjectTool` は引き続き使用します。
+現在のLauncherは `Launcher/Standalone/Launcher.csproj` のC# / WPF版です。Engine / Project生成・移行・起動のC++サービスと `NexusProjectTool` は引き続き使用します。
 
 ## 新規Project
 
 1. Engine Versionを選択します。実際のRegistryからVersion、Installed / Development、構成、既定EngineのCurrent状態を表示します。
-2. 画像付きカード全体をクリック、またはTab・Enter・SpaceでTemplateを選びます。Hoverは背景、Selectedはアクセント枠とチェックで区別します。
+2. 画像付きカード全体をクリック、またはTab・Enter・SpaceでTemplateを選びます。Hoverは背景、選択状態はアクセント枠で区別します。
 3. 選択Templateの拡大Previewと説明を確認し、名前・親フォルダーを入力してCreate Projectを押します。
 
 | 表示名 | 安定ID | 初期Level | 生成コード |
@@ -17,8 +17,8 @@ Project設定、Assets / Levels / Source / Config、初期Level、空Directory�
 
 ## 責務とMetadata
 
-- `ProjectCreationPanel.cs`: 入力、カード、選択Preview、作成可否。Scene型には依存しません。
-- `ProjectCreationService.cs`: CLIの検証済みMetadata取得と生成要求。`ProjectTemplatePreview`は画像Sourceを読み込みます。
+- `LauncherActions.cs`: 入力、カード、選択Preview、作成可否。Scene型には依存しません。
+- `ProjectCreationService.cs`: CLIの検証済みMetadata取得と生成要求。`PreviewImages.cs`はサムネイルとテンプレート画像を読み込みます。
 - `Tools/Project/ProjectTemplates.{h,cpp}`: `.nxtemplate`の検索、検証、ファイル展開。Sceneの自動補完はしません。
 - `Runtime/Project/ProjectService`: staging、Project設定、ディレクトリ、atomicな公開。既存Directoryを上書きしません。
 - `Tools/Engine/EngineRegistry`: Engine一覧・厳密な配置検証と解決。Launcherが指定していない別Engineへ切り替えません。

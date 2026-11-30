@@ -4,6 +4,7 @@ namespace Nexus.Managed;
  * - 一つの既存ECS Entityに関連付けるゲームロジックのlifecycle契約
  * - Entityを所有せず、Engine Main threadのcallbackからだけGame APIを使用する
  *---------------------------------------------------------------------------------------*/
+/// <summary>エンティティにアタッチされるゲームロジックの基底クラスです。</summary>
 public abstract class ScriptBehaviour
 {
     private Entity? entity; //< Nativeポインタを持たないwrapper。Destroy後に関連付けを解除する
@@ -21,6 +22,7 @@ public abstract class ScriptBehaviour
         resources.Add(resource); return resource;
     }
     public Entity Entity => entity ?? throw new InvalidOperationException("ScriptBehaviour is not attached.");
+    /// <summary>このエンティティが属するゲーム World です。</summary>
     public GameWorld World => Entity.World;
     public GameDebug Debug => World.Debug;
     public bool Enabled {

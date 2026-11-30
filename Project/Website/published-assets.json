@@ -1,111 +1,194 @@
 {
+  "engines/nexus-1.8.1-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-131ca074bce3/nexus-1.8.1-Release.zip",
+    "sha256": "2f31ce92f8c2f895a7eaa8258a7168f3a193593f85716ef7d82eeedd82f87d70",
+    "bytes": 199566040
+  },
+  "engines/nexus-1.8.0-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-44c9811ee42b/nexus-1.8.0-Release.zip",
+    "sha256": "1b63280fa8813cdf067ca67e9ea484ab6180682cffc193275287ca59b0770b1e",
+    "bytes": 199414279
+  },
+  "engines/nexus-1.7.2-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-f664d33e5ded/nexus-1.7.2-Release.zip",
+    "sha256": "ece031ffea447b142fd6cd60b0e308f69c425b01deccd002e96446d4b000c22d",
+    "bytes": 203673118
+  },
+  "engines/nexus-1.7.1-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.7.1-Release.zip",
+    "sha256": "cd7b95d190d8b2f3b5345379b215757c4c8a2abe731cb72b186390f267d3aaeb",
+    "bytes": 202695707
+  },
+  "engines/nexus-1.7.0-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.7.0-Release.zip",
+    "sha256": "c8609cab951fe85f5e1823b1364ece5ed35a42ab4ef91c09228763e32d2baa70",
+    "bytes": 197545598
+  },
+  "engines/nexus-1.6.0-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.6.0-Release.zip",
+    "sha256": "7b187dcdcb6998d0ebe3fd10fe508a940c5c56a03443fc101f7a39c751f2478a",
+    "bytes": 200749499
+  },
+  "engines/nexus-1.5.6-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.5.6-Release.zip",
+    "sha256": "1ead38b6ae535bb65e658c60fccdebcd8ad6a540bcac2097f45f5d00bf4887d7",
+    "bytes": 201221278
+  },
+  "engines/nexus-1.5.5-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.5.5-Release.zip",
+    "sha256": "0491bf264e05c01e12be52785ac87278773c0229a5b390d3b696a80af03da319",
+    "bytes": 201220985
+  },
+  "engines/nexus-1.5.4-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.5.4-Release.zip",
+    "sha256": "e4e5f578b54276fad52583479da02120f26a14ca3743852c9429052dc9df2477",
+    "bytes": 197127129
+  },
+  "engines/nexus-1.5.3-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.5.3-Release.zip",
+    "sha256": "1f52752c2e052d13af18340ffe1a013c08a221e3c1ed138962f31e6d27b752db",
+    "bytes": 196847283
+  },
+  "engines/nexus-1.5.2-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.5.2-Release.zip",
+    "sha256": "c7cf6af961d894cff24af0cd212b10518239af41c9237eaaca915878210891d2",
+    "bytes": 197385691
+  },
+  "engines/nexus-1.5.1-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.5.1-Release.zip",
+    "sha256": "30c5a35a2d0a4f49f7938cc11601c38b38d77432ae0c85428d3144fa8301f662",
+    "bytes": 197017586
+  },
+  "engines/nexus-1.5.0-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.5.0-Release.zip",
+    "sha256": "cf17fbfc9b47a22bade34fd3ab2294747224d75307ea44cc2d0017e75ec4c1b9",
+    "bytes": 197091764
+  },
+  "engines/nexus-1.4.2-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.4.2-Release.zip",
+    "sha256": "11124dbe67bc8f2bf2f9aff58d714496f64a4c5e9fa7b19ef36e7a449f62c0b5",
+    "bytes": 189113177
+  },
+  "engines/nexus-1.4.1-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.4.1-Release.zip",
+    "sha256": "f416058a00697297b60e7896c9c9e5e111c1287e72baa68b7164753e27c53a6f",
+    "bytes": 186798652
+  },
+  "engines/nexus-1.4.0-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.4.0-Release.zip",
+    "sha256": "e479fad124a50b15e82aa3af034ff41bd8bf6d2990d19afb91191206a93d3da4",
+    "bytes": 176833433
+  },
+  "engines/nexus-1.3.0-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.3.0-Release.zip",
+    "sha256": "eaf8123234fd44c0adfe308758f41cd49b14f9f19be4cc8c8749cf1e30bec916",
+    "bytes": 168098050
+  },
+  "engines/nexus-1.2.1-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.2.1-Release.zip",
+    "sha256": "099e37f3a00a1c654a39f6bdead9588554021b298dd07fae9d6e34876476ad14",
+    "bytes": 165928742
+  },
   "engines/nexus-1.2.0-Release.zip": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-297ae1d900a7/nexus-1.2.0-Release.zip",
-    "bytes": 109079692,
-    "sha256": "865cc5fb58199067518c61541447325cfa1bb64a831ec35ea1651e438ec46416"
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.2.0-Release.zip",
+    "sha256": "865cc5fb58199067518c61541447325cfa1bb64a831ec35ea1651e438ec46416",
+    "bytes": 109079692
   },
   "engines/nexus-1.1.1-Release.zip": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-297ae1d900a7/nexus-1.1.1-Release.zip",
-    "bytes": 107321912,
-    "sha256": "0a67419a1fa772126d6f19884d4297a16ec68246160af8ade336f55e67427e77"
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.1.1-Release.zip",
+    "sha256": "0a67419a1fa772126d6f19884d4297a16ec68246160af8ade336f55e67427e77",
+    "bytes": 107321912
   },
   "engines/nexus-1.1.0-Release.zip": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-297ae1d900a7/nexus-1.1.0-Release.zip",
-    "bytes": 107137056,
-    "sha256": "8979163e81f241fe49afb6bea37144e7c3616e171d109d9cb2ee015d1945c6d2"
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.1.0-Release.zip",
+    "sha256": "8979163e81f241fe49afb6bea37144e7c3616e171d109d9cb2ee015d1945c6d2",
+    "bytes": 107137056
   },
   "engines/nexus-1.0.0-Release.zip": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-297ae1d900a7/nexus-1.0.0-Release.zip",
-    "bytes": 76096459,
-    "sha256": "12125680e59a7afc410d364634824502b8b63ecbd9c63f43f5494d2bfef478c8"
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/nexus-1.0.0-Release.zip",
+    "sha256": "12125680e59a7afc410d364634824502b8b63ecbd9c63f43f5494d2bfef478c8",
+    "bytes": 76096459
+  },
+  "launcher/61b16b67df10606c312518a580943ff20f5dea6225d19199f72c07b4a3068714/launcherSetup.exe": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-072146434fe1/launcherSetup.exe",
+    "sha256": "61b16b67df10606c312518a580943ff20f5dea6225d19199f72c07b4a3068714",
+    "bytes": 215016524,
+    "version": "1.4.0",
+    "changes": "NexusEngine Launcher のインストーラー"
+  },
+  "launcher/d1e067f46dc07b684304a4d9424a2c9ebff0d37ae19981bcf5806e1a8fb856d5/launcherSetup.exe": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-f9ef39d5fe67/launcherSetup.exe",
+    "sha256": "d1e067f46dc07b684304a4d9424a2c9ebff0d37ae19981bcf5806e1a8fb856d5",
+    "bytes": 177666214,
+    "version": "1.3.4",
+    "changes": "# NexusEngine Launcher 1.3.4\n\n- 「エンジンの変更」で、すぐ閉じるプルダウンを画面内のバージョン一覧に変更しました。\n- 旧版SDKのアンインストールでファイルを繰り返し読み込む処理を省きました。変更済みファイルとユーザーデータの保護は維持しています。\n- SDKのインストール中にダウンロード、検証、展開、登録の各工程を表示します。ダウンロード済み容量と展開率を進捗バーで確認できます。\n\nWindows x64向けです。Launcherの「メンテナンス」から更新できます。\n"
+  },
+  "launcher/ad1c1270f67584c68f59a1d892860c49ddcc26dde0cc4f8268ce731ef6ffa012/launcherSetup.exe": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-ad99c4f88412/launcherSetup.exe",
+    "sha256": "ad1c1270f67584c68f59a1d892860c49ddcc26dde0cc4f8268ce731ef6ffa012",
+    "bytes": 177658022,
+    "version": "1.3.3",
+    "changes": "# NexusEngine Launcher 1.3.3\r\n\r\n2026-11-27 / Windows x64。\r\n\r\n- SDK 1.7.1の独立Input Assetテンプレートを同梱しました。\r\n- ProjectToolを更新し、Assetsパスの展開と新しいSource作成・ビルドの操作へ対応しました。\r\n- 旧Engine / Launcherの一覧とダウンロードは保持します。既存プロジェクトのEngine関連付けは自動変更しません。\r\n\r\n既存Launcherの「ランチャーの管理」から更新するか、公式サイトの新しいlauncherSetup.exeを実行してください。\r\n"
+  },
+  "launcher/0e13aa2cc5c5b8b29965d77db95361984baec588250551758710ec2711fe5a77/launcherSetup.exe": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-45f2b2eceb38/launcherSetup.exe",
+    "sha256": "0e13aa2cc5c5b8b29965d77db95361984baec588250551758710ec2711fe5a77",
+    "bytes": 177588390,
+    "version": "1.3.2",
+    "changes": "# NexusEngine Launcher 1.3.2\n\n1.4.1のCurve preview起動に対応したProjectToolを同梱します。Launcher 1.3.1の変更履歴JSON形式を修正し、既存Launcherから更新一覧を読み込めるようにしました。旧SDKと公開済みSetupは保持します。\n"
+  },
+  "launcher/71f60db6842506cd3f532ddc342404a6f570869d3bf49fcbd93953f3992a33d5/launcherSetup.exe": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-3d7a4beef601/launcherSetup.exe",
+    "sha256": "71f60db6842506cd3f532ddc342404a6f570869d3bf49fcbd93953f3992a33d5",
+    "bytes": 175720614,
+    "version": "1.3.1",
+    "changes": "# Nexus Launcher 1.3.1\r\n\r\n1.4.1の別Runtime起動に合わせて、同梱NexusProjectToolを更新しました。Engineの選択・登録・導入検証と既存Projectの明示的な関連付け操作を維持します。\r\n\r\n公開catalogのURL、HTTPS限定転送、サイズ/SHA-256照合、旧SDKの保持方針に変更はありません。Launcher 1.3.0 setupと旧GitHub assetを上書きしません。\r\n\n\n変更履歴の形式不備はLauncher 1.3.2で修正しました。最新の1.3.2を使用してください。"
+  },
+  "launcher/da7245c5ef1adec87b606fd11624f43b04448dec2106f8ad4c7dfe64ff985c84/launcherSetup.exe": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-3c1098d89213/launcherSetup.exe",
+    "sha256": "da7245c5ef1adec87b606fd11624f43b04448dec2106f8ad4c7dfe64ff985c84",
+    "bytes": 177121446,
+    "version": "1.3.0",
+    "changes": "# NexusEngine Launcher 1.3.0\n\n2026-11-16 / Windows x64\n\n## 新機能\n\n- 新規プロジェクト作成を、Engine Version → 画像付きTemplateカード → 選択内容の拡大Preview → 名前・保存先 → Create Projectの流れに変更しました。\n- EmptyはEntityなし、Basic LevelはCameraとDirectional Lightだけを生成します。Demo Script / Actor / Component、Cube、Floor、Sky、Sample Assetは追加しません。\n- Engine選択にVersion、Installed / Development、Build configuration、既定EngineのCurrent状態を表示します。\n- カード全体をクリックでき、Tab・Enter・Spaceでの選択にも対応します。選択状態は枠とチェック、Hoverは背景で区別します。\n- Template Metadataと初期Level、静的Preview画像を独立した資源として同梱しました。インストール済みSDKの内容を変更せずに利用できます。\n- Metadataや初期Levelが壊れたTemplateは作成不可とし、正常なTemplateの利用を維持します。画像欠落・破損・未対応Preview Sourceでは代替表示します。\n\n## 整理\n\n- 配布用WinForms Launcherへ統一し、旧C++版Launcherをソースと今後のSDK発行処理から削除しました。既に公開された旧SDKの内容は変更しません。\n- C++ / C# / Hybridのコード生成例はSamplesへ分離しました。新規作成画面には表示しません。\n- Gameplay以前の起動検証用だったManaged Bootstrap Templateと未使用資源を削除しました。\n- 旧Empty / BasicのHealthデモコードは配布対象から除外し、既存回帰テストのFixtureに限定しました。\n\n## 更新方法\n\n既存Launcherの「ランチャーの管理」→「ランチャーのバージョン一覧を取得」から1.3.0を選び、「選択したランチャーをインストール」を押してください。WebサイトのlauncherSetup.exeからも更新できます。\n\n## 互換性と制約\n\n- Launcherのみの更新です。エンジンSDKの版数・内容、既存プロジェクトのEngine関連付けは変更しません。旧LauncherとSDKを保持します。\n- Template ID `blank` / `basic-3d`を維持しています。表示名はEmpty / Basic Levelへ変更しました。\n- Empty / Basic LevelからGameコードや初期Moduleを生成しません。従来のDemoや型登録例が必要な場合はソース側のSamplesを使用してください。既存プロジェクトのSourceは削除しません。\n- EmptyはCameraもありません。単体Runtimeは既存のCamera必須条件を維持するため、実行前にユーザーがCameraを配置してください。\n- PreviewはHierarchyとViewportを示す静的な構成図です。リアルタイムRuntime PreviewやEditorによるthumbnail自動生成は今回含みません。\n- スクリーンショットによる画像確認は行っていません。生成ファイル、画像デコード、UIコントロール操作、ビルド、破損時の処理で検証しています。全DPI・任意のユーザープロジェクトは未検証です。\r\n"
+  },
+  "launcher/73fdfd33950ac096ec433b05ff26bfb371acd6c253a069144e8fe1c70ae04e0c/launcherSetup.exe": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-bce4d31df585/launcherSetup.exe",
+    "sha256": "73fdfd33950ac096ec433b05ff26bfb371acd6c253a069144e8fe1c70ae04e0c",
+    "bytes": 177051814,
+    "version": "1.2.0",
+    "changes": "# NexusEngine Launcher 1.2.0\n\n2026-11-16 / Windows x64\n\n## 新機能\n\n- 「プロジェクト」に「エンジンを変更…」を追加。既存プロジェクトから、インストール・登録済みの別バージョンのエンジンを選択できます。\n- 「互換性を確認」で、変更前後のエンジン、Level形式、移行の制約を確認できます。確認した計画と終了・再ビルドの了承がある場合だけ適用できます。移行先を選び直すと再確認が必要です。\n- 適用前に元のプロジェクト設定と復旧記録を保存します。「復旧ファイルから元に戻す…」から元のエンジン設定へ戻せます。レビュー後のファイル変更や、復旧後に上書きされる編集がある場合は適用・復旧を拒否します。\n- ウィンドウ幅が狭い場合、プロジェクトの操作ボタンを折り返して表示します。\n- ランチャー更新一覧に、このバージョンの変更点を表示します。\n\n## 更新方法と使い方\n\n1. 既存ランチャーの「ランチャーの管理」→「ランチャーのバージョン一覧を取得」から1.2.0を選び、「選択したランチャーをインストール」を押します。Webサイトから新しいlauncherSetup.exeを取得して実行することもできます。\n2. 移行先のエンジンをインストールします。\n3. 「プロジェクト」で対象を選び、「エンジンを変更…」→移行先を選択→「互換性を確認」を押します。\n4. 対象のEditor / Runtimeを終了し、確認欄にチェックして「確認した変更を適用」を押します。\n5. 一覧の「開く」から移行先のSDKで再ビルドし、動作を確認します。\n\n## 互換性と制約\n\n- ランチャーのみの更新です。公開済みエンジンSDKのバージョン・内容は変更しません。旧ランチャー・SDKの配布も保持します。\n- 移行処理はプロジェクト設定のエンジン要求を変更します。Level・Asset・Sourceの自動変換やゲーム固有APIの修正は行いません。\n- 形式の事前検査が通っても、API・インポーター・ゲーム固有データの互換性を保証しません。ビルドや動作に問題がある場合はコードの修正、または元の設定への復旧が必要です。\n- 復旧は元の設定ファイルだけが対象です。移行後のソースやアセットの編集は巻き戻しません。\n- 検証は1.2.0→1.3.0のSDK移行と復旧を含みます。すべてのユーザープロジェクト・DPIでの動作は未検証です。\n"
+  },
+  "launcher/bc33138ac35b5fd77186acc264b076d71deaa732be56e48937e2247942fb01b6/launcherSetup.exe": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-10943520599d/launcherSetup.exe",
+    "sha256": "bc33138ac35b5fd77186acc264b076d71deaa732be56e48937e2247942fb01b6",
+    "bytes": 177043622,
+    "version": "1.1.0",
+    "changes": "NexusEngine Launcher のインストーラー"
   },
   "launcher/dffe159ef2b582bbe1d4bfbe0ad227d395c1f722499b0f02962c49ed275b9d2f/launcherSetup.exe": {
     "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-93667918dc43/launcherSetup.exe",
     "sha256": "dffe159ef2b582bbe1d4bfbe0ad227d395c1f722499b0f02962c49ed275b9d2f",
-    "bytes": 175081638
+    "bytes": 175081638,
+    "version": "1.0.0-dffe159ef2b5",
+    "changes": "NexusEngine Launcher のインストーラー"
   },
-  "engines/nexus-1.2.1-Release.zip": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-297ae1d900a7/nexus-1.2.1-Release.zip",
-    "bytes": 165928742,
-    "sha256": "099e37f3a00a1c654a39f6bdead9588554021b298dd07fae9d6e34876476ad14"
+  "engines/nexus-1.8.2-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-e39b03f2eab4/nexus-1.8.2-Release.zip",
+    "bytes": 202859146,
+    "sha256": "11bcf2f67ca9f05ea72dde79762596f1810c52570c27c6da7d39cb1cb920c27a",
+    "version": "1.8.2"
   },
-  "engines/nexus-1.3.0-Release.zip": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-297ae1d900a7/nexus-1.3.0-Release.zip",
-    "bytes": 168098050,
-    "sha256": "eaf8123234fd44c0adfe308758f41cd49b14f9f19be4cc8c8749cf1e30bec916"
+  "launcher/ce53d5389c45ac7da1ac593388abc02a92c9f78ac3843afb3a33a1fa508896e7/launcherSetup.exe": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-e39b03f2eab4/launcherSetup.exe",
+    "bytes": 177645734,
+    "sha256": "ce53d5389c45ac7da1ac593388abc02a92c9f78ac3843afb3a33a1fa508896e7",
+    "version": "1.4.1"
   },
-  "launcher/bc33138ac35b5fd77186acc264b076d71deaa732be56e48937e2247942fb01b6/launcherSetup.exe": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-10943520599d/launcherSetup.exe",
-    "bytes": 177043622,
-    "sha256": "bc33138ac35b5fd77186acc264b076d71deaa732be56e48937e2247942fb01b6",
-    "version": "1.1.0"
-  },
-  "launcher/73fdfd33950ac096ec433b05ff26bfb371acd6c253a069144e8fe1c70ae04e0c/launcherSetup.exe": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-bce4d31df585/launcherSetup.exe",
-    "bytes": 177051814,
-    "sha256": "73fdfd33950ac096ec433b05ff26bfb371acd6c253a069144e8fe1c70ae04e0c",
-    "version": "1.2.0",
-    "changes": "# NexusEngine Launcher 1.2.0\n\n2026-11-16 / Windows x64\n\n## 新機能\n\n- 「プロジェクト」に「エンジンを変更…」を追加。既存プロジェクトから、インストール・登録済みの別バージョンのエンジンを選択できます。\n- 「互換性を確認」で、変更前後のエンジン、Level形式、移行の制約を確認できます。確認した計画と終了・再ビルドの了承がある場合だけ適用できます。移行先を選び直すと再確認が必要です。\n- 適用前に元のプロジェクト設定と復旧記録を保存します。「復旧ファイルから元に戻す…」から元のエンジン設定へ戻せます。レビュー後のファイル変更や、復旧後に上書きされる編集がある場合は適用・復旧を拒否します。\n- ウィンドウ幅が狭い場合、プロジェクトの操作ボタンを折り返して表示します。\n- ランチャー更新一覧に、このバージョンの変更点を表示します。\n\n## 更新方法と使い方\n\n1. 既存ランチャーの「ランチャーの管理」→「ランチャーのバージョン一覧を取得」から1.2.0を選び、「選択したランチャーをインストール」を押します。Webサイトから新しいlauncherSetup.exeを取得して実行することもできます。\n2. 移行先のエンジンをインストールします。\n3. 「プロジェクト」で対象を選び、「エンジンを変更…」→移行先を選択→「互換性を確認」を押します。\n4. 対象のEditor / Runtimeを終了し、確認欄にチェックして「確認した変更を適用」を押します。\n5. 一覧の「開く」から移行先のSDKで再ビルドし、動作を確認します。\n\n## 互換性と制約\n\n- ランチャーのみの更新です。公開済みエンジンSDKのバージョン・内容は変更しません。旧ランチャー・SDKの配布も保持します。\n- 移行処理はプロジェクト設定のエンジン要求を変更します。Level・Asset・Sourceの自動変換やゲーム固有APIの修正は行いません。\n- 形式の事前検査が通っても、API・インポーター・ゲーム固有データの互換性を保証しません。ビルドや動作に問題がある場合はコードの修正、または元の設定への復旧が必要です。\n- 復旧は元の設定ファイルだけが対象です。移行後のソースやアセットの編集は巻き戻しません。\n- 検証は1.2.0→1.3.0のSDK移行と復旧を含みます。すべてのユーザープロジェクト・DPIでの動作は未検証です。\n"
-  },
-  "launcher/da7245c5ef1adec87b606fd11624f43b04448dec2106f8ad4c7dfe64ff985c84/launcherSetup.exe": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-3c1098d89213/launcherSetup.exe",
-    "bytes": 177121446,
-    "sha256": "da7245c5ef1adec87b606fd11624f43b04448dec2106f8ad4c7dfe64ff985c84",
-    "version": "1.3.0",
-    "changes": "# NexusEngine Launcher 1.3.0\n\n2026-11-16 / Windows x64\n\n## 新機能\n\n- 新規プロジェクト作成を、Engine Version → 画像付きTemplateカード → 選択内容の拡大Preview → 名前・保存先 → Create Projectの流れに変更しました。\n- EmptyはEntityなし、Basic LevelはCameraとDirectional Lightだけを生成します。Demo Script / Actor / Component、Cube、Floor、Sky、Sample Assetは追加しません。\n- Engine選択にVersion、Installed / Development、Build configuration、既定EngineのCurrent状態を表示します。\n- カード全体をクリックでき、Tab・Enter・Spaceでの選択にも対応します。選択状態は枠とチェック、Hoverは背景で区別します。\n- Template Metadataと初期Level、静的Preview画像を独立した資源として同梱しました。インストール済みSDKの内容を変更せずに利用できます。\n- Metadataや初期Levelが壊れたTemplateは作成不可とし、正常なTemplateの利用を維持します。画像欠落・破損・未対応Preview Sourceでは代替表示します。\n\n## 整理\n\n- 配布用WinForms Launcherへ統一し、旧C++版Launcherをソースと今後のSDK発行処理から削除しました。既に公開された旧SDKの内容は変更しません。\n- C++ / C# / Hybridのコード生成例はSamplesへ分離しました。新規作成画面には表示しません。\n- Gameplay以前の起動検証用だったManaged Bootstrap Templateと未使用資源を削除しました。\n- 旧Empty / BasicのHealthデモコードは配布対象から除外し、既存回帰テストのFixtureに限定しました。\n\n## 更新方法\n\n既存Launcherの「ランチャーの管理」→「ランチャーのバージョン一覧を取得」から1.3.0を選び、「選択したランチャーをインストール」を押してください。WebサイトのlauncherSetup.exeからも更新できます。\n\n## 互換性と制約\n\n- Launcherのみの更新です。エンジンSDKの版数・内容、既存プロジェクトのEngine関連付けは変更しません。旧LauncherとSDKを保持します。\n- Template ID `blank` / `basic-3d`を維持しています。表示名はEmpty / Basic Levelへ変更しました。\n- Empty / Basic LevelからGameコードや初期Moduleを生成しません。従来のDemoや型登録例が必要な場合はソース側のSamplesを使用してください。既存プロジェクトのSourceは削除しません。\n- EmptyはCameraもありません。単体Runtimeは既存のCamera必須条件を維持するため、実行前にユーザーがCameraを配置してください。\n- PreviewはHierarchyとViewportを示す静的な構成図です。リアルタイムRuntime PreviewやEditorによるthumbnail自動生成は今回含みません。\n- スクリーンショットによる画像確認は行っていません。生成ファイル、画像デコード、UIコントロール操作、ビルド、破損時の処理で検証しています。全DPI・任意のユーザープロジェクトは未検証です。\r\n"
-  },
-  "engines/nexus-1.4.0-Release.zip": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-297ae1d900a7/nexus-1.4.0-Release.zip",
-    "bytes": 176833433,
-    "sha256": "e479fad124a50b15e82aa3af034ff41bd8bf6d2990d19afb91191206a93d3da4"
-  },
-  "engines/nexus-1.4.1-Release.zip": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-297ae1d900a7/nexus-1.4.1-Release.zip",
-    "bytes": 186798652,
-    "sha256": "f416058a00697297b60e7896c9c9e5e111c1287e72baa68b7164753e27c53a6f"
-  },
-  "launcher/71f60db6842506cd3f532ddc342404a6f570869d3bf49fcbd93953f3992a33d5/launcherSetup.exe": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-3d7a4beef601/launcherSetup.exe",
-    "bytes": 175720614,
-    "sha256": "71f60db6842506cd3f532ddc342404a6f570869d3bf49fcbd93953f3992a33d5",
-    "version": "1.3.1",
-    "changes": "# Nexus Launcher 1.3.1\r\n\r\n1.4.1の別Runtime起動に合わせて、同梱NexusProjectToolを更新しました。Engineの選択・登録・導入検証と既存Projectの明示的な関連付け操作を維持します。\r\n\r\n公開catalogのURL、HTTPS限定転送、サイズ/SHA-256照合、旧SDKの保持方針に変更はありません。Launcher 1.3.0 setupと旧GitHub assetを上書きしません。\r\n\n\n変更履歴の形式不備はLauncher 1.3.2で修正しました。最新の1.3.2を使用してください。"
-  },
-  "launcher/0e13aa2cc5c5b8b29965d77db95361984baec588250551758710ec2711fe5a77/launcherSetup.exe": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-297ae1d900a7/launcherSetup.exe",
-    "bytes": 177588390,
-    "sha256": "0e13aa2cc5c5b8b29965d77db95361984baec588250551758710ec2711fe5a77",
-    "version": "1.3.2",
-    "changes": "# NexusEngine Launcher 1.3.2\n\n1.4.1のCurve preview起動に対応したProjectToolを同梱します。Launcher 1.3.1の変更履歴JSON形式を修正し、既存Launcherから更新一覧を読み込めるようにしました。旧SDKと公開済みSetupは保持します。\n"
-  },
-  "engines/nexus-1.4.2-Release.zip": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-297ae1d900a7/nexus-1.4.2-Release.zip",
-    "bytes": 189113177,
-    "sha256": "11124dbe67bc8f2bf2f9aff58d714496f64a4c5e9fa7b19ef36e7a449f62c0b5"
-  },
-  "engines/nexus-1.5.0-Release.zip": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-297ae1d900a7/nexus-1.5.0-Release.zip",
-    "bytes": 197091764,
-    "sha256": "cf17fbfc9b47a22bade34fd3ab2294747224d75307ea44cc2d0017e75ec4c1b9"
-  },
-  "engines/nexus-1.5.1-Release.zip": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-297ae1d900a7/nexus-1.5.1-Release.zip",
-    "bytes": 197017586,
-    "sha256": "30c5a35a2d0a4f49f7938cc11601c38b38d77432ae0c85428d3144fa8301f662"
-  },
-  "engines/nexus-1.5.2-Release.zip": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-297ae1d900a7/nexus-1.5.2-Release.zip",
-    "bytes": 197385691,
-    "sha256": "c7cf6af961d894cff24af0cd212b10518239af41c9237eaaca915878210891d2"
-  },
-  "engines/nexus-1.5.3-Release.zip": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-297ae1d900a7/nexus-1.5.3-Release.zip",
-    "bytes": 196847283,
-    "sha256": "1f52752c2e052d13af18340ffe1a013c08a221e3c1ed138962f31e6d27b752db"
-  },
-  "engines/nexus-1.5.4-Release.zip": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-297ae1d900a7/nexus-1.5.4-Release.zip",
-    "bytes": 197127129,
-    "sha256": "e4e5f578b54276fad52583479da02120f26a14ca3743852c9429052dc9df2477"
+  "launcher/c8618fa4b20d78f08e2c456f05e081e662cacd0d37db37d4b4836a80edf35d11/launcherSetup.exe": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-205e0b87efde/launcherSetup.exe",
+    "bytes": 215020620,
+    "sha256": "c8618fa4b20d78f08e2c456f05e081e662cacd0d37db37d4b4836a80edf35d11",
+    "version": "1.4.2",
+    "changes": "# NexusEngine Launcher 1.4.2\n\n- C#／WPF 版のランチャーとセットアップを復元しました。1.4.1 のインストーラーに WinForms 版が同梱された問題を修正しました。\n- NexusEngine 1.8.2 の C# 開発用 SDK を新規作成時とエンジン移行時に準備する ProjectTool を同梱します。\n- 既存のエンジンとプロジェクトは引き続き利用できます。\r\n"
   }
 }

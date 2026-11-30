@@ -101,10 +101,11 @@ public sealed class GamepadInputState
     public GamepadState this[int slot] => slot>=0 && slot<Count ? pads[slot] : throw new ArgumentOutOfRangeException(nameof(slot));
 }
 
-/// <summary>全操作の不変snapshot。同じframeの押下は読むたびに消費しない。</summary>
+/// <summary>入力アクションの状態遷移を表すフラグです。</summary>
 [Flags]
 public enum InputTriggerEvent : uint { Started=1, Ongoing=2, Triggered=4, Completed=8, Canceled=16 }
 
+/// <summary>全操作の不変snapshot。同じframeの押下は読むたびに消費しない。</summary>
 public sealed class InputActions
 {
     private readonly Dictionary<string, ActionValue> actions = new(StringComparer.Ordinal);
