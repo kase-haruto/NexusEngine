@@ -22,6 +22,9 @@ $file = Join-Path $clone ([IO.Path]::GetFileName($sourceFile))
 $registry = Join-Path $root 'Engines.json'
 $utf8 = [Text.UTF8Encoding]::new($false)
 function Invoke-Expected([string[]]$Arguments,[int]$Expected = 0) {
+    # Windows PowerShell 5.1 wraps redirected native stderr in ErrorRecords.
+    # The expected exit code determines success, including intentional corruption.
+    $ErrorActionPreference = 'Continue'
     $output = & $tool @Arguments 2>&1 | Out-String
     if($LASTEXITCODE -ne $Expected) { throw "Exit $LASTEXITCODE (expected $Expected): $Arguments`n$output" }
     return $output

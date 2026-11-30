@@ -134,6 +134,7 @@ foreach($item in $managed) {
 $settings = [ordered]@{
     'dotnet.defaultSolution' = '.vscode/NexusScripts.sln'
     'dotnet.server.useOmnisharp' = $false
+    'dotnet.backgroundAnalysis.compilerDiagnosticsScope' = 'openFiles'
     'editor.renderValidationDecorations' = 'on'
     '[csharp]' = @{ 'editor.quickSuggestions' = @{ other = 'on' }; 'editor.suggestOnTriggerCharacters' = $true }
 }
@@ -146,20 +147,45 @@ if($runtime -ceq 'Mono') {
 } else {
     $configurations += @{ name='Nexus: Attach C# (CoreCLR)'; type='coreclr'; request='attach'; processId='${command:pickProcess}' }
 }
-# ルートを直接開く場合にも自動選択する。既存のJSONCは専用workspaceと共存させる。
+# フォルダー設定は専用workspaceより優先される。旧generatorと完全に一致する設定だけを移行する。
 $settingsPath = Join-Path $root '.vscode/settings.json'
-if(-not [IO.File]::Exists($settingsPath)) {
+$writeSettings = -not [IO.File]::Exists($settingsPath)
+if(-not $writeSettings) {
+    $legacy = @{
+        'dotnet.defaultSolution' = '.vscode/NexusScripts.sln'
+        'omnisharp.defaultLaunchSolution' = '.vscode/NexusScripts.sln'
+        'omnisharp.enableRoslynAnalyzers' = $true
+        'editor.renderValidationDecorations' = 'on'
+        'dotnet.preferCSharpExtension' = $true
+        'dotnet.server.useOmnisharp' = $true
+        'omnisharp.useModernNet' = $false
+    }
+    $existingText = [IO.File]::ReadAllText($settingsPath)
+    # コメント付きファイルもユーザー編集として保持する。
+    if($existingText -notmatch '//|/\*') {
+        try {
+            $existing = $existingText | ConvertFrom-Json -ErrorAction Stop
+            $properties = @($existing.PSObject.Properties)
+            $writeSettings = $properties.Count -eq $legacy.Count -and -not @($properties | Where-Object {
+                -not $legacy.ContainsKey($_.Name) -or $_.Value -cne $legacy[$_.Name] -or
+                    $_.Value.GetType() -ne $legacy[$_.Name].GetType()
+            }).Count
+        } catch { $writeSettings = $false }
+    }
+}
+if($writeSettings) {
     Write-Changed $settingsPath ($settings | ConvertTo-Json)
 }
-$buildScript = Join-Path $PSScriptRoot 'Build-Game.ps1'
-$debugScript = Join-Path $PSScriptRoot 'Start-CSharpDebug.ps1'
+$buildScript = Join-Path $sdk 'Tools/Project/Build-Game.ps1'
+$debugScript = Join-Path $sdk 'Tools/Project/Start-CSharpDebug.ps1'
 $commonArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File')
 $workspaceProject = '${workspaceFolder}/' + [IO.Path]::GetFileName($ProjectFile)
 $tasks = @(@{label='Nexus: Build Editor';type='process';command='powershell.exe';args=@($commonArgs+$buildScript+@('-ProjectFile',$workspaceProject,'-EngineManifest',$enginePath,'-Configuration',$Configuration));problemMatcher=@('$msCompile');group='build'})
 if($runtime -ceq 'Mono') {
     $debugArgs = $commonArgs + $debugScript + @('-ProjectFile',$workspaceProject,'-EngineManifest',$enginePath,'-Configuration',$Configuration,'-DebugPort',"$DebugPort")
-    $tasks += @{label='Nexus: Start Editor for C# Debug';type='process';command='powershell.exe';args=@($debugArgs);problemMatcher=@()}
-    $tasks += @{label='Nexus: Start Runtime for C# Debug';type='process';command='powershell.exe';args=@($debugArgs+@('-Kind','Runtime'));problemMatcher=@()}
+    $tasks += @{label='Nexus: Build Runtime';type='process';command='powershell.exe';args=@($tasks[0].args+@('-Kind','Runtime'));problemMatcher=@('$msCompile');group='build'}
+    $tasks += @{label='Nexus: Start Editor for C# Debug';type='process';command='powershell.exe';args=@($debugArgs);problemMatcher=@();dependsOn='Nexus: Build Editor'}
+    $tasks += @{label='Nexus: Start Runtime for C# Debug';type='process';command='powershell.exe';args=@($debugArgs+@('-Kind','Runtime'));problemMatcher=@();dependsOn='Nexus: Build Runtime'}
 }
 $workspace = [ordered]@{folders=@(@{path='.'});settings=$settings;extensions=@{recommendations=$extensions};launch=@{version='0.2.0';configurations=$configurations};tasks=@{version='2.0.0';tasks=$tasks}}
 $workspacePath = Join-Path $root 'Nexus.CSharp.code-workspace'

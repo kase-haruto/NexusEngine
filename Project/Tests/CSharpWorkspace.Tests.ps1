@@ -42,6 +42,11 @@ Require ($LASTEXITCODE -eq 0) 'Generated solution is invalid.'
 $workspace = $before | ConvertFrom-Json
 Require ($workspace.launch.configurations[0].type -ceq 'mono') 'Mono debugger selection is missing.'
 Require ($workspace.tasks.tasks[0].problemMatcher[0] -ceq '$msCompile') 'Compiler problems matcher is missing.'
+Require (($workspace.tasks.tasks | Where-Object label -eq 'Nexus: Start Runtime for C# Debug').dependsOn -ceq 'Nexus: Build Runtime') 'Runtime debug task does not build first.'
+Put '.vscode/settings.json' '{"dotnet.defaultSolution":".vscode/NexusScripts.sln","omnisharp.defaultLaunchSolution":".vscode/NexusScripts.sln","omnisharp.enableRoslynAnalyzers":true,"editor.renderValidationDecorations":"on","dotnet.preferCSharpExtension":true,"dotnet.server.useOmnisharp":true,"omnisharp.useModernNet":false}'
+& $configure -ProjectFile (Join-Path $root 'Game.nxproject') -EngineManifest $EngineManifest
+$migrated = Get-Content -Raw -LiteralPath (Join-Path $root '.vscode/settings.json') | ConvertFrom-Json
+Require ($migrated.'dotnet.server.useOmnisharp' -eq $false -and $migrated.'dotnet.defaultSolution' -ceq '.vscode/NexusScripts.sln') 'Generated OmniSharp settings were not migrated.'
 # GameのBuild前に全構成から同じNexus APIを解決する。
 foreach($configuration in @('Debug','Develop','Release')) {
     $references = & dotnet msbuild (Join-Path $root 'GameScripts.csproj') -restore -t:ResolveReferences "-p:Configuration=$configuration" -p:DesignTimeBuild=true -getItem:ReferencePath -nologo -v:q

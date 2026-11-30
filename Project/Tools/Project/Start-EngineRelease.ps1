@@ -30,7 +30,6 @@ $label.Text = 'バージョン（初期値は最新版の次のpatch。新機能
 $label.SetBounds(20, 15, 660, 45)
 $form.Controls.Add($label)
 $versionBox = New-Object Windows.Forms.TextBox
-$versionBox.Text = $next
 $versionBox.SetBounds(20, 60, 200, 30)
 $form.Controls.Add($versionBox)
 $notesLabel = New-Object Windows.Forms.Label
@@ -68,6 +67,7 @@ $versionBox.Add_TextChanged({
         if (Test-Path -LiteralPath $existing) { $notesBox.Text = [IO.File]::ReadAllText($existing) }
     }
 })
+$versionBox.Text = $next
 $runner = Join-Path $PSScriptRoot 'Publish-EngineRelease.ps1'
 $shell = (Get-Process -Id $PID).Path
 $button.Add_Click({
@@ -83,6 +83,7 @@ $button.Add_Click({
         # Encode the command so spaces, Japanese text, and quoting never become shell syntax.
         $quote = { param($value) "'" + $value.Replace("'", "''") + "'" }
         $command = "try { & $(& $quote $runner) -Version $(& $quote $versionBox.Text) -ChangesFile $(& $quote $changes)"
+        $command += ' -UpdateDraftNotes'
         if ($localOnly.Checked) { $command += ' -PrepareOnly' }
         $command += "; Write-Host '処理が完了しました。' -ForegroundColor Green } catch { Write-Host (`$_ | Out-String) -ForegroundColor Red }; Read-Host 'Enterで閉じる'"
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))

@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory=$true)][string]$Version,
     [Parameter(Mandatory=$true)][string]$ChangesFile,
     [switch]$PrepareOnly,
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [switch]$UpdateDraftNotes
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Release-Common.ps1')
@@ -26,13 +27,17 @@ try {
     $catalog = if (Test-Path -LiteralPath $catalogPath) { Read-ReleaseJson $catalogPath } else { [pscustomobject]@{schemaVersion=1; releases=@()} }
     $notes = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $ChangesFile).Path)
     if ([string]::IsNullOrWhiteSpace($notes)) { throw 'Write release notes before publishing.' }
+    $notesPath = Join-Path $repository ($policy.paths.releaseNotesPattern.Replace('<version>', $Version))
+    $notesExist = Test-Path -LiteralPath $notesPath
+    $notesChanged = $notesExist -and ([IO.File]::ReadAllText($notesPath) -cne $notes)
+    if ($notesChanged -and -not $UpdateDraftNotes) { throw 'Release notes already exist with different contents. Use -UpdateDraftNotes to update an unpublished draft.' }
     $releaseDirectory = Join-Path $releaseRoot "v$Version"
     if (Test-Path -LiteralPath $releaseDirectory) { throw "Output already exists: $releaseDirectory. Choose a new version or inspect the previous attempt." }
     $dummyEntry = [pscustomobject]@{ id=$policy.platform.engineId; version=$Version; configuration='Release' }
     $null = Merge-ReleaseCatalog $catalog $dummyEntry
     $origin = ([uri]$policy.hosting.siteOrigin).AbsoluteUri.TrimEnd('/')
     $imports = @()
-    if (-not $PrepareOnly) {
+    if (-not $PrepareOnly -or $notesChanged) {
         $public = Invoke-RestMethod -Uri "$origin/releases.json" -TimeoutSec 30
         if ($public.schemaVersion -ne 1 -or -not $public.releases) { throw 'Could not validate the public catalog.' }
         if (@($public.releases | Where-Object { $_.version -eq $Version }).Count) { throw 'This version is already public.' }
@@ -89,10 +94,10 @@ try {
     }
     # Build only the CLI here. The SDK publisher builds the libraries and installed hosts.
     Invoke-ReleaseStep 'Build Release CLI' 'Project/Tests/Invoke-GraphicsBuild.ps1' @('-Project','Project/Build/NexusProjectTool.vcxproj','-Configuration','Release')
-    $notesPath = Join-Path $repository ($policy.paths.releaseNotesPattern.Replace('<version>', $Version))
-    if (Test-Path -LiteralPath $notesPath) {
-        if ([IO.File]::ReadAllText($notesPath) -ne $notes) { throw 'Release notes already exist with different contents.' }
-    } else {
+    if ($notesChanged) {
+        Copy-Item -LiteralPath $notesPath -Destination (Join-Path $work 'release-notes.before.md')
+    }
+    if (-not $notesExist -or $notesChanged) {
         [IO.File]::WriteAllText($notesPath, $notes, [Text.UTF8Encoding]::new($false))
     }
     $engine = Join-Path $releaseDirectory 'Engine'

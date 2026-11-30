@@ -15,6 +15,8 @@ $root = Join-Path $workspace ('Generated/WorkflowValidation/' + [guid]::NewGuid(
 $registry = Join-Path $root 'Engines.json'
 $utf8 = [Text.UTF8Encoding]::new($false)
 function Invoke-Expected([string]$Executable, [string[]]$Arguments, [int]$Expected = 0) {
+    # Capture native stderr in Windows PowerShell 5.1 before checking the exit code.
+    $ErrorActionPreference = 'Continue'
     $output = & $Executable @Arguments 2>&1 | Out-String
     if($LASTEXITCODE -ne $Expected) { throw "Exit $LASTEXITCODE (expected $Expected): $Executable $Arguments`n$output" }
     return $output

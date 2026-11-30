@@ -158,6 +158,12 @@ Launcherの開発・起動にはルートの`NexusEngine.slnx`を使用します
 
 ここに示す手順は個別ターゲットのビルドです。この作業中は指示どおりSolution全体のビルドや既存成果物のCleanを実行していません。
 
+## VS Code での C# 開発
+
+エディタの Content Browser から C# スクリプトを開くと、VS Code でゲームのワークスペースと対象ファイルを開きます。Microsoft C# 拡張を有効にすると、Roslyn が入力中のエラーを波線と「問題」パネルに表示し、エンジン API の補完を提供します。
+
+ワークスペースの再生成時に、旧版が自動生成した OmniSharp 設定を Roslyn 用へ移行します。ユーザー独自の設定ファイルは保持します。Mono のデバッグ起動タスクは、対象の Editor または Runtime のビルドが成功してからホストを起動します。拡張機能の導入と接続の手順は [VS Code での C# 開発ガイド](Project/Docs/CSharpVSCode.md) を参照してください。
+
 ## ドキュメント
 
 Project System導入に向けた現状調査と、Engine / Game分離の変更対象・ビルド方式・移行順序は、
