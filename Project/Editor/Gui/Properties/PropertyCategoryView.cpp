@@ -32,7 +32,7 @@ void PropertyCategoryView::Draw(const EditorContext& context) {
                 const auto origin = ImGui::GetCursorScreenPos();
                 if(selected) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
                 if(ImGui::Button("##category", {side, side})) {
-                    context.properties.Commit(); activeCategoryId_ = category->id;
+                    context.DetailsProperties().Commit(); activeCategoryId_ = category->id;
                 }
                 if(selected) ImGui::PopStyleColor();
                 if(const auto* texture = UI::FindEditorIcon("details." + category->id)) {

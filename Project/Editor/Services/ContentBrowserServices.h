@@ -38,6 +38,7 @@ class ContentBrowserServices final {
     ContentDependencyGraph dependencies;
     ContentMetadataRequest metadata;
     std::function<void()> showInspector, contentChanged;
+    std::function<void(const std::filesystem::path&)> openPrefab; //< Workspaceへ独立したPrefab文書のOpenを要求する
     std::function<void()> showBrowser; //< 外部のAsset参照から主Browserを開く
     std::optional<std::filesystem::path> revealAsset; //< 主Browserが次の描画で消費する
     std::vector<ContentBrowserRoot> roots;

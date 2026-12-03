@@ -13,6 +13,15 @@ class SceneEditService final {
 public:
     SceneEditService(EditorSession& session, PropertyEditService& properties) : session_(session), properties_(properties) {}
     /** \brief 指定Component構成のEntityを追加し選択する */
+    /** \brief 階層または空のルートをProject Assetsへ保存する。 */
+    [[nodiscard]] Result<void> CreatePrefab(const std::filesystem::path& assets, const std::filesystem::path& folder,
+        PersistentId root = {});
+    /** \brief 選択Entityのインスタンス対応だけを一件のUndoで解除する。 */
+    bool UnpackPrefab(PersistentId entity);
+    /** \brief ルートの現在値を別インスタンスへ複製する。 */
+    bool DuplicatePrefab(PersistentId entity);
+    /** \brief ProjectのPrefabを配置し、構造変更を一件のUndoへ記録する。 */
+    bool PlacePrefabs(std::span<const std::string> references, PersistentId parent = {}, bool viewport = false);
     bool CreateModels(std::span<const std::pair<std::string, std::string>> models);
     bool Create(std::string_view kind, std::string_view name = {});
     /** \brief 選択Entityだけを削除する。残る子はrootへ戻す */

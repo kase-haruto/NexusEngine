@@ -124,7 +124,15 @@ void NexusEngine::EditorSession::Close() noexcept {
 	levelDocument_.reset();
 }
 
+bool NexusEngine::EditorSession::IsEditingPrefab() const {
+    const auto path = levelDocument_ ? levelDocument_->GetFilePath() : std::nullopt;
+    return path && path->extension() == ".nxprefab";
+}
+
 bool NexusEngine::EditorSession::StartPlay() {
+    if(IsEditingPrefab()) {
+        return false;
+    }
     EndAnimationPreview();
 	playError_.reset();
 	if(IsPlaying() || !GetLevel() || !GetLevel()->GetScene()) return false;
@@ -238,6 +246,10 @@ NexusEngine::Result<void> NexusEngine::EditorSession::Open(const std::filesystem
 void NexusEngine::EditorSession::Select(PersistentId id) {
 	auto* level = GetLevel();
 	selection_.Select(level && level->FindEntity(id).IsAlive() ? id : PersistentId{});
+}
+
+NexusEngine::Result<void> NexusEngine::EditorSession::RefreshScriptProperties() {
+    return playRuntime_.RefreshScriptProperties();
 }
 
 NexusEngine::Entity NexusEngine::EditorSession::GetSelectedEntity() {

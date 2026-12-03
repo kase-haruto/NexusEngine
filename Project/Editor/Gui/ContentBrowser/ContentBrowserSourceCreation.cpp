@@ -351,33 +351,11 @@ void ContentBrowserPanel::DrawSourceBuild(const EditorContext &context) {
     if (!creation_ || !creation_->Available() || !roots_[rootIndex_].source || roots_[rootIndex_].readOnly) {
         return;
     }
-    const auto state = creation_->GetBuildState();
     ImGui::BeginDisabled(!context.commands.CanExecute("project.build"));
     if (ImGui::Button(context.text.Text("source.build.action").c_str())) {
         context.commands.Execute("project.build");
     }
     ImGui::EndDisabled();
-    const char *key = nullptr;
-    switch (state) {
-    case SourceCreationService::BuildState::Idle:
-        break;
-    case SourceCreationService::BuildState::Building:
-        key = "source.build.running";
-        break;
-    case SourceCreationService::BuildState::Succeeded:
-        key = "source.build.succeeded";
-        break;
-    case SourceCreationService::BuildState::Failed:
-        key = "source.build.failed";
-        break;
-    }
-    if (key) {
-        ImGui::SameLine();
-        ImGui::TextWrapped("%s", context.text.Text(key).c_str());
-    }
-    if (state == SourceCreationService::BuildState::Failed && !creation_->BuildError().empty()) {
-        ImGui::TextWrapped("%s", creation_->BuildError().c_str());
-    }
 }
 
 } // namespace NexusEngine

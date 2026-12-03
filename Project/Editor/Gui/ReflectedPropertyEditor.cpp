@@ -1,4 +1,5 @@
 #include "ReflectedPropertyEditor.h"
+#include "Editor/Gui/Widgets/EditorIconButton.h"
 #include "Editor/Gui/Icons/EditorIcons.h"
 #include <cctype>
 #include "Editor/Core/EditorSession.h"
@@ -16,6 +17,41 @@
 #include "Runtime/Scene/Components/ColliderComponent.h"
 
 namespace NexusEngine {
+std::string FormatRuntimeValue(const PropertyValue& value) {
+    return std::visit([](const auto& item) -> std::string {
+        using T = std::decay_t<decltype(item)>;
+        if constexpr(std::is_same_v<T, std::string>) {
+            return item;
+        } else if constexpr(std::is_same_v<T, EnumValue>) {
+            return std::to_string(item.value);
+        } else if constexpr(std::is_same_v<T, bool>) {
+            return item ? "true" : "false";
+        } else if constexpr(std::is_arithmetic_v<T>) {
+            return std::to_string(item);
+        } else {
+            std::string text;
+            for(float element : item) {
+                if(!text.empty()) {
+                    text += ", ";
+                }
+                text += std::to_string(element);
+            }
+            return text;
+        }
+    }, value);
+}
+
+PropertyEditService& EditorContext::DetailsProperties() const {
+    return runtimeProperties ? *runtimeProperties : properties;
+}
+Level* EditorContext::DetailsLevel() const {
+    return runtimeProperties ? session.GetPreviewLevel() : session.GetLevel();
+}
+Entity EditorContext::DetailsEntity() const {
+    auto* level = DetailsLevel();
+    return level ? level->FindEntity(selection.Primary()) : Entity{};
+}
+
 namespace {
 class PropertyRowStyle final {
 public:
@@ -61,6 +97,9 @@ UI::ItemResult DrawCollisionLayers(const EditorContext& context, const UI::ItemO
 }
 ////////////////////////////////////////////////////////////////////////////////////////////
 bool MatchesPropertyFilter(const EditorContext& context, std::string_view typeId, const PropertyDescriptor& property) {
+    if (property.hiddenInInspector) {
+        return false;
+    }
     if (context.propertyFilter.empty()) {
         return true;
     }
@@ -95,7 +134,7 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
     }
     // Collider同居時の旧RigidBody形状値は互換用fallbackであり、無効な編集欄を表示しない。
     const auto hasCollider = [&](PersistentId selected) {
-        auto* level = context.session.GetLevel();
+        auto* level = context.DetailsLevel();
         return level && level->FindEntity(selected).HasComponent<ColliderComponent>();
     };
     if(typeId == "RigidBody" && std::ranges::any_of(context.selection.All(), hasCollider)) {
@@ -104,7 +143,7 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
             return;
         }
     }
-    if(auto* level = context.session.GetLevel(); level && typeId == "RigidBody") {
+    if(auto* level = context.DetailsLevel(); level && typeId == "RigidBody") {
         constexpr std::string_view dynamics[] = {"mass", "gravityScale", "linearDamping", "angularDamping",
             "continuous", "allowSleeping", "positionConstraints", "rotationConstraints"};
         const bool dynamicOnly = std::ranges::find(dynamics, propertyId) != std::end(dynamics);
@@ -119,7 +158,7 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
             }
         }
     }
-    if(auto* level = context.session.GetLevel(); level && typeId == "Collider") {
+    if(auto* level = context.DetailsLevel(); level && typeId == "Collider") {
         // 複数選択時は全対象で有効な寸法だけを編集できるようにする。
         for(const auto selected : context.selection.All()) {
             const auto* collider = level->FindEntity(selected).GetComponent<ColliderComponent>();
@@ -145,17 +184,17 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
         if(instance.IsValid()) { ImGui::TextDisabled("%s",context.text.Text("property.instanceUnavailable").c_str()); return; }
         // 失敗理由は共通Descriptorから取得する。言語専用InspectorやCLR参照を追加しない。
         if(!descriptor.unavailableReason) return;
-        auto* level = context.session.GetLevel();
+        auto* level = context.DetailsLevel();
         const auto reason = descriptor.unavailableReason(level ? level->FindEntity(target) : Entity{});
         if(!reason.empty()) ImGui::TextDisabled("%s: %s", context.text.Text(descriptor.labelKey).c_str(), reason.c_str());
     };
-    auto value = context.properties.Read(handle);
+    auto value = context.DetailsProperties().Read(handle);
     if(!value) { unavailable(id); return; }
     std::vector<PropertyHandle> handles;
     size_t occurrence=0;
     if(instance.IsValid()) {
         if(!type->instances) return;
-        const auto ids=type->instances(context.session.GetSelectedEntity());
+        const auto ids=type->instances(context.DetailsEntity());
         const auto foundId=std::ranges::find(ids,instance); if(foundId==ids.end()) return;
         occurrence=static_cast<size_t>(foundId-ids.begin());
     }
@@ -164,11 +203,11 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
         if(primaryOnly && selected != id) continue;
         PropertyHandle target{selected, handle.type, handle.property};
         if(instance.IsValid()) {
-            const auto ids=type->instances(context.session.GetLevel()->FindEntity(selected));
+            const auto ids=type->instances(context.DetailsLevel()->FindEntity(selected));
             if(occurrence>=ids.size()) { unavailable(selected); return; }
             target.instance=ids[occurrence];
         }
-        const auto other = context.properties.Read(target);
+        const auto other = context.DetailsProperties().Read(target);
         if(!other) { unavailable(selected); return; }
         mixed |= *other != *value; handles.push_back(std::move(target));
     }
@@ -176,27 +215,46 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
     int node = -1;
     for(const auto& property : type->properties) {
         if(property.kind != PropertyKind::MeshAsset && property.kind != PropertyKind::MeshNode) continue;
-        auto current = context.properties.Read({id, handle.type, property.id});
+        auto current = context.DetailsProperties().Read({id, handle.type, property.id});
         if(!current) continue;
         if(property.kind == PropertyKind::MeshAsset) if(auto* path = std::get_if<std::string>(&*current)) mesh = *path;
         if(property.kind == PropertyKind::MeshNode) if(auto* index = std::get_if<int>(&*current)) { node = *index; nodeProperty = property.id; }
     }
+    // 表示用の装飾は、選択対象で値が読める行にだけ描画する。
+    if(descriptor.inspectorSpace > 0.f) {
+        ImGui::Dummy(ImVec2(0.f, descriptor.inspectorSpace));
+    }
+    if(!descriptor.inspectorHeader.empty()) {
+        ImGui::TextUnformatted(descriptor.inspectorHeader.c_str());
+    }
     PropertyRowStyle rowStyle;
     ImGui::PushID(handle.type.c_str()); ImGui::PushID(handle.property.c_str());
-    ImGui::BeginDisabled(context.session.IsPlaying());
+    const auto* blocked = context.DetailsProperties().RuntimeEditBlock(handle);
+    const auto* change = context.DetailsProperties().FindRuntimeChange(handle);
+    ImGui::BeginDisabled(descriptor.readOnlyInInspector || blocked || (context.session.IsPlaying() && !context.runtimeProperties));
+    if(change) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_PlotHistogram));
+    }
     UI::ItemOptions options;
     const auto label = context.text.Text(descriptor.labelKey);
     const auto displayLabel = mixed ? label + " [" + context.text.Text("property.mixed") + "]" : label;
-    const auto tooltip = label + "\n" + context.text.Text("property.number.help");
+    const bool numeric = descriptor.kind == PropertyKind::Int || descriptor.kind == PropertyKind::Float ||
+        descriptor.kind == PropertyKind::Vector2 || descriptor.kind == PropertyKind::Vector3 ||
+        descriptor.kind == PropertyKind::Vector4 || descriptor.kind == PropertyKind::Rotation;
+    auto tooltip = numeric ? label + "\n" + context.text.Text("property.number.help") : label;
+    if(!descriptor.inspectorTooltip.empty()) {
+        tooltip += "\n" + descriptor.inspectorTooltip;
+    }
     options.id = UI::ItemId::FromString(handle.property);
     options.label = displayLabel;
-    options.tooltip = descriptor.kind == PropertyKind::Int || descriptor.kind == PropertyKind::Float ||
-        descriptor.kind == PropertyKind::Vector2 || descriptor.kind == PropertyKind::Vector3 ||
-        descriptor.kind == PropertyKind::Vector4 || descriptor.kind == PropertyKind::Rotation ? tooltip : label;
-    options.enabled = instance.IsValid() ? static_cast<bool>(found->setInstance) : static_cast<bool>(found->set);
+    options.tooltip = tooltip;
+    options.enabled = !descriptor.readOnlyInInspector &&
+        (instance.IsValid() ? static_cast<bool>(found->setInstance) : static_cast<bool>(found->set));
     options.size.x = std::max(40.0f, ImGui::GetContentRegionAvail().x * .54f);
+    const float resetWidth = change ? ImGui::GetFrameHeightWithSpacing() : 0.f;
     const bool asset = descriptor.kind == PropertyKind::MeshAsset || descriptor.kind == PropertyKind::TextureAsset || descriptor.kind == PropertyKind::MeshNode ||
-        descriptor.kind == PropertyKind::InputActionReference || descriptor.kind == PropertyKind::InputMappingContextReference;
+        descriptor.kind == PropertyKind::InputActionReference || descriptor.kind == PropertyKind::InputMappingContextReference ||
+        descriptor.kind == PropertyKind::PrefabReference;
     // Stable columns align labels across independently drawn reflected properties.
     // Asset cards keep their full-width layout for previews and drop targets.
     const bool fullWidth = asset || descriptor.kind == PropertyKind::Vector2 || descriptor.kind == PropertyKind::Vector3 ||
@@ -213,10 +271,10 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
         ImGui::AlignTextToFramePadding();
         ImGui::TextWrapped("%s", displayLabel.c_str());
         openPropertyMenu = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && ImGui::IsMouseReleased(ImGuiMouseButton_Right);
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", label.c_str());
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", tooltip.c_str());
         ImGui::TableSetColumnIndex(1);
         options.label = {};
-        options.size.x = std::max(1.0f, ImGui::GetContentRegionAvail().x);
+        options.size.x = std::max(1.0f, ImGui::GetContentRegionAvail().x - resetWidth);
     }
     if (fullWidth && !asset) {
         const auto icon = descriptor.kind == PropertyKind::Rotation ? "viewport.rotate" :
@@ -228,16 +286,19 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
         ImGui::SameLine();
         ImGui::TextWrapped("%s", displayLabel.c_str());
         ImGui::EndGroup();
+        if(!descriptor.inspectorTooltip.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+            ImGui::SetTooltip("%s", tooltip.c_str());
+        }
         openPropertyMenu = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && ImGui::IsMouseReleased(ImGuiMouseButton_Right);
         options.label = {};
-        options.size.x = std::max(1.f, ImGui::GetContentRegionAvail().x);
+        options.size.x = std::max(1.f, ImGui::GetContentRegionAvail().x - resetWidth);
     }
     UI::ItemResult referenceResult;
     const bool reference = descriptor.kind == PropertyKind::EntityReference || descriptor.kind == PropertyKind::ComponentReference;
     if(reference) {
         // 選択肢にNative pointerを保持せず、保存とUndoの値には永続IDだけを渡す。
         auto& stored = std::get<std::string>(*value);
-        auto* level = context.session.GetLevel();
+        auto* level = context.DetailsLevel();
         const bool componentReference = descriptor.kind == PropertyKind::ComponentReference;
         const auto separator = stored.find('|');
         const auto persistent = ParseEntityReference(std::string_view(stored).substr(0, separator));
@@ -345,7 +406,7 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
     auto drawingDescriptor = descriptor;
     if(typeId == "Collider" && propertyId == "shape") {
         const bool dynamic = std::ranges::any_of(context.selection.All(), [&](PersistentId selected) {
-            const auto entity = context.session.GetLevel()->FindEntity(selected);
+            const auto entity = context.DetailsLevel()->FindEntity(selected);
             const auto* body = entity.GetComponent<RigidBodyComponent>();
             return body && body->motion == 1;
         });
@@ -357,7 +418,7 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
     }
     if(typeId == "RigidBody" && propertyId == "motion") {
         const bool triangleMesh = std::ranges::any_of(context.selection.All(), [&](PersistentId selected) {
-            const auto* collider = context.session.GetLevel()->FindEntity(selected).GetComponent<ColliderComponent>();
+            const auto* collider = context.DetailsLevel()->FindEntity(selected).GetComponent<ColliderComponent>();
             return collider && collider->shape == 3;
         });
         if(triangleMesh) {
@@ -370,6 +431,21 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
         reference ? referenceResult : asset && context.assets ? context.assets->Draw(options, *value, descriptor, context.text, mesh, node) :
         context.drawers.Draw(options, *value, drawingDescriptor, context.text);
     openPropertyMenu |= ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && ImGui::IsMouseReleased(ImGuiMouseButton_Right);
+    const auto* reason = blocked ? blocked :
+        context.DetailsProperties().RuntimeRejected(handle) ? "edit.rejected" : nullptr;
+    if(change && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s  →  %s", FormatRuntimeValue(change->original.value_or(change->initial)).c_str(),
+            FormatRuntimeValue(change->accepted).c_str());
+    }
+    if(reason && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", context.text.Text(reason).c_str());
+    }
+    bool resetRuntime = false;
+    if(change) {
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        resetRuntime = UI::IconButton("runtime.reset", context.text.Text("runtimeEdit.reset").c_str());
+    }
     if(propertyRow) ImGui::EndTable();
     if(descriptor.kind == PropertyKind::CollisionLayer) {
         const CollisionLayerSettings fallback;
@@ -409,28 +485,44 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
         std::vector<PropertyValue> values(handles.size(), *value);
         const auto original = handles;
         for(const auto& target : original) { handles.push_back({target.entity, target.type, nodeProperty}); values.push_back(-1); }
-        if(context.properties.PreviewValues(handles, values)) context.properties.Commit(); else context.properties.Cancel();
+        if(context.DetailsProperties().PreviewValues(handles, values)) context.DetailsProperties().Commit(); else context.DetailsProperties().Cancel();
     } else {
-        if(UI::HasStatus(result.status, UI::ItemStatus::Activated)) context.properties.Begin(handles);
-        if(result.Changed() && !context.properties.Preview(handles, *value))
+        if(UI::HasStatus(result.status, UI::ItemStatus::Activated)) context.DetailsProperties().Begin(handles);
+        if(result.Changed() && !context.DetailsProperties().Preview(handles, *value))
             NEXUS_LOG_WARNING("PropertyEditor", "Property validation rejected an edit.");
-        if(result.EditFinished()) context.properties.Commit();
+        if(result.EditFinished()) context.DetailsProperties().Commit();
     }
     ImGui::EndDisabled();
-    // 値のWidgetとラベルの両方から開く。Play中でも値をcopyでき、貼付けだけを禁止する。
+    if(resetRuntime) {
+        context.DetailsProperties().ResetRuntimeChange(handle);
+    }
+    // 値のWidgetとラベルの両方から操作を開く。
     if (openPropertyMenu) {
         ImGui::OpenPopup("PropertyActions");
     }
     if (ImGui::BeginPopup("PropertyActions")) {
         if (UI::IconMenuItem("copy", context.text.Text("details.copyValue").c_str())) {
-            context.properties.Commit();
-            context.properties.CopyValue(handle);
+            context.DetailsProperties().Commit();
+            context.DetailsProperties().CopyValue(handle);
         }
-        const bool paste = !context.session.IsPlaying() && !handles.empty() &&
-            std::ranges::all_of(handles, [&](const auto& target) { return context.properties.CanPasteValue(target); });
+        const bool paste = !descriptor.readOnlyInInspector && (!context.session.IsPlaying() || context.runtimeProperties) && !blocked && !handles.empty() &&
+            std::ranges::all_of(handles, [&](const auto& target) { return context.DetailsProperties().CanPasteValue(target); });
         if (UI::IconMenuItem("edit.paste", context.text.Text("details.pasteValue").c_str(), false, paste)) {
-            if (!context.properties.PasteValue(handles)) {
+            if (!context.DetailsProperties().PasteValue(handles)) {
                 NEXUS_LOG_WARNING("Details", context.text.Text("edit.rejected"));
+            }
+        }
+        if(const auto* tracked = context.DetailsProperties().FindRuntimeChange(handle)) {
+            const bool included = tracked->selected;
+            if(UI::IconMenuItem("runtime.reset", context.text.Text("runtimeEdit.reset").c_str(), false, !blocked && !descriptor.readOnlyInInspector)) {
+                context.DetailsProperties().ResetRuntimeChange(handle);
+            }
+            if(ImGui::MenuItem(context.text.Text(included ? "runtimeEdit.exclude" : "runtimeEdit.include").c_str())) {
+                for(auto& entry : context.DetailsProperties().RuntimeChanges()) {
+                    if(entry.handle == handle) {
+                        entry.selected = !included;
+                    }
+                }
             }
         }
         ImGui::Separator();
@@ -444,7 +536,7 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
 }
 void DrawComponentValueActions(const EditorContext& context, std::string_view typeId, PersistentId instance) {
     const auto* type = context.types.Find(typeId);
-    auto* level = context.session.GetLevel();
+    auto* level = context.DetailsLevel();
     if (!type || !level || typeId == "Script") {
         return;
     }
@@ -453,8 +545,8 @@ void DrawComponentValueActions(const EditorContext& context, std::string_view ty
         return instance.IsValid() ? static_cast<bool>(property.setInstance) : static_cast<bool>(property.set);
     });
     if (UI::IconMenuItem("copy", context.text.Text("details.copyComponent").c_str(), false, writable)) {
-        context.properties.Commit();
-        context.properties.CopyComponent(source);
+        context.DetailsProperties().Commit();
+        context.DetailsProperties().CopyComponent(source);
     }
     size_t occurrence = 0;
     bool available = !instance.IsValid();
@@ -478,12 +570,12 @@ void DrawComponentValueActions(const EditorContext& context, std::string_view ty
             }
             target.instance = slots[occurrence];
         }
-        paste &= context.properties.CanPasteComponent(target);
+        paste &= context.DetailsProperties().CanPasteComponent(target);
         targets.push_back(std::move(target));
     }
     if (UI::IconMenuItem("edit.paste", context.text.Text("details.pasteComponent").c_str(), false,
                          paste && !targets.empty())) {
-        if (!context.properties.PasteComponent(targets)) {
+        if (!context.DetailsProperties().PasteComponent(targets)) {
             NEXUS_LOG_WARNING("Details", context.text.Text("edit.rejected"));
         }
     }

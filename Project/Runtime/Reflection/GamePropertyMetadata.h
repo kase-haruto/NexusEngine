@@ -21,6 +21,11 @@ struct PropertyMetadata {
     PropertyKind valueKind; //< 共通Drawerが扱う値型
     PropertyValue initial; //< Exporterが取得した既定値のコピー
     bool animatable = false; //< Native metadataの明示許可。保存stateの型やABIは変更しない
+    bool hiddenInInspector = false; //< 保存用accessorを維持したままDetailsから隠す
+    bool readOnlyInInspector = false; //< Detailsだけ変更を禁止する
+    std::string inspectorTooltip, inspectorHeader; //< Details専用の表示文字列
+    float inspectorSpace = 0.f; //< 行の直前に追加する余白
+    std::optional<std::array<double, 2>> inspectorRange; //< 数値スライダーの両端
 };
 ComponentEditorMetadata EditorMetadata(const Json& source, bool managed);
 struct TypeMetadata {
@@ -98,13 +103,13 @@ inline PropertyValue Value(const std::string& kind, const Json& value) {
         }
         return text;
     }
-    if((kind == "InputActionReference" || kind == "InputMappingContextReference") && value.is_string()) {
+    if((kind == "InputActionReference" || kind == "InputMappingContextReference" || kind == "PrefabReference") && value.is_string()) {
         auto reference = value.get<std::string>();
         if(reference.empty()) {
             return reference;
         }
         if(reference.size() != 44 || !reference.starts_with("asset://")) {
-            throw std::runtime_error("Invalid input asset reference.");
+            throw std::runtime_error("Invalid asset reference.");
         }
         for(size_t index = 8; index < reference.size(); ++index) {
             const char character = reference[index];
@@ -112,7 +117,7 @@ inline PropertyValue Value(const std::string& kind, const Json& value) {
             const bool hex = (character >= '0' && character <= '9') ||
                 (character >= 'a' && character <= 'f') || (character >= 'A' && character <= 'F');
             if(separator ? character != '-' : !hex) {
-                throw std::runtime_error("Invalid input asset UUID.");
+                throw std::runtime_error("Invalid asset UUID.");
             }
         }
         return reference;
@@ -140,6 +145,9 @@ inline PropertyKind Kind(const std::string& kind) {
     }
     if(kind == "InputActionReference") {
         return PropertyKind::InputActionReference;
+    }
+    if(kind == "PrefabReference") {
+        return PropertyKind::PrefabReference;
     }
     if(kind == "InputMappingContextReference") {
         return PropertyKind::InputMappingContextReference;

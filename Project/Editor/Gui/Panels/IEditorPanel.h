@@ -4,6 +4,8 @@
 
 namespace NexusEngine {
 class EditorSession;
+class Level;
+class Entity;
 struct InputFrame;
 class SelectionService;
 class PropertyEditService;
@@ -38,7 +40,11 @@ struct EditorContext {
     std::string_view propertyFilter; //< Inspector内だけの表示filter。RuntimeのMetadataは変更しない
     const InputFrame* editorInput = nullptr; //< パネル描画中だけ有効な、Windowから採取した入力。
     const ViewportSession* viewport = nullptr; //< 描画済みプレビュー画像の借用窓口
+    PropertyEditService& DetailsProperties() const;
+    Level* DetailsLevel() const;
+    Entity DetailsEntity() const;
     bool studioPreviewActive = false; //< 二次ビューポートの表示はStudioを優先する
+    PropertyEditService* runtimeProperties = nullptr; //< DetailsだけがPlay用Worldへ書き込む
 };
 /*-----------------------------------------------------------------------------------------
  * IEditorPanel

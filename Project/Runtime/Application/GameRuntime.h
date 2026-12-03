@@ -47,6 +47,7 @@ public:
      */
     void Stop() noexcept;
     void TogglePause() noexcept;
+    [[nodiscard]] Result<void> RefreshScriptProperties();
     [[nodiscard]] bool IsCSharpSuspended() const noexcept;
     [[nodiscard]] ManagedReloadState CSharpReloadState() const noexcept;
     /** \brief 一時停止中はSystemを呼び出さない。無効な経過時間は拒否する */

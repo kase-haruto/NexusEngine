@@ -69,16 +69,6 @@ bool SourceCreationService::Available() const noexcept {
 std::filesystem::path SourceCreationService::ProjectRoot() const {
     return project_.parent_path();
 }
-void SourceCreationService::SetBuildState(BuildState state, std::string error) {
-    buildState_ = state;
-    buildError_ = std::move(error);
-}
-SourceCreationService::BuildState SourceCreationService::GetBuildState() const noexcept {
-    return buildState_;
-}
-const std::string &SourceCreationService::BuildError() const noexcept {
-    return buildError_;
-}
 bool SourceCreationService::CanCreate() const {
     return Available() && (!ready_ || ready_());
 }

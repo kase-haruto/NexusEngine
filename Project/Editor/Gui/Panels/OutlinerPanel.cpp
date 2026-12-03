@@ -9,6 +9,11 @@
 #include "Editor/Services/SceneEditService.h"
 #include "Foundation/Logging/Logger.h"
 #include "Runtime/Scene/Components/HierarchyComponent.h"
+#include "Runtime/Scene/Components/PrefabInstanceComponent.h"
+#include "Editor/Services/AssetCatalog.h"
+#include "Editor/Services/ContentBrowserServices.h"
+#include "Editor/Services/ContentDragPayload.h"
+#include "Platform/FileSystem/AtomicFile.h"
 #include "ThirdParty/imgui/imgui.h"
 #include <algorithm>
 #include <cstring>
@@ -27,7 +32,8 @@ namespace NexusEngine {
 			auto*	   hierarchy = entity.GetComponent<HierarchyComponent>();
 			auto	   key		 = std::to_string(persistent.value.high) + ':' + std::to_string(persistent.value.low);
 			const bool open		 = expanded.contains(key);
-			rows_.push_back({persistent.value, entity.GetId(), hierarchy ? hierarchy->parent : EntityId{}, name.name, std::move(key), {}, open, {}});
+			rows_.push_back({persistent.value, entity.GetId(), hierarchy ? hierarchy->parent : EntityId{}, name.name, std::move(key), {}, open, {},
+                entity.HasComponent<PrefabInstanceComponent>()});
 			// 必須のName/Transformより、そのObjectの役割を示す追加可能な型を並べる。
 			// FactoryやDescriptorをcacheせず、Reload後も値だけで表示できるようにする。
 			for (const auto& [id, type] : types.Types()) {
@@ -73,7 +79,7 @@ namespace NexusEngine {
 		}
 	}
 	void OutlinerPanel::Draw(const EditorContext& context) {
-		auto* level = context.session.GetLevel();
+		auto* level = context.DetailsLevel();
 		if(!level || !level->GetScene()) return;
 		if(UI::SearchBar("OutlinerSearch", searchText_, context.text.Text("search").c_str())) visibleDirty_ = true;
 		const auto count = level->GetScene()->GetEntityCount();
@@ -143,6 +149,8 @@ namespace NexusEngine {
 		};
 		std::optional<std::pair<PersistentId, std::string>> attach;
                 std::optional<std::pair<PersistentId, std::vector<std::string>>> multipleAttachments;
+                std::optional<std::pair<PersistentId, std::filesystem::path>> placePrefab;
+                std::optional<PersistentId> createPrefab, unpackPrefab, duplicatePrefab;
                 const auto target = [&](PersistentId parent) {
                     if (ImGui::BeginDragDropTarget()) {
                         if (const auto *payload = ImGui::AcceptDragDropPayload("NEXUS_ENTITY")) {
@@ -150,6 +158,16 @@ namespace NexusEngine {
                                 PersistentId child;
                                 std::memcpy(&child, payload->Data, sizeof(child));
                                 reparent = std::make_pair(child, parent);
+                            }
+                        }
+                        if(context.content && !context.session.IsPlaying()) {
+                            if(const auto* asset = ImGui::AcceptDragDropPayload("NEXUS_ASSET_PATH")) {
+                                const auto files = ContentDragPayload::Legacy(asset->Data, static_cast<size_t>(asset->DataSize));
+                                if(files && files->size() == 1 && files->front().extension() == ".nxprefab" &&
+                                   ResolveFileWithinRoot(context.content->Root(), AssetCatalog::Utf8(
+                                       files->front().lexically_relative(context.content->Root())))) {
+                                    placePrefab = std::make_pair(parent, files->front());
+                                }
                             }
                         }
                         ImGui::EndDragDropTarget();
@@ -162,6 +180,18 @@ namespace NexusEngine {
                         context.selection.Select(row.id);
                     }
                     const bool editing = context.commands.CanExecute("edit.delete");
+                    if(UI::IconMenuItem("asset_prefab", context.text.Text("prefab.create").c_str(), false,
+                        editing && context.content && context.selection.All().size() == 1)) {
+                        createPrefab = row.id;
+                    }
+                    const auto* prefab = level->FindEntity(row.id).GetComponent<PrefabInstanceComponent>();
+                    if(prefab && prefab->instance == row.id &&
+                       UI::IconMenuItem("asset_prefab", context.text.Text("prefab.duplicate").c_str(), false, editing)) {
+                        duplicatePrefab = row.id;
+                    }
+                    if(row.prefab && UI::IconMenuItem("asset_prefab", context.text.Text("prefab.unpack").c_str(), false, editing)) {
+                        unpackPrefab = row.id;
+                    }
                     commandItem("viewport.cameraTools", "viewport.focus", "viewport.focus");
                     commandItem("details.Object", "outliner.details", "focus.details");
                     if (UI::IconMenuItem("rename", context.text.Text("outliner.rename").c_str(), false,
@@ -350,7 +380,7 @@ namespace NexusEngine {
                                     anchor_ = row.id;
                                 }
                             }
-                            if (ImGui::BeginDragDropSource()) {
+                            if (!context.session.IsPlaying() && ImGui::BeginDragDropSource()) {
                                 ImGui::SetDragDropPayload("NEXUS_ENTITY", &row.id, sizeof(row.id));
                                 ImGui::TextUnformatted(row.name.c_str());
                                 ImGui::EndDragDropSource();
@@ -376,10 +406,18 @@ namespace NexusEngine {
                                 }
                                 typeLabel += context.text.Text(component.label);
                             }
+                            if(row.prefab) {
+                                typeLabel = typeLabel.empty() ? context.text.Text("asset.prefab") :
+                                    context.text.Text("asset.prefab") + ", " + typeLabel;
+                                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.40f, 0.72f, 1.0f, 1.0f});
+                            }
                             ImGui::AlignTextToFramePadding();
                             ImGui::TextUnformatted(typeLabel.empty() ? context.text.Text("outliner.entity").c_str() : typeLabel.c_str());
+                            if(row.prefab) {
+                                ImGui::PopStyleColor();
+                            }
                             ImGui::OpenPopupOnItemClick("EntityContext");
-                            if (ImGui::BeginPopup("EntityContext")) {
+                            if (!context.session.IsPlaying() && ImGui::BeginPopup("EntityContext")) {
                                 rowMenu(row);
                                 ImGui::EndPopup();
                             }
@@ -450,12 +488,40 @@ namespace NexusEngine {
         if (componentBrowser_.Draw(context)) {
             return;
         }
+        // 行描画後にWorldを交換して、現在の行と選択の参照を無効にしない。
+        if(createPrefab && context.content) {
+            auto saved = context.sceneEdits.CreatePrefab(context.content->Root(), context.content->Root(), *createPrefab);
+            if(saved) {
+                context.content->Refresh();
+            } else {
+                NEXUS_LOG_WARNING("Prefab", saved.error().GetMessageText());
+            }
+            return;
+        }
+        if(duplicatePrefab) {
+            context.sceneEdits.DuplicatePrefab(*duplicatePrefab);
+            return;
+        }
+        if(unpackPrefab) {
+            context.sceneEdits.UnpackPrefab(*unpackPrefab);
+            return;
+        }
+        if(placePrefab && context.content) {
+            const auto reference = context.content->StableReference(placePrefab->second);
+            if(reference) {
+                const std::array references{*reference};
+                if(context.sceneEdits.PlacePrefabs(references, placePrefab->first) && context.browser) {
+                    context.browser->ClearSelection();
+                }
+            }
+            return;
+        }
         if (!pendingCommand.empty()) {
             context.commands.Execute(pendingCommand);
             return;
         }
 		if(!createCommand.empty()) context.commands.Execute(createCommand);
-		if(reparent && !context.sceneEdits.Reparent(reparent->first, reparent->second)) NEXUS_LOG_WARNING("Outliner", context.text.Text("edit.rejected"));
+		if(!context.session.IsPlaying() && reparent && !context.sceneEdits.Reparent(reparent->first, reparent->second)) NEXUS_LOG_WARNING("Outliner", context.text.Text("edit.rejected"));
                 if (multipleAttachments) {
                     std::vector<const TypeDescriptor *> types;
                     for (const auto &id : multipleAttachments->second) {

@@ -33,6 +33,8 @@ ItemResult PropertyBool(const ItemOptions& options, bool& value);
 ItemResult PropertyInt(const ItemOptions& options, int& value, float speed = 1.0f);
 /** \brief 浮動小数点を編集する。値の意味上の検証は呼出側が担当する */
 ItemResult PropertyFloat(const ItemOptions& options, float& value, float speed = 0.01f);
+ItemResult PropertyRange(const ItemOptions& options, int& value, int min, int max);
+ItemResult PropertyRange(const ItemOptions& options, float& value, float min, float max);
 /** \brief UTF-8文字列を上限内で編集する。上限を超える既存値は読み取り専用で保持する */
 ItemResult PropertyText(const ItemOptions& options, std::string& value, size_t maxBytes = 1024);
 /** \brief 2〜4成分のVectorを編集する。Component固有の型は受け取らない */

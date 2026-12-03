@@ -83,12 +83,20 @@ void PropertyDrawerRegistry::RegisterDefaults() {
         auto* typed = std::get_if<bool>(&value);
         return typed ? UI::PropertyBool(options, *typed) : UI::ItemResult{};
     });
-    Register(PropertyKind::Int, [](const auto& options, auto& value, const auto&, const auto&) {
+    Register(PropertyKind::Int, [](const auto& options, auto& value, const auto& descriptor, const auto&) {
         auto* typed = std::get_if<int>(&value);
+        if(typed && descriptor.inspectorRange) {
+            const auto& [min, max] = *descriptor.inspectorRange;
+            return UI::PropertyRange(options, *typed, static_cast<int>(min), static_cast<int>(max));
+        }
         return typed ? UI::PropertyInt(options, *typed) : UI::ItemResult{};
     });
-    Register(PropertyKind::Float, [](const auto& options, auto& value, const auto&, const auto&) {
+    Register(PropertyKind::Float, [](const auto& options, auto& value, const auto& descriptor, const auto&) {
         auto* typed = std::get_if<float>(&value);
+        if(typed && descriptor.inspectorRange) {
+            const auto& [min, max] = *descriptor.inspectorRange;
+            return UI::PropertyRange(options, *typed, static_cast<float>(min), static_cast<float>(max));
+        }
         return typed ? UI::PropertyFloat(options, *typed) : UI::ItemResult{};
     });
     Register(PropertyKind::String, [](const auto& options, auto& value, const auto&, const auto&) {

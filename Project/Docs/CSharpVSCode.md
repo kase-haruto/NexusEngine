@@ -11,7 +11,7 @@
 
 生成される SDK 形式の Mono/net48 プロジェクトは、C# 拡張単体の Roslyn 言語サーバーを使う。Visual Studio 2026 の MSBuild 18.12 と従来の OmniSharp 1.39.14 の組み合わせでは、プロジェクト読み込み時に `TypeInitializationException` が発生した。実際のビルドには .NET Framework 4.8 の参照アセンブリも必要。`.cs` 単体を開いた場合はゲームのワークスペースを開き直す。DLL と同じ場所に生成される `Nexus.Managed.xml` はホバーでの API 説明に使われる。
 
-生成するものは専用workspace、C#専用solution、`Nexus.CSharp.props` とその `Directory.Build.props` へのImport。既存の `.vscode/settings.json` / `launch.json` / `tasks.json` は変更しない。専用生成ファイルは次のBuildで更新されるので、個人用設定は別workspaceへ保存する。
+生成するものは専用workspace、C#専用solution、`.vscode/Nexus.CSharp.code-snippets`、`Nexus.CSharp.props` とその `Directory.Build.props` へのImport。既存の `.vscode/settings.json` / `launch.json` / `tasks.json` は変更しない。専用生成ファイルは次のBuildで更新されるので、個人用設定は別workspaceへ保存する。
 
 既存のビルド済みゲームにも手動で設定を生成できる。
 
@@ -22,6 +22,21 @@
 ```
 
 ゲームの初回ビルド前は同じコマンドに `-PrepareApi` を追加できる。選択した SDK の API だけを `Intermediate/IDE` に生成する。ゲームをビルドした後は、実行に使う DLL を参照するようワークスペースが更新される。
+
+## C# スニペット
+
+C# ファイルで次の入力候補を選ぶと宣言を挿入できる。挿入後は Tab で入力欄を移動する。公開プロパティは `using Nexus.Managed;` を使う。
+
+| 入力 | 挿入する宣言 |
+|---|---|
+| `nxprop` | 自動実装プロパティ |
+| `nxpropi` | 初期値付きの自動実装プロパティ |
+| `nxexpose` | プロパティ名を保存IDと表示名に使う公開プロパティ |
+| `nxexposeid` | 指定した保存IDを表示名にも使う公開プロパティ |
+| `nxexposelabel` | 保存IDと表示名を個別に指定する公開プロパティ |
+| `nxserialize` | 初期値付きの保存対象 private フィールド |
+| `nxrange` | Details でスライダーとして編集する公開プロパティ |
+| `nxupdate` | `ScriptBehaviour.OnUpdate` のオーバーライド |
 
 ## コンパイル失敗箇所
 

@@ -36,6 +36,14 @@ namespace NexusEngine {
         }
         return Synchronize(deltaTime, false, true);
     }
+    Result<void> ScriptSystem::RefreshProperties() {
+        if(!bridge_ || !scene_ || !level_ || level_->GetScene() != scene_ ||
+            thread_ != std::this_thread::get_id() || level_->GetSystemScheduler().IsExecuting()) {
+            return std::unexpected(Error(ErrorCategory::Scene, 234, "Script property refresh requires an idle matching World."));
+        }
+        // Bootstrapは既存instanceだけを同期するため、lifecycle用の全Entity snapshotは不要。
+        return bridge_->Tick({}, 0, false, false, true);
+    }
     Result<void> ScriptSystem::Synchronize(float deltaTime, bool initializeOnly, bool fixedOnly) {
 		if(!bridge_ || !scene_) return {};
 		if(thread_ != std::this_thread::get_id()) return std::unexpected(Error(ErrorCategory::Scene, 234, "Script synchronization requires its owner thread."));

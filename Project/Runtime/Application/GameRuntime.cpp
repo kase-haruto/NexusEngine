@@ -17,6 +17,13 @@ GameRuntime::~GameRuntime() {
     if(nativePatchPrepared_ && nativeModule_) { nativeModule_->AbandonPatch(); nativePatchPrepared_ = false; }
     Stop();
 }
+Result<void> GameRuntime::RefreshScriptProperties() {
+    if(!OnOwnerThread() || updating_ || starting_ || stopping_ || nativePatchPrepared_ ||
+        nativePatchFailed_ || !csharpRuntime_ || IsCSharpSuspended()) {
+        return std::unexpected(Error(ErrorCategory::Framework, 233, "Managed property synchronization is unavailable."));
+    }
+    return csharpRuntime_->RefreshProperties();
+}
 bool GameRuntime::IsCSharpSuspended() const noexcept { return csharpRuntime_ && csharpRuntime_->IsSuspended(); }
 ManagedReloadState GameRuntime::CSharpReloadState() const noexcept { return csharpRuntime_ ? csharpRuntime_->ReloadState() : ManagedReloadState::Idle; }
 ////////////////////////////

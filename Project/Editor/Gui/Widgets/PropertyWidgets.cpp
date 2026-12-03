@@ -132,6 +132,16 @@ ItemResult PropertyInt(const ItemOptions& options, int& value, float speed) {
 ItemResult PropertyFloat(const ItemOptions& options, float& value, float speed) {
     return DrawProperty(options, [&](const char* label) { return ImGui::DragFloat(label, &value, speed); });
 }
+ItemResult PropertyRange(const ItemOptions& options, int& value, int min, int max) {
+    return DrawProperty(options, [&](const char* label) {
+        return ImGui::SliderInt(label, &value, min, max, "%d", ImGuiSliderFlags_AlwaysClamp);
+    });
+}
+ItemResult PropertyRange(const ItemOptions& options, float& value, float min, float max) {
+    return DrawProperty(options, [&](const char* label) {
+        return ImGui::SliderFloat(label, &value, min, max, "%.3f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoRoundToFormat);
+    });
+}
 ItemResult PropertyText(const ItemOptions& options, std::string& value, size_t maxBytes) {
     if(value.size() >= static_cast<size_t>(INT_MAX - 1) || maxBytes >= static_cast<size_t>(INT_MAX - 1)) return {};
     return DrawProperty(options, [&](const char* label) {

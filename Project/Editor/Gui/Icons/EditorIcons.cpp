@@ -23,6 +23,10 @@ const EditorIconDefinition definitions[] = {
                                             {"edit.cut", "edit.cut.png", "", ""},
                                             {"edit.paste", "edit.paste.png", "", ""},
                                             {"window.reset", "window.reset.png", "", ""},
+                                            {"runtime.play", "runtime.play.png", "", "asset_animation"},
+                                            {"runtime.pause", "runtime.pause.png", "", "dirty"},
+                                            {"runtime.changes", "runtime.changes.png", "", "view_list"},
+                                            {"runtime.reset", "runtime.reset.png", "", "window.reset"},
                                             {"workspace.General", "workspace.General.png", "", ""},
                                             {"workspace.Lighting", "workspace.Lighting.png", "", ""},
                                             {"workspace.Animation", "workspace.Animation.png", "", ""},
@@ -156,7 +160,10 @@ const char *Symbol(std::string_view id) {
     if (id == "source_csharp") {
         return "C#";
     }
-    if (id == "asset_animation") {
+    if(id == "runtime.pause") {
+        return "||";
+    }
+    if (id == "asset_animation" || id == "runtime.play") {
         return ">";
     }
     if (id == "asset_audio") {

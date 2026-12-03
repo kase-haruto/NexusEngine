@@ -64,6 +64,7 @@
     <ClCompile Include="..\Runtime\Input\InputConfiguration.cpp" />
     <ClCompile Include="..\Runtime\Input\InputAssets.cpp" />
     <ClCompile Include="..\Runtime\Level\LevelSerializer.cpp" />
+    <ClCompile Include="..\Runtime\Level\Prefab.cpp" />
     <ClCompile Include="..\Runtime\Rendering\RenderSceneExtractor.cpp" />
   </ItemGroup>
   <Import Project="..\Reflection.props" />
@@ -105,6 +106,7 @@
   <ItemGroup><ClCompile Include="..\Editor\Gui\ViewportTools.cpp" /></ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\Editor\Core\EditorWorkspace.cpp" />
+    <ClCompile Include="..\Editor\Gui\Panels\RuntimeChangesView.cpp" />
     <ClCompile Include="..\Editor\Services\AssetCatalog.cpp" />
     <ClCompile Include="..\Platform\FileSystem\DirectoryChangeWatcher.cpp" />
     <ClCompile Include="..\Editor\Services\ContentLibrary.cpp" />

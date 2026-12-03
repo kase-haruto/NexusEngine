@@ -27,7 +27,7 @@ ContentItemRegistry::ContentItemRegistry() {
     Register({"Header", "asset.header", "source_header", {".h", ".hpp", ".hxx"}, ContentPreview::None, true});
     Register({"CSharp", "asset.csharp", "source_csharp", {".cs"}, ContentPreview::None, true});
     for (auto &type : types_) {
-        type.moveAcrossFolders = type.id == "Texture" || type.id == "Audio" || type.id == "Curve" || type.id == "InputAction" || type.id == "InputContext";
+        type.moveAcrossFolders = type.id == "Prefab" || type.id == "Texture" || type.id == "Audio" || type.id == "Curve" || type.id == "InputAction" || type.id == "InputContext";
     }
 }
 bool ContentItemRegistry::Register(ContentItemType type) {

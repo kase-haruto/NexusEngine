@@ -483,6 +483,12 @@ void AnimationRuntime::CollectEvents(Entity entity, const std::vector<AnimationP
     }
 }
 Result<void> AnimationRuntime::Update(Scene& scene, float deltaTime, const ReflectionRegistration& reflection) {
+    return Evaluate(scene, deltaTime, reflection, false);
+}
+Result<void> AnimationRuntime::RefreshPose(Scene& scene, const ReflectionRegistration& reflection) {
+    return Evaluate(scene, 0, reflection, true);
+}
+Result<void> AnimationRuntime::Evaluate(Scene& scene, float deltaTime, const ReflectionRegistration& reflection, bool poseOnly) {
     if(scene_ != &scene) {
         properties_.Reset();
         scene_ = &scene;
@@ -496,8 +502,10 @@ Result<void> AnimationRuntime::Update(Scene& scene, float deltaTime, const Refle
     }
     InitializeTypes(reflection);
     RestoreProperties();
-    events_.clear();
-    ++eventRevision_;
+    if(!poseOnly) {
+        events_.clear();
+        ++eventRevision_;
+    }
     std::vector<Entity> animators, timelines, players;
     scene.ForEach<KeyframeAnimationComponent>([](Entity, auto& component) {
         component.timelineDriven = false;
@@ -539,7 +547,9 @@ Result<void> AnimationRuntime::Update(Scene& scene, float deltaTime, const Refle
         if(!applied) {
             return applied;
         }
-        CollectEvents(entity, player.samples, eventDelta);
+        if(!poseOnly) {
+            CollectEvents(entity, player.samples, eventDelta);
+        }
     }
     // 新componentはlegacyより後に評価する。競合はbinding側の診断に残す。
     const auto control = [&](auto& component, AnimationClipKind expected) {
@@ -619,7 +629,7 @@ Result<void> AnimationRuntime::Update(Scene& scene, float deltaTime, const Refle
             const auto* skeletal = entity.GetComponent<SkeletalAnimationComponent>();
             const bool reverse = end < begin;
             const bool allowReverse = (keyframe && keyframe->reverseEvents) || (skeletal && skeletal->reverseEvents);
-            if(end == begin || clip.duration <= 0 || (reverse && !allowReverse)) {
+            if(poseOnly || end == begin || clip.duration <= 0 || (reverse && !allowReverse)) {
                 return;
             }
             for(size_t index = 0; index < clip.events.size(); ++index) {
@@ -666,6 +676,10 @@ Result<void> AnimationRuntime::Update(Scene& scene, float deltaTime, const Refle
             properties_.Warn(applied.error().GetMessageText());
         }
     });
+    // 手動の再評価からRoot Motion・イベント通知を重ねて発行しない。
+    if(poseOnly) {
+        return {};
+    }
     ApplyRootMotion(scene);
     // callbackからSceneへ変更する場合も、storage反復と姿勢評価が終了してから通知する。
     if(handler_) {

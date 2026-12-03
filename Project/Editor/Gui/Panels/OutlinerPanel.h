@@ -46,6 +46,7 @@ namespace NexusEngine {
 				std::string icon, label, type; //< 登録情報の値だけを保持し、Moduleの参照を残さない
 			};
 			std::vector<Component> components;
+            bool prefab = false; //< Prefab instance所属を示す
 		};
 		struct Visible { size_t row, depth; };
 		void Rebuild(Level& level, const TypeRegistry& types);

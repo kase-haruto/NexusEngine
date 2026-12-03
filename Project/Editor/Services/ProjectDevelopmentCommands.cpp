@@ -1,6 +1,7 @@
 #include "ProjectDevelopmentCommands.h"
 #include "Editor/Services/SourceFileActions.h"
 #include "Editor/Core/EditorWorkspace.h"
+#include "Foundation/Logging/Logger.h"
 #include "Runtime/Project/ProjectService.h"
 #include "Runtime/Project/ProjectJson.h"
 #include "Platform/FileSystem/AtomicFile.h"
@@ -29,19 +30,28 @@ struct ProjectDevelopmentJob {
     EngineInstallation engine; //< 選択済みEngine。Registryからの自動fallbackは行わない
     ProjectBuildOptions options; //< 通常・Native patchの成果物を区別する
     std::string status = "Idle"; //< UI threadが表示する結果文字列
+    bool build = false; //< 最後に開始したJobがビルドかどうか。実行中かはfutureで判定する
     SourceCreationService* sourceCreation = nullptr; //< Workspace所有。結果配送はUI threadで行う
     std::filesystem::path pendingSource;
     SourceCreationTarget pendingTarget;
     std::string pendingType;
     std::filesystem::path log; //< 子processごとに新規作成するログ
     ~ProjectDevelopmentJob() { cancel.request_stop(); if(future.valid()) future.wait(); }
+    /** \brief ビルド結果はOutput Logへ送り、パネルのレイアウトやフォーカスへ影響させない。 */
+    void ReportResult(EditorWorkspace& workspace, const Result<void>& result) const {
+        if (!build) {
+            workspace.Report(result);
+        } else if (result) {
+            NEXUS_LOG_SUCCESS("ProjectBuild", "Build succeeded. Save and reopen the editor to load new Behaviour types. Log: " + ProjectJson::Utf8(log));
+        } else {
+            NEXUS_LOG_ERROR("ProjectBuild", "Build failed: " + result.error().GetMessageText());
+        }
+    }
     /** \brief 完了を所有Threadで回収する。futureの例外も既存Consoleへ値として通知する */
     void Poll(EditorWorkspace& workspace) {
         if(future.valid() && future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-            bool buildSucceeded = false;
             try {
                 auto result = future.get();
-                buildSucceeded = result.has_value();
                 if(sourceCreation && !pendingSource.empty()) {
                     if(result) {
                         if(!pendingTarget.entities.empty() &&
@@ -55,29 +65,26 @@ struct ProjectDevelopmentJob {
                     }
                     pendingSource.clear();
                 }
-                workspace.Report(result);
+                ReportResult(workspace, result);
                 status = result ? "Completed. Build and restart after changing Modules." : result.error().GetMessageText();
-            } catch(const std::exception& exception) { status = exception.what(); workspace.Report(std::unexpected(Error(ErrorCategory::Framework, 246, status))); }
-              catch(...) { status = "Unknown project operation failure."; workspace.Report(std::unexpected(Error(ErrorCategory::Framework, 246, status))); }
+            } catch (const std::exception& exception) {
+                status = exception.what();
+                ReportResult(workspace, std::unexpected(Error(ErrorCategory::Framework, 246, status)));
+            } catch (...) {
+                status = "Unknown project operation failure.";
+                ReportResult(workspace, std::unexpected(Error(ErrorCategory::Framework, 246, status)));
+            }
             // future自体の例外でもBrowserへ失敗を配送し、要求を次jobへ持ち越さない。
             if(sourceCreation && !pendingSource.empty()) {
                 sourceCreation->Complete(std::unexpected(Error(ErrorCategory::Framework, 246, status)));
                 pendingSource.clear();
-            }
-            if (sourceCreation && sourceCreation->GetBuildState() == SourceCreationService::BuildState::Building) {
-                sourceCreation->SetBuildState(buildSucceeded ? SourceCreationService::BuildState::Succeeded
-                                                              : SourceCreationService::BuildState::Failed,
-                                              buildSucceeded ? std::string{} : status);
             }
         }
     }
     /** \brief 描画上の無効化に加えて実行直前にも競合を確認する。Worldはworkerへ渡さない */
     void Start(EditorWorkspace& workspace, std::string action, std::vector<std::wstring> arguments = {}, std::vector<std::wstring> setup = {}) {
         if(future.valid() || workspace.Session().IsPlaying() || workspace.Commands().IsChecked("project.runStandalone") || workspace.IsProjectOperationActive()) return;
-        const bool build = action == "Build" || action == "Rebuild" || action == "RebuildScripts";
-        if (build && sourceCreation) {
-            sourceCreation->SetBuildState(SourceCreationService::BuildState::Building);
-        }
+        build = action == "Build" || action == "Rebuild" || action == "RebuildScripts";
         try {
             auto id = CreateUuid();
             if (!id) {
@@ -133,10 +140,12 @@ struct ProjectDevelopmentJob {
             } catch(const std::exception& exception) { return std::unexpected(Error(ErrorCategory::Framework, 246, exception.what())); }
               catch(...) { return std::unexpected(Error(ErrorCategory::Framework, 246, "Unknown project operation failure.")); }
             });
-        } catch(const std::exception& exception) { status = exception.what(); workspace.Report(std::unexpected(Error(ErrorCategory::Framework, 246, status))); }
-          catch(...) { status = "Cannot start project operation."; workspace.Report(std::unexpected(Error(ErrorCategory::Framework, 246, status))); }
-        if (build && sourceCreation && !future.valid()) {
-            sourceCreation->SetBuildState(SourceCreationService::BuildState::Failed, status);
+        } catch (const std::exception& exception) {
+            status = exception.what();
+            ReportResult(workspace, std::unexpected(Error(ErrorCategory::Framework, 246, status)));
+        } catch (...) {
+            status = "Cannot start project operation.";
+            ReportResult(workspace, std::unexpected(Error(ErrorCategory::Framework, 246, status)));
         }
     }
 };
@@ -162,8 +171,13 @@ public:
             ImGui::TextWrapped("%s (%s) %s", item.id.c_str(), item.language == ProjectModuleLanguage::Cpp ? "C++" : "C#", item.path.c_str());
             for(const auto& dependency : item.dependencies) ImGui::TextDisabled("  requires %s", dependency.c_str());
         }
-        ImGui::Separator(); ImGui::TextWrapped("%s", job_->status.c_str());
-        if(!job_->log.empty()) ImGui::TextWrapped("Log: %s", ProjectJson::Utf8(job_->log).c_str());
+        ImGui::Separator();
+        if (!job_->build) {
+            ImGui::TextWrapped("%s", job_->status.c_str());
+            if (!job_->log.empty()) {
+                ImGui::TextWrapped("Log: %s", ProjectJson::Utf8(job_->log).c_str());
+            }
+        }
         const bool disabled = context.session.IsPlaying() || context.commands.IsChecked("project.runStandalone") || workspace_.IsProjectOperationActive(); ImGui::BeginDisabled(disabled);
         int profile = job_->options.profile == ProjectBuildProfile::NativeLivePatch ? 1 : 0;
         if(ImGui::Combo("Build profile", &profile, "Standard\0Native Live++\0")) job_->options.profile = profile ? ProjectBuildProfile::NativeLivePatch : ProjectBuildProfile::Standard;
@@ -239,14 +253,16 @@ void RegisterProjectDevelopmentCommands(EditorWorkspace& workspace, std::shared_
     // Panelを開く操作は許可したまま、Job寿命だけを他の開始条件へ公開する。
     development.isChecked = [job] { return job->future.valid(); };
     workspace.Commands().Register("project.development", std::move(development));
-    workspace.Commands().Register("project.build", {
+    EditorCommandRegistry::Command build{
         [job, &workspace] {
             job->Start(workspace, "Build");
         },
         [&workspace] {
             return !workspace.Session().IsPlaying() && !workspace.IsProjectOperationActive() &&
                    !workspace.Commands().IsChecked("project.runStandalone");
-        }});
+        }};
+    build.isChecked = [job] { return job->build && job->future.valid(); };
+    workspace.Commands().Register("project.build", std::move(build));
     workspace.Commands().Register("project.buildGeneratedScript", {
         [job, &workspace] { job->Start(workspace, "Build"); },
         [&workspace] { return workspace.SourceCreation().CanCreate(); }

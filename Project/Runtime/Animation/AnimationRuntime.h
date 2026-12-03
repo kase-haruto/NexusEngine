@@ -31,6 +31,8 @@ public:
     void OverrideController(const std::string& reference, const AnimatorDocument& controller);
     void OverrideTimeline(const std::string& reference, const TimelineDocument& timeline);
     Result<void> Update(Scene& scene, float deltaTime, const ReflectionRegistration& reflection);
+    /** \brief 再生時間とイベントを進めず、現在の設定から姿勢を更新する。 */
+    Result<void> RefreshPose(Scene& scene, const ReflectionRegistration& reflection);
     Result<void> Sample(Scene& scene, Entity entity, const std::vector<AnimationPoseSample>& samples,
         const ReflectionRegistration& reflection);
     const std::vector<Event>& Events() const noexcept;
@@ -47,6 +49,7 @@ public:
     const std::vector<std::string>& Diagnostics() const noexcept;
     Result<std::vector<std::string>> SkeletonJoints(const std::string& model);
 private:
+    Result<void> Evaluate(Scene& scene, float deltaTime, const ReflectionRegistration& reflection, bool poseOnly);
     Result<void> EvaluateAnimator(Entity entity, AnimatorComponent& animator, float deltaTime);
     Result<void> EvaluateTimeline(Entity entity, TimelinePlayerComponent& timeline, float deltaTime);
     std::vector<AnimationPoseSample> StateSamples(const AnimatorState& state, float time,

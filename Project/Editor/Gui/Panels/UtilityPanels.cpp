@@ -512,6 +512,15 @@ namespace NexusEngine {
 	void ViewportPanel::Draw(const EditorContext& context) {
 		static constexpr const char* states[] = {"runtime.disconnected", "runtime.starting", "runtime.connected", "runtime.running", "runtime.paused", "runtime.stopping", "runtime.error"};
 		auto						 state	  = static_cast<size_t>(session_.State());
+        if(context.session.IsEditingPrefab()) {
+            const auto path = context.session.GetLevelDocument()->GetFilePath();
+            ImGui::Text("%s — %s", context.text.Text("prefab.mode").c_str(), AssetCatalog::Utf8(path->stem()).c_str());
+            ImGui::SameLine();
+            if(ImGui::Button(context.text.Text("prefab.close").c_str())) {
+                context.commands.Execute("prefab.close");
+                return;
+            }
+        }
 		// ローカルViewportの操作は画像上のオプションから行う。
 		if(!session_.IsLocalPreview()) {
 			ImGui::TextUnformatted(context.text.Text(states[state < 7 ? state : 6]).c_str());
@@ -537,6 +546,7 @@ namespace NexusEngine {
                                                          : ContentDragPayload::Legacy(
                                                                payload->Data, static_cast<size_t>(payload->DataSize));
                                 std::vector<std::pair<std::string, std::string>> models;
+                                std::vector<std::string> prefabs;
                                 bool valid = files.has_value();
                                 if (files) {
                                     for (const auto &file : *files) {
@@ -545,8 +555,8 @@ namespace NexusEngine {
                                             AssetCatalog::Utf8(file.lexically_relative(context.content->Root())));
                                         std::error_code error;
                                         if (!checked || !std::filesystem::is_regular_file(*checked, error) ||
-                                            context.content->Types().Classify(file, false).preview !=
-                                                ContentPreview::Model) {
+                                            (file.extension() != ".nxprefab" && context.content->Types().Classify(file, false).preview !=
+                                                ContentPreview::Model)) {
                                             valid = false;
                                             break;
                                         }
@@ -555,16 +565,21 @@ namespace NexusEngine {
                                             valid = false;
                                             break;
                                         }
-                                        models.emplace_back(AssetCatalog::Utf8(file.stem()), *reference);
+                                        if(file.extension() == ".nxprefab") {
+                                            prefabs.push_back(*reference);
+                                        } else {
+                                            models.emplace_back(AssetCatalog::Utf8(file.stem()), *reference);
+                                        }
                                     }
                                 }
-                                if (valid && context.sceneEdits.CreateModels(models)) {
+                                if (valid && (prefabs.empty() ? context.sceneEdits.CreateModels(models) :
+                                    models.empty() && context.sceneEdits.PlacePrefabs(prefabs, {}, true))) {
                                     if (context.browser) {
                                         context.browser->ClearSelection();
                                     }
                                 } else {
                                     NEXUS_LOG_WARNING("ContentBrowser",
-                                                      "Drop project model files into the viewport. Import "
+                                                      "Drop project models or prefabs into the viewport. Import "
                                                       "Engine/Plugin content into the project first.");
                                 }
                             }

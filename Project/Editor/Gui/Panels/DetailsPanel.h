@@ -1,5 +1,6 @@
 #pragma once
 #include "IEditorPanel.h"
+#include <filesystem>
 #include "Editor/Gui/ComponentBrowser/AddComponentWindow.h"
 #include "Editor/Gui/Properties/PropertyCategoryView.h"
 
@@ -33,6 +34,9 @@ namespace NexusEngine {
         bool showScriptCreation_ = false;
         std::string scriptSearch_; //< Script pickerの表示検索。型やManaged objectは保持しない
         std::string propertySearch_;
+        std::string prefabAsset_; //< 最後に解決したAsset UUID
+        std::filesystem::path prefabRoot_, prefabFile_; //< Content Rootと解決済みファイルの値
+        size_t prefabRevision_ = 0; //< Content Catalog変更時にキャッシュを破棄する
 	};
 
 } // namespace NexusEngine

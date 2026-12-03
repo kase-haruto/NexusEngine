@@ -46,8 +46,32 @@ internal sealed class ScriptMetadata
             var properties = new JsonArray();
             try {
                 foreach (var property in type.Properties)
-                    properties.Add(new JsonObject { ["id"] = property.Id, ["label"] = property.Label, ["aliases"] = Names(property.Aliases),
-                        ["kind"] = property.Kind, ["default"] = property.Read(instance) });
+                {
+                    var entry = new JsonObject { ["id"] = property.Id, ["label"] = property.Label, ["aliases"] = Names(property.Aliases),
+                        ["kind"] = property.Kind, ["default"] = property.Read(instance) };
+                    if (Attribute.IsDefined(property.Info, typeof(HideInInspector), true)) entry["hidden"] = true;
+                    if (Attribute.IsDefined(property.Info, typeof(ReadOnlyInInspectorAttribute), true)) entry["readOnly"] = true;
+                    if (Attribute.GetCustomAttribute(property.Info, typeof(TooltipAttribute), true) is TooltipAttribute tooltip)
+                        entry["tooltip"] = tooltip.Tooltip;
+                    if (Attribute.GetCustomAttribute(property.Info, typeof(HeaderAttribute), true) is HeaderAttribute header)
+                        entry["header"] = header.Header;
+                    if (Attribute.GetCustomAttribute(property.Info, typeof(SpaceAttribute), true) is SpaceAttribute space)
+                    {
+                        if (!(space.Height >= 0 && space.Height <= 512)) throw new InvalidOperationException("Invalid Inspector spacing.");
+                        entry["space"] = space.Height;
+                    }
+                    if (Attribute.GetCustomAttribute(property.Info, typeof(RangeAttribute), true) is RangeAttribute range)
+                    {
+                        double min = property.Kind == "Int" ? Math.Ceiling(range.Min) : range.Min;
+                        double max = property.Kind == "Int" ? Math.Floor(range.Max) : range.Max;
+                        if (!(min < max) ||
+                            (property.Kind == "Int" ? min < int.MinValue / 2 || max > int.MaxValue / 2 :
+                             property.Kind != "Float" || min < -float.MaxValue / 2 || max > float.MaxValue / 2))
+                            throw new InvalidOperationException($"Invalid Inspector range: {property.Id}");
+                        entry["range"] = new JsonArray(min, max);
+                    }
+                    properties.Add(entry);
+                }
             }
             finally { try { instance.BeginStop(); } finally { instance.Unbind(); } }
             var metadata = new JsonObject { ["id"] = type.Id, ["fullName"] = type.Type.FullName, ["version"] = type.Version,
@@ -170,29 +194,63 @@ internal sealed class ScriptTypeMetadata
             var exposed = Attribute.GetCustomAttribute(info, typeof(ExposeAttribute), true) as ExposeAttribute;
             if (exposed == null) continue;
             var property = new ScriptPropertyMetadata(info, exposed);
-            foreach (var name in new[] { property.Id }.Concat(property.Aliases)) if (!names.Add(name)) throw new InvalidOperationException($"Duplicate Property ID / alias: {name}");
-            Properties.Add(property);
+            Register(property);
+        }
+        // 基底クラスのprivateフィールドも宣言元から探索する。
+        for (var owner = type; owner != null && owner != typeof(ScriptBehaviour); owner = owner.BaseType)
+        {
+            foreach (var field in owner.GetFields(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static |
+                                                   BindingFlags.Public | BindingFlags.NonPublic).OrderBy(f => f.MetadataToken))
+            {
+                if (field.IsDefined(typeof(SerializeField), false))
+                    Register(new ScriptPropertyMetadata(field));
+            }
         }
         if (Properties.Count > 256) throw new InvalidOperationException("Too many exposed properties.");
+
+        void Register(ScriptPropertyMetadata property)
+        {
+            foreach (var name in new[] { property.Id }.Concat(property.Aliases))
+                if (!names.Add(name)) throw new InvalidOperationException($"Duplicate Property ID / alias: {name}");
+            Properties.Add(property);
+        }
     }
     /// <summary>Bind / OnCreateより前に保存値を適用し、未知値・旧kindを残す。</summary>
     internal void Restore(object instance, string text)
     {
+        RestoreChanged(instance, text, null);
+    }
+
+    /// <summary>実行中は最後に通知したsnapshotとの差分だけを反映する。</summary>
+    internal void RestoreChanged(object instance, string text, string? previous)
+    {
         var types = (JsonObject)ScriptMetadata.State(text)["types"]!;
         EnsureCompatible(types);
+        var oldTypes = previous == null ? null : (JsonObject)ScriptMetadata.State(previous)["types"]!;
         foreach (var property in Properties)
         {
-            // 新IDを優先する。同じIDの型が変わった場合、旧kindは保持して既定値を使用する。
-            JsonNode? saved = null; var found = false;
-            foreach (var name in Names)
-            {
-                if (types[name]?["values"] is not JsonObject values) continue;
-                foreach (var key in new[] { property.Id }.Concat(property.Aliases))
-                    if (values[key] is JsonObject kinds && kinds.TryGetPropertyValue(property.Kind, out saved)) { found = true; break; }
-                if (found) break;
-            }
-            if (found) property.Info.SetValue(instance, property.Convert(saved ?? throw new InvalidOperationException("Null exposed value.")));
+            var saved = FindValue(types, property);
+            if (saved == null)
+                continue;
+            if (oldTypes != null && saved.ToJsonString() == FindValue(oldTypes, property)?.ToJsonString())
+                continue;
+            property.Restore(instance, saved);
         }
+    }
+    // 正規IDを優先し、異なるkindの旧値は現在のsetterへ渡さない。
+    private JsonNode? FindValue(JsonObject types, ScriptPropertyMetadata property)
+    {
+        foreach (var name in Names)
+        {
+            if (types[name]?["values"] is not JsonObject values)
+                continue;
+            foreach (var key in new[] { property.Id }.Concat(property.Aliases))
+            {
+                if (values[key] is JsonObject kinds && kinds.TryGetPropertyValue(property.Kind, out var saved))
+                    return saved ?? throw new InvalidOperationException("Null exposed value.");
+            }
+        }
+        return null;
     }
     /// <summary>既知IDとAliasを全て確認し、古いコードで新しい保存契約を暗黙にdowngradeしない。</summary>
     private void EnsureCompatible(JsonObject types)
@@ -225,32 +283,58 @@ internal sealed class ScriptTypeMetadata
  *---------------------------------------------------------------------------------------*/
 internal sealed class ScriptPropertyMetadata
 {
-    internal readonly PropertyInfo Info; //< CLR内だけで使用するaccessor参照
+    internal readonly MemberInfo Info; //< CLR内だけで使用するaccessor参照
     internal readonly string Id, Label, Kind; //< メンバ名とは独立した永続・表示契約
     internal readonly string[] Aliases; //< 旧Property IDの探索順序
     /// <summary>accessor・index・init制約と対応型を検証する。</summary>
     internal ScriptPropertyMetadata(PropertyInfo info, ExposeAttribute exposed)
+        : this(info, info.PropertyType, exposed)
     {
-        Info = info; Id = ScriptMetadata.Id(exposed.Id ?? info.Name); Label = ScriptMetadata.Id(exposed.Label ?? info.Name);
-        if(Id == "@enabled") throw new InvalidOperationException("The Script Property ID @enabled is reserved for attachment state.");
-        Aliases = exposed.Aliases.Select(ScriptMetadata.Id).ToArray();
-        if (Aliases.Length > 256) throw new InvalidOperationException("Too many Property aliases.");
         if (info.GetIndexParameters().Length != 0 || info.GetMethod is not { IsPublic: true, IsStatic: false } ||
             info.SetMethod is not { IsPublic: true, IsStatic: false } || info.SetMethod.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(System.Runtime.CompilerServices.IsExternalInit)))
             throw new InvalidOperationException($"Expose requires a public instance get/set property: {info.Name}");
-        var t = info.PropertyType;
+    }
+
+    internal ScriptPropertyMetadata(FieldInfo info) : this(info, info.FieldType, null)
+    {
+        if (info.IsStatic || info.IsInitOnly || info.IsDefined(typeof(NonSerializedAttribute), false))
+            throw new InvalidOperationException($"SerializeField requires a writable instance field: {info.Name}");
+    }
+
+    private ScriptPropertyMetadata(MemberInfo info, Type t, ExposeAttribute? exposed)
+    {
+        Info = info;
+        Id = ScriptMetadata.Id(exposed?.Id ?? info.Name);
+        var inspectorName = Attribute.GetCustomAttribute(info, typeof(InspectorNameAttribute), true) as InspectorNameAttribute;
+        Label = ScriptMetadata.Id(exposed?.Label ?? inspectorName?.DisplayName ?? Id);
+        if (Id == "@enabled") throw new InvalidOperationException("The Script Property ID @enabled is reserved for attachment state.");
+        var formerNames = Attribute.GetCustomAttributes(info, typeof(FormerlySerializedAsAttribute), true)
+            .Cast<FormerlySerializedAsAttribute>().Select(attribute => attribute.OldName);
+        Aliases = (exposed?.Aliases ?? []).Concat(formerNames).Select(ScriptMetadata.Id).ToArray();
+        if (Aliases.Length > 256) throw new InvalidOperationException("Too many Property aliases.");
         Kind = t == typeof(bool) ? "Bool" : t == typeof(int) ? "Int" : t == typeof(float) ? "Float" : t == typeof(string) ? "String" :
             t == typeof(EntityReference) ? "EntityReference" : t == typeof(ComponentReference) ? "ComponentReference" :
+            t == typeof(PrefabReference) ? "PrefabReference" :
             t == typeof(InputActionReference) ? "InputActionReference" : t == typeof(InputMappingContextReference) ? "InputMappingContextReference" :
             t == typeof(Vector2) ? "Vector2" : t == typeof(Vector3) ? "Vector3" : t == typeof(Vector4) ? "Vector4" : throw new InvalidOperationException($"Unsupported Expose type: {t}");
+    }
+    internal void Restore(object instance, JsonNode node)
+    {
+        var value = Convert(node);
+        if (Info is PropertyInfo property)
+            property.SetValue(instance, value);
+        else
+            ((FieldInfo)Info).SetValue(instance, value);
     }
     /// <summary>getterから値をコピーし、nullや非有限値を保存前に拒否する。</summary>
     internal JsonNode Read(object instance)
     {
-        var value = Info.GetValue(instance) ?? throw new InvalidOperationException($"Null exposed value: {Id}");
+        var raw = Info is PropertyInfo property ? property.GetValue(instance) : ((FieldInfo)Info).GetValue(instance);
+        var value = raw ?? throw new InvalidOperationException($"Null exposed value: {Id}");
         JsonNode node = value switch {
             bool b => JsonValue.Create(b)!, int i => JsonValue.Create(i)!, float f => JsonValue.Create(f)!, string s => JsonValue.Create(s)!,
             EntityReference reference => JsonValue.Create(reference.ToString())!, ComponentReference reference => JsonValue.Create(reference.ToString())!,
+            PrefabReference reference => JsonValue.Create(reference.AssetId ?? "")!,
             InputActionReference reference => JsonValue.Create(reference.Asset)!,
             InputMappingContextReference reference => JsonValue.Create(reference.Asset)!,
             Vector2 v => new JsonArray(v.X, v.Y), Vector3 v => new JsonArray(v.X, v.Y, v.Z), Vector4 v => new JsonArray(v.X, v.Y, v.Z, v.W),
@@ -261,6 +345,7 @@ internal sealed class ScriptPropertyMetadata
     internal object Convert(JsonNode node)
     {
         float Number(JsonNode? item) { var value = item!.GetValue<float>(); if (float.IsNaN(value) || float.IsInfinity(value)) throw new InvalidOperationException("Nonfinite property value."); return value; }
+        if (Kind == "PrefabReference") return PrefabReference.Parse(node.GetValue<string>());
         if (Kind == "InputActionReference") return new InputActionReference(node.GetValue<string>());
         if (Kind == "InputMappingContextReference") return new InputMappingContextReference(node.GetValue<string>());
         if (Kind == "EntityReference") return EntityReference.Parse(node.GetValue<string>());

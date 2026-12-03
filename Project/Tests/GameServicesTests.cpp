@@ -10,6 +10,10 @@
 #include "Public/Nexus/ScriptAttachments.h"
 #include "Runtime/Scene/Components/ScriptComponent.h"
 #include "Runtime/Level/Level.h"
+#include "Runtime/Level/Prefab.h"
+#include "Public/Nexus/GameWorldControl.h"
+#include "Platform/FileSystem/AtomicFile.h"
+#include "Platform/FileSystem/AssetIdentity.h"
 #include "Runtime/Physics/CollisionLayerSettings.h"
 #include "Runtime/Reflection/ComponentReflection.h"
 #include "Runtime/Reflection/TypeRegistry.h"
@@ -42,6 +46,48 @@ NexusGameStatus NEXUS_GAME_CALL Count(void* instance, NexusEntityHandle entity, 
     assert(GameApiBridge::Services().close(state.client) == NEXUS_GAME_FAILED);
     ++state.calls; std::memcpy(output, &state.calls, 4); *length = 4; return NEXUS_GAME_OK;
 }
+/** \brief Managed側の生成要求が共通Runtimeを通り、容量不足時は配置しない。 */
+void PrefabWorldCommand() {
+    const auto uuid = CreateUuid();
+    assert(uuid);
+    const auto project = std::filesystem::temp_directory_path() / ("NexusPrefabInterop-" + *uuid);
+    const auto assets = project / "Assets";
+    std::filesystem::create_directories(assets);
+    Level level;
+    assert(level.SetResourceRoot(project));
+    assert(level.LoadEmpty());
+    auto parent = level.CreateEntity("Parent");
+    const auto path = assets / "Root.nxprefab";
+    assert(PrefabSerializer::Save(path, level, parent));
+    const auto reference = EnsureAssetIdentity(assets, path);
+    assert(reference);
+    GameApiBridge bridge(level);
+    const auto service = GameApiBridge::Services();
+    uint64_t client = 0;
+    assert(service.open(bridge.World(), &client) == NEXUS_GAME_OK);
+    const NexusWorldRequestV1 header{3, static_cast<uint32_t>(reference->size())};
+    const NexusLocalTransform transform{{2, 3, 4}, {0, 0, 0, 1}, {1, 1, 1}};
+    std::vector<uint8_t> bytes(sizeof(header) + reference->size() + sizeof(transform));
+    std::memcpy(bytes.data(), &header, sizeof(header));
+    std::memcpy(bytes.data() + sizeof(header), reference->data(), reference->size());
+    std::memcpy(bytes.data() + sizeof(header) + reference->size(), &transform, sizeof(transform));
+    const NexusEntityHandle target{bridge.World(), parent.GetId().index, parent.GetId().generation};
+    const NexusGameString command{NEXUS_WORLD_CONTROL_COMMAND, sizeof(NEXUS_WORLD_CONTROL_COMMAND) - 1};
+    const NexusGameBytes request{bytes.data(), static_cast<uint32_t>(bytes.size())};
+    uint32_t written = 0;
+    assert(service.invoke(client, command, 1, target, request, nullptr, 0, &written) == NEXUS_GAME_BUFFER_TOO_SMALL);
+    assert(level.GetScene()->GetEntityCount() == 1);
+    NexusEntityHandle result{};
+    assert(service.invoke(client, command, 1, target, request, reinterpret_cast<uint8_t*>(&result),
+        sizeof(result), &written) == NEXUS_GAME_OK);
+    auto entity = level.GetScene()->GetEntity({result.index, result.generation});
+    assert(result.world == bridge.World() && entity.IsAlive());
+    assert(entity.GetComponent<TransformComponent>()->translation.x == 2);
+    assert(entity.GetComponent<HierarchyComponent>()->parent == parent.GetId());
+    assert(service.close(client) == NEXUS_GAME_OK);
+    std::filesystem::remove_all(project);
+}
+
 /** \brief 共通Reflectionへの値操作とバッチの失敗時原子性をCLRなしで検証する */
 void ComponentOperations() {
     Level level; assert(level.LoadEmpty()); GameApiBridge bridge(level);
@@ -857,7 +903,11 @@ void RunPhysicsSystemTests() {
     PhysicsMeshAndContacts();
 }
 
+void RunPrefabWorldCommandTest() {
+    PrefabWorldCommand();
+}
 void RunGameServicesTests() {
+    RunPrefabWorldCommandTest();
     InputConfigurationOperations();
     RunPhysicsSystemTests();
     TimeAndReferenceOperations();

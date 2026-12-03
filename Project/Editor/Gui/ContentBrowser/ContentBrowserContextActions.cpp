@@ -355,17 +355,12 @@ void ContentBrowserPanel::DrawSourceAttachment(const EditorContext &context, con
         ImGui::TextDisabled("%s", context.text.Text("source.attach.noSelection").c_str());
     }
 
-    const auto build = creation_ ? creation_->GetBuildState() : SourceCreationService::BuildState::Idle;
-    const bool busy = build == SourceCreationService::BuildState::Building ||
+    const bool busy = context.commands.IsChecked("project.build") ||
                       context.commands.IsChecked("project.reloadCSharp") ||
                       context.commands.IsChecked("project.reloadCpp");
-    if (busy) {
-        ImGui::TextDisabled("%s", context.text.Text("source.build.running").c_str());
-    } else if (build == SourceCreationService::BuildState::Failed) {
-        ImGui::TextDisabled("%s", context.text.Text("source.build.failed").c_str());
-    } else if (context.session.IsPlaying() || context.commands.IsChecked("project.runStandalone")) {
+    if (context.session.IsPlaying() || context.commands.IsChecked("project.runStandalone")) {
         ImGui::TextDisabled("%s", context.text.Text("source.attach.stopPlay").c_str());
-    } else {
+    } else if (!busy) {
         const auto types = SourceFileActions::TypesFor(sources_->Root(), file, context.types);
         if (types.empty()) {
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetFontSize() * 26);

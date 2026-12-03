@@ -51,7 +51,9 @@ AnimationRigDocument& EditorWorkspace::AnimationRig() noexcept {
     return rigDocument_;
 }
 EditorWorkspace::EditorWorkspace(EditorSession& session)
-    : session_(session), properties_(types_), sceneEdits_(session, properties_), documents_(session, properties_), viewportTools_(session, properties_) {}
+    : session_(session), runtimeProperties_(types_), properties_(types_), sceneEdits_(session, properties_), documents_(session, properties_), viewportTools_(session, properties_) {
+    runtimeProperties_.SetRuntimeRefresh([this] { return session_.RefreshScriptProperties(); });
+}
 AnimationStudioDocument& EditorWorkspace::AnimationStudio() noexcept {
     return animationStudio_;
 }
@@ -307,6 +309,9 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
                         if ((path.extension() == ".json" || path.extension() == ".level") &&
                             path.parent_path() == levels_->Root()) {
                             OpenLevel(path);
+                        } else if (path.extension() == ".nxprefab" && ResolveFileWithinRoot(assets_->Root(),
+                                   AssetCatalog::Utf8(path.lexically_relative(assets_->Root())))) {
+                            pendingPrefab_ = path;
                         } else if (path.extension() == ".nxanim" || path.extension() == ".nxcontroller" ||
                                    path.extension() == ".nxtimeline") {
                             animationStudio_.pendingOpen = path;
@@ -393,9 +398,13 @@ void EditorWorkspace::SynchronizeDocument() {
     previousSelection_ = {}; revision_ = properties_.Revision();
 }
 void EditorWorkspace::OpenLevel(const std::filesystem::path& path) {
+    if(path.extension() == ".nxprefab" && !session_.IsEditingPrefab()) {
+        const auto* document = session_.GetLevelDocument();
+        returnFromPrefab_ = document ? document->GetFilePath() : std::nullopt;
+    }
     documents_.Request(EditorDocumentService::Action::Open, path);
     SynchronizeDocument(); ReportDocumentError();
-    if(auto* document = session_.GetLevelDocument(); document && document->GetFilePath() == path) RememberLevel(path);
+    if(auto* document = session_.GetLevelDocument(); document && document->GetFilePath() == path && !session_.IsEditingPrefab()) RememberLevel(path);
 }
 void EditorWorkspace::RememberLevel(const std::filesystem::path& path) {
     // 保存・作成を通知したときだけ候補を無効化する。Level一覧の定期走査は行わない。
@@ -440,7 +449,12 @@ void EditorWorkspace::RequestExit() {
     }
     curveExitApproved_ = false;
     rigExitApproved_ = false;
-    session_.StopPlay(); documents_.Request(EditorDocumentService::Action::Exit);
+    if(session_.IsPlaying()) {
+        exitAfterPlay_ = true;
+        RequestPlayStop();
+    } else {
+        documents_.Request(EditorDocumentService::Action::Exit);
+    }
 }
 void EditorWorkspace::RegisterToolbar() {
     // 機能の実行処理はRegisterCommandsで登録する。ここでは表示名と配置順だけを接続する。
@@ -472,6 +486,49 @@ void EditorWorkspace::RegisterToolbar() {
     toolbar_.RegisterButton("project.reloadCpp", "Reload C++", "project.reloadCpp", 125);
 
     // ギズモ・視点・表示の操作はViewport内のオプションへ配置する。
+}
+
+void EditorWorkspace::RequestPlayStop() {
+    // Toolbarと終了要求から同じ確認経路を使う。Pauseを先に固定してから一覧を開く。
+    if(confirmPlayStop_) {
+        return;
+    }
+    runtimeProperties_.Commit();
+    if(runtimeProperties_.RuntimeChanges().empty()) {
+        FinishPlayStop();
+        return;
+    }
+    const bool wasPaused = session_.IsPaused();
+    if(!wasPaused && session_.IsPlaying()) {
+        session_.TogglePause();
+    }
+    resumePlayOnCancel_ = !wasPaused && session_.IsPaused();
+    confirmPlayStop_ = true;
+    runtimeProperties_.BindRuntime(session_.GetPlayLevel(), properties_, false);
+}
+
+void EditorWorkspace::FinishPlayStop() {
+    session_.StopPlay();
+    if(auto* level = session_.GetLevel()) {
+        // 実行Worldだけで生成された選択は、編集Worldへ戻る時点で外す。
+        std::vector<PersistentId> restoredSelection;
+        for(const auto id : session_.Selection().All()) {
+            if(level->FindEntity(id).IsAlive()) {
+                restoredSelection.push_back(id);
+            }
+        }
+        if(restoredSelection.size() != session_.Selection().All().size()) {
+            session_.Selection().Replace(restoredSelection);
+        }
+    }
+    runtimeProperties_.ClearRuntimeChanges();
+    confirmPlayStop_ = false;
+    showRuntimeChanges_ = false;
+    runtimeChangeSearch_.clear();
+    if(exitAfterPlay_) {
+        exitAfterPlay_ = false;
+        documents_.Request(EditorDocumentService::Action::Exit);
+    }
 }
 
 void EditorWorkspace::RegisterCommands() {
@@ -538,6 +595,15 @@ void EditorWorkspace::RegisterCommands() {
     }};
     windowMode.isChecked = [this] { return playMode_ == PlayMode::SeparateWindow; };
     commands_.Register("play.mode.window",std::move(windowMode));
+    commands_.Register("prefab.close", {[this] {
+        if(returnFromPrefab_) {
+            OpenLevel(*returnFromPrefab_);
+        } else {
+            documents_.Request(EditorDocumentService::Action::New);
+        }
+    }, [this] {
+        return session_.IsEditingPrefab();
+    }});
     commands_.Register("play.start", {[this, sceneResult] {
         if(playMode_ == PlayMode::SeparateWindow) { commands_.Execute("project.runStandalone"); return; }
         if(commands_.Execute("project.prepareCSharpPlay")) {
@@ -549,14 +615,16 @@ void EditorWorkspace::RegisterCommands() {
             else sceneResult(false);
         }
     }, [this,editing] {
-        return editing() && !IsProjectOperationActive() && !commands_.IsChecked("project.runStandalone") &&
+        return editing() && !session_.IsEditingPrefab() && !IsProjectOperationActive() && !commands_.IsChecked("project.runStandalone") &&
             (playMode_ == PlayMode::Editor || commands_.CanExecute("project.runStandalone"));
     }});
-    EditorCommandRegistry::Command pause{[this] { session_.TogglePause(); },[this] { return session_.IsPlaying() && !session_.IsCSharpSuspended(); }};
+    EditorCommandRegistry::Command pause{[this] { session_.TogglePause(); },[this] { return session_.IsPlaying() && !confirmPlayStop_ && !session_.IsCSharpSuspended(); }};
     pause.isChecked = [this] { return session_.IsPaused(); };
     commands_.Register("play.pause",std::move(pause));
     commands_.Register("play.stop", {[this] {
-        if(session_.IsPlaying()) session_.StopPlay();
+        if(session_.IsPlaying()) {
+            RequestPlayStop();
+        }
         else if(!commands_.Execute("project.cancelCSharpPlay")) {
             commands_.Execute("project.stopStandalone");
         }
@@ -564,6 +632,7 @@ void EditorWorkspace::RegisterCommands() {
         return session_.IsPlaying() || commands_.CanExecute("project.cancelCSharpPlay") ||
             commands_.CanExecute("project.stopStandalone");
     }});
+    commands_.Register("runtimeEdit.open", {[this] { showRuntimeChanges_ = true; }, {}});
     commands_.Register("edit.preferences", {[this] { panels_.Open("Preferences"); }, {}});
     commands_.Register("focus.details", {[this] { panels_.Open("Details"); ImGui::SetWindowFocus(text_.Label("panel.details", "Details").c_str()); }, {}});
     commands_.Register("window.reset", {[this] { layout_.Reset(); }, {}});
@@ -620,7 +689,14 @@ void EditorWorkspace::DrawFileDialog() {
             if(fileOperation_ == "open") OpenLevel(path);
             else {
                 complete = documents_.Save(path); ReportDocumentError();
-                if(complete) { RememberLevel(path); notifications_.Push(text_.Text("file.saved")); }
+                if(complete) {
+                    if(path.extension() == ".nxprefab") {
+                        assets_->Refresh();
+                    } else {
+                        RememberLevel(path);
+                    }
+                    notifications_.Push(text_.Text("file.saved"));
+                }
             }
             if(complete) { fileOperation_.clear(); ImGui::CloseCurrentPopup(); }
         }
@@ -652,6 +728,18 @@ void EditorWorkspace::Draw(const InputFrame* editorInput) {
                 if(!entry.directory && (entry.path.extension() == ".json" || entry.path.extension() == ".level")) levels.push_back(AssetCatalog::Utf8(entry.path));
             return levels;
         }, activeLevel);
+    if(runtimeEpoch_ != session_.PlayEpoch()) {
+        runtimeProperties_.ClearRuntimeChanges();
+        runtimeEpoch_ = session_.PlayEpoch();
+    }
+    if(session_.IsPlaying()) {
+        runtimeProperties_.BindRuntime(session_.GetPlayLevel(), properties_, !confirmPlayStop_ &&
+            !session_.IsCSharpSuspended() && session_.NativePatchStatus() != NativePatchState::Prepared &&
+            session_.NativePatchStatus() != NativePatchState::StateRestoreError);
+    }
+    if(!session_.IsPlaying() && !runtimeProperties_.RuntimeChanges().empty() && !confirmPlayStop_) {
+        RequestPlayStop();
+    }
     DrawEditorToolbar(text_, commands_, activeLevel.empty() ? text_.Text("file.untitled") : activeLevel,
         documents_.IsDirty(), session_.IsPlaying(), session_.IsPaused(), toolbar_);
 
@@ -670,7 +758,7 @@ void EditorWorkspace::Draw(const InputFrame* editorInput) {
         session_,        session_.Selection(), properties_,   types_,         drawers_,          text_,
         commands_,       sceneEdits_,          &assetEditor_, sources_.get(), &collisionLayers_, assets_.get(),
         &curveDocument_, contentBrowser_.get(), &SourceCreation(), {}, editorInput, &viewport_,
-        animationStudio_.preview && !session_.IsPlaying()};
+        animationStudio_.preview && !session_.IsPlaying(), session_.IsPlaying() ? &runtimeProperties_ : nullptr};
     // Panelを閉じた後にProject履歴へUndoを送り続けないよう、実際のfocusを毎frame確認する。
     collisionLayers_.focused = false;
     viewport_.SetCameraPreviewVisible(false);
@@ -683,6 +771,7 @@ void EditorWorkspace::Draw(const InputFrame* editorInput) {
         contentBrowser_->Poll();
     }
     panels_.Draw(context, session_.IsPlaying() || session_.HasAnimationPreview());
+    DrawRuntimeChanges(context);
     if(pendingInputAsset_) {
         for(auto& entry : panels_.Entries()) {
             if(entry.Id() == "InputConfiguration" && entry.panel) {
@@ -803,6 +892,11 @@ void EditorWorkspace::Draw(const InputFrame* editorInput) {
     if(previousSelection_ != session_.GetSelection()) { properties_.Commit(); previousSelection_ = session_.GetSelection(); }
     if(!ImGui::IsAnyItemActive() && !viewportTools_.IsManipulating()) properties_.Commit();
     if(ImGui::IsKeyPressed(ImGuiKey_Escape) && ImGui::IsAnyItemActive()) properties_.Cancel();
+    if(pendingPrefab_) {
+        auto path = std::move(*pendingPrefab_);
+        pendingPrefab_.reset();
+        OpenLevel(path);
+    }
     DrawUnsavedDialog(); DrawFileDialog(); SynchronizeDocument(); ReportDocumentError();
     const auto& io = ImGui::GetIO();
     if(!io.WantTextInput && !ImGui::IsAnyItemActive() && !viewportTools_.IsManipulating() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))

@@ -13,13 +13,13 @@ namespace NexusEngine {
 namespace {
 bool HasType(const EditorContext& context, const char* id) {
     const auto* type = context.types.Find(id);
-    return type && type->contains(context.session.GetSelectedEntity());
+    return type && type->contains(context.DetailsEntity());
 }
 void DrawType(const EditorContext& context, const char* id, std::initializer_list<std::string_view> excluded = {}) {
     const auto* type = context.types.Find(id);
     if(!type) return;
     if(type->instances) {
-        const auto instances=type->instances(context.session.GetSelectedEntity());
+        const auto instances=type->instances(context.DetailsEntity());
         for(size_t index=0;index<instances.size();++index) {
             const auto slot=instances[index];
             const auto key=std::string(id)+":"+std::to_string(slot.high)+":"+std::to_string(slot.low);
@@ -53,7 +53,7 @@ void DrawType(const EditorContext& context, const char* id, std::initializer_lis
 }
 // 名前は共通ヘッダが担当する。専用カテゴリのない型はReflectionから自動的に拾う。
 bool IsOtherType(const EditorContext& context, const PropertyCategoryRegistry& registry, const std::string& id, const TypeDescriptor& type) {
-    return id != "Name" && type.contains(context.session.GetSelectedEntity()) && !registry.HasCategoryFor(id, context);
+    return id != "Name" && type.contains(context.DetailsEntity()) && !registry.HasCategoryFor(id, context);
 }
 // 専用Icon fontは既存Editorにないため、公開DrawList APIでDPI追従する図形を描く。
 void ObjectIcon(ImDrawList& list, ImVec2 p, float side, ImU32 color) {

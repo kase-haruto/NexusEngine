@@ -174,7 +174,7 @@ public:
 }
 
 /** \brief 共通World・実Hosting・Gameplay・Reloadを実行する統合回帰テスト */
-int main() {
+int main(int argc, char** argv) {
     // Interopの戻り値だけではManaged例外の原因が失われるため、失敗時も直前の共通Logger記録を表示する。
     auto logs = std::make_shared<BufferedLogBuffer>();
     try {
@@ -187,6 +187,31 @@ int main() {
         auto stopper = std::make_unique<StopSink>(); auto* stopObserver = stopper.get();
         Require(Logger::Get().AddSink(std::move(logSink)) && Logger::Get().AddSink(std::move(stopper)), "Cannot observe script lifecycle.");
         struct RemoveSinks { const ILogSink* first; const ILogSink* second; ~RemoveSinks() { static_cast<void>(Logger::Get().RemoveSink(second)); static_cast<void>(Logger::Get().RemoveSink(first)); } } remove{logObserver, stopObserver};
+        if(argc == 2 && std::string_view(argv[1]) == "--runtime-details") {
+            GameRuntime runtime;
+            Require(runtime.SetCSharpRuntime(settings), "Cannot configure managed Details fixture.");
+            Start(runtime, "fixture.reflected");
+            runtime.TogglePause();
+            auto entity = Find(*runtime.GetLevel(), "Scripted");
+            auto* slot = entity.GetComponent<ScriptComponent>();
+            auto state = ProjectJson::Json::parse(slot->propertyState);
+            state["types"]["fixture.reflected"]["values"]["speed"]["Float"] = 12.0f;
+            slot->propertyState = state.dump();
+            // Pause中に値を渡し、再開後のGameplayが同じCLRインスタンスで受け取った値から進む。
+            Require(runtime.RefreshScriptProperties().has_value() && runtime.IsPaused(), "Paused managed property edit failed.");
+            Require(runtime.Update(.25f).has_value(), "Paused update failed.");
+            state = ProjectJson::Json::parse(slot->propertyState);
+            Require(state["types"]["fixture.reflected"]["values"]["speed"]["Float"].get<float>() == 12.0f,
+                "Pause advanced the script.");
+            runtime.TogglePause();
+            Require(runtime.Update(.25f).has_value(), "Cannot resume after managed property edit.");
+            state = ProjectJson::Json::parse(slot->propertyState);
+            Require(state["types"]["fixture.reflected"]["values"]["speed"]["Float"].get<float>() == 12.25f,
+                "Live CLR instance did not receive the edited value.");
+            runtime.Stop();
+            std::cout << "PASS: managed property refresh while paused, followed by gameplay update.\n";
+            return 0;
+        }
         SessionRegistrationLifecycle(settings); logs->Clear(); PreparedReloadCancellation(settings, *logs); logs->Clear();
         CleanupFailureContracts(settings, *logs); logs->Clear();
         ManagedAssemblyBoundaries(settings, root / "ReloadV2/GameScripts.dll", *logs); logs->Clear();

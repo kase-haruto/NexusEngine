@@ -597,6 +597,9 @@
     <ClCompile Include="Runtime\Level\LevelSerializer.cpp">
       <Filter>Runtime\Level</Filter>
     </ClCompile>
+    <ClCompile Include="Runtime\Level\Prefab.cpp">
+      <Filter>Runtime\Level</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Core\Framework\FrameworkUpdateClient.h">

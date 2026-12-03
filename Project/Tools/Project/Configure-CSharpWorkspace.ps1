@@ -41,6 +41,51 @@ foreach($id in $ids) {
 }
 $solution += "`tEndGlobalSection`r`nEndGlobal`r`n"
 Write-Changed (Join-Path $root '.vscode/NexusScripts.sln') $solution
+$snippets = @'
+{
+  "Nexus auto-property": {
+    "scope": "csharp",
+    "prefix": "nxprop",
+    "body": "public ${1:int} ${2:Value} { get; set; }$0"
+  },
+  "Nexus initialized auto-property": {
+    "scope": "csharp",
+    "prefix": "nxpropi",
+    "body": "public ${1:float} ${2:Speed} { get; set; } = ${3:1f};$0"
+  },
+  "Nexus exposed property": {
+    "scope": "csharp",
+    "prefix": "nxexpose",
+    "body": ["[Expose]", "public ${1:float} ${2:Speed} { get; set; } = ${3:1f};$0"]
+  },
+  "Nexus exposed property with a stable ID": {
+    "scope": "csharp",
+    "prefix": "nxexposeid",
+    "body": ["[Expose(\"${1:speed}\")]", "public ${2:float} ${3:Speed} { get; set; } = ${4:1f};$0"]
+  },
+  "Nexus exposed property with a custom label": {
+    "scope": "csharp",
+    "prefix": "nxexposelabel",
+    "body": ["[Expose(\"${1:speed}\", \"${2:Movement speed}\")]", "public ${3:float} ${4:Speed} { get; set; } = ${5:1f};$0"]
+  },
+  "Nexus ScriptBehaviour OnUpdate": {
+    "scope": "csharp",
+    "prefix": "nxupdate",
+    "body": ["protected override void OnUpdate(float ${1:deltaTime})", "{", "\t$0", "}"]
+  },
+  "Nexus serialized field": {
+    "scope": "csharp",
+    "prefix": "nxserialize",
+    "body": ["[SerializeField]", "private ${1:float} ${2:_speed} = ${3:1f};$0"]
+  },
+  "Nexus exposed numeric slider": {
+    "scope": "csharp",
+    "prefix": "nxrange",
+    "body": ["[Expose, Range(${1:0f}, ${2:10f})]", "public ${3:float} ${4:Speed} { get; set; } = ${5:1f};$0"]
+  }
+}
+'@
+Write-Changed (Join-Path $root '.vscode/Nexus.CSharp.code-snippets') $snippets
 $api = Join-Path ([IO.Path]::GetDirectoryName($managed[0].output)) 'Nexus.Managed.dll'
 if(-not [IO.File]::Exists($api) -and $PrepareApi) {
     # 初回のC++ホストBuildを待たず、選択SDKとRuntimeのAPIだけをIDE用の出力に作る。

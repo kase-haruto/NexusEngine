@@ -52,6 +52,7 @@ uint32_t Kind(PropertyKind kind) {
         case PropertyKind::EntityReference:
     case PropertyKind::ComponentReference:
     case PropertyKind::InputActionReference:
+    case PropertyKind::PrefabReference:
     case PropertyKind::InputMappingContextReference:
     case PropertyKind::String: case PropertyKind::MeshAsset: case PropertyKind::TextureAsset: return NEXUS_COMPONENT_STRING;
         case PropertyKind::Vector2: return NEXUS_COMPONENT_VECTOR2;

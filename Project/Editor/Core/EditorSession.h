@@ -63,6 +63,8 @@ namespace NexusEngine {
 		void MarkSaved() noexcept { dirty_ = false; }
 		size_t Generation() const noexcept { return generation_; }
 		[[nodiscard]] Entity		 GetSelectedEntity();
+        /** \brief 現在の編集文書が単独のPrefabかを返す。 */
+        [[nodiscard]] bool IsEditingPrefab() const;
 		[[nodiscard]] LevelDocument* GetLevelDocument() const noexcept { return levelDocument_.get(); }
 		[[nodiscard]] Level*		 GetLevel() noexcept { return levelDocument_ ? levelDocument_->GetLevel() : nullptr; }
 		/** \brief 描画・更新用World。再生中は編集Worldの複製を返す */
@@ -105,6 +107,7 @@ namespace NexusEngine {
 		void TogglePause() noexcept { playRuntime_.TogglePause(); }
 		bool IsPlaying() const noexcept { return playRuntime_.IsRunning(); }
 		bool IsPaused() const noexcept { return playRuntime_.IsPaused(); }
+        [[nodiscard]] Result<void> RefreshScriptProperties();
         bool IsCSharpSuspended() const noexcept { return playRuntime_.IsCSharpSuspended(); }
         /** \brief RuntimeからManaged Reload結果の値だけを取得する */
         ManagedReloadState CSharpReloadState() const noexcept { return playRuntime_.CSharpReloadState(); }

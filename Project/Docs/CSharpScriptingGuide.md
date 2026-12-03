@@ -305,8 +305,29 @@ public int Hp { get; set; } = 100;
 | 属性 | 用途 |
 |---|---|
 | `[ScriptType("固定ID")]` | クラスに付ける、スクリプトの保存ID |
-| `[Expose(Id = "固定ID", Label = "表示名")]` | プロパティの保存IDと表示名 |
+| `[Expose("固定ID")]` または `[Expose(Id = "固定ID")]` | 保存IDを指定し、表示名にも同じ値を使う |
+| `[Expose("固定ID", "表示名")]` または `[Expose(Id = "固定ID", Label = "表示名")]` | 保存IDと表示名を個別に指定する |
 | `Aliases` | 過去のIDとの対応を明示する設定 |
+
+`using Nexus.Managed;` で、Unity で使われる次の属性を利用できる。修飾属性は `[SerializeField]` フィールドと `[Expose]` プロパティの両方に指定できる。
+
+```csharp
+[SerializeField, FormerlySerializedAs("_speed"), InspectorName("移動速度")]
+[Header("移動"), Tooltip("1秒あたりの移動距離"), Range(0f, 20f)]
+private float _moveSpeed = 5f;
+```
+
+| 属性 | 挙動 |
+|---|---|
+| `[SerializeField]` | Nexus の対応型のインスタンスフィールドを保存し、Details に表示する。private フィールドにも指定できる。 |
+| `[FormerlySerializedAs("旧ID")]` | 旧IDで保存された値を復元する。複数の旧IDを指定できる。 |
+| `[InspectorName("表示名")]` | Details の表示名を指定する。`Expose` の `Label` があればそちらを優先する。 |
+| `[HideInInspector]` | Details で非表示にし、値は保存する。 |
+| `[Tooltip("説明")]`、`[Header("見出し")]`、`[Space(8)]` | 行の説明、見出し、余白を指定する。 |
+| `[Range(0, 20)]` | `int` と `float` を指定範囲のスライダーで編集する。スクリプトからの代入には影響しない。 |
+| `[ReadOnlyInInspector]` | Nexus 独自の属性。値を表示し、Details からの編集を無効にする。 |
+
+フィールドを保存するには、public フィールドにも明示的に `[SerializeField]` を付ける。
 
 生成されたScriptTypeのIDと、公開後のExpose.Idは維持してください。名前を変えるだけならLabelを変更します。Worldへのアクセスはコンストラクターやプロパティ初期化子へ書かず、Lifecycle関数へ書きます。
 

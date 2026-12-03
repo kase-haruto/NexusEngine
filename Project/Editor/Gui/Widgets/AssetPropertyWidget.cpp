@@ -79,21 +79,23 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
         const bool texture = property.kind == PropertyKind::TextureAsset;
         const bool action = property.kind == PropertyKind::InputActionReference;
         const bool inputAsset = action || property.kind == PropertyKind::InputMappingContextReference;
-        const auto extension = action ? ".inputaction" : ".inputcontext";
-        const auto icon = inputAsset ? (action ? "asset_input_action" : "asset_input_context") : (texture ? "asset_texture" : "asset_model");
+        const bool prefab = property.kind == PropertyKind::PrefabReference;
+        const bool stableAsset = inputAsset || prefab;
+        const auto extension = prefab ? ".nxprefab" : (action ? ".inputaction" : ".inputcontext");
+        const auto icon = prefab ? "asset_prefab" : inputAsset ? (action ? "asset_input_action" : "asset_input_context") : (texture ? "asset_texture" : "asset_model");
         const auto assign = [&](const std::filesystem::path& dropped) {
-            if(inputAsset && dropped.extension() != extension) {
+            if(stableAsset && dropped.extension() != extension) {
                 error_ = text.Text("asset.missing");
                 return;
             }
-            auto result = inputAsset ? EnsureAssetIdentity(catalog_->Root(), dropped) : validate_(dropped, texture);
+            auto result = stableAsset ? EnsureAssetIdentity(catalog_->Root(), dropped) : validate_(dropped, texture);
             if(!result) { error_ = result.error().GetMessageText(); return; }
             changed = *path != *result; *path = std::move(*result); error_.clear();
         };
         auto label = path->empty() ? text.Text(texture ? "asset.default" : "asset.none") :
             (!texture && *path == kStartupModelAssetReference ? text.Text("asset.startup") : *path);
         std::filesystem::path inputPath;
-        if(inputAsset && !path->empty()) {
+        if(stableAsset && !path->empty()) {
             const auto resolved = ResolveAssetReference(catalog_->Root(), *path);
             if(resolved && resolved->extension() == extension) {
                 inputPath = *resolved;
@@ -124,7 +126,7 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
         // 大きなpreviewを毎Propertyの下へ積まず、割当欄と並ぶ小さなAsset cardにする。
         ImGui::BeginGroup();
         const float thumbnail = ImGui::GetFrameHeight() * 1.8f;
-        const auto image = (inputAsset || path->empty()) ? ImTextureRef{} : PreviewImage(*path, texture, texture ? -1 : node);
+        const auto image = (stableAsset || path->empty()) ? ImTextureRef{} : PreviewImage(*path, texture, texture ? -1 : node);
         if (image._TexData || image._TexID != ImTextureID_Invalid) {
             ImGui::Image(image, {thumbnail, thumbnail});
         } else {
@@ -133,7 +135,7 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
         acceptDrop();
         if (!path->empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
             ImGui::BeginTooltip();
-            if(!inputAsset) {
+            if(!stableAsset) {
                 DrawPreview(*path, texture, texture ? -1 : node, thumbnail * 3);
             }
             ImGui::TextUnformatted(label.c_str());
@@ -160,7 +162,7 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
             }
         }
         if(ImGui::BeginPopup("asset-picker")) {
-            ImGui::TextUnformatted(text.Text(inputAsset ? (action ? "input.createAction" : "input.createContext") : (texture ? "asset.chooseTexture" : "asset.chooseMesh")).c_str());
+            ImGui::TextUnformatted(text.Text(prefab ? "asset.prefab" : inputAsset ? (action ? "input.createAction" : "input.createContext") : (texture ? "asset.chooseTexture" : "asset.chooseMesh")).c_str());
             if(ImGui::Button(text.Text("asset.up").c_str())) catalog_->Navigate(catalog_->Current().parent_path());
             ImGui::SameLine(); ImGui::TextUnformatted(AssetCatalog::Utf8(catalog_->Current().filename()).c_str());
             UI::SearchBar("filter", search_, text.Text("search").c_str());
@@ -171,7 +173,7 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
             ImGui::BeginChild("choices", {350, 280});
             std::optional<std::filesystem::path> navigate;
             for(const auto& entry : *catalog_->Snapshot(catalog_->Current())) {
-                if(!entry.directory && (inputAsset ? entry.path.extension() != extension :
+                if(!entry.directory && (stableAsset ? entry.path.extension() != extension :
                     entry.typeKey != (texture ? "asset.texture" : "asset.model"))) {
                     continue;
                 }

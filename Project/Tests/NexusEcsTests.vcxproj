@@ -37,6 +37,7 @@
     <ClCompile Include="..\Runtime\Input\InputConfiguration.cpp" />
     <ClCompile Include="..\Runtime\Input\InputAssets.cpp" />
     <ClCompile Include="..\Runtime\Level\LevelSerializer.cpp" />
+    <ClCompile Include="..\Runtime\Level\Prefab.cpp" />
     <ClCompile Include="..\Runtime\Rendering\RenderSceneExtractor.cpp" />
   </ItemGroup>
   <Import Project="..\Reflection.props" />

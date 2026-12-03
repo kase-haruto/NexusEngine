@@ -1,4 +1,4 @@
-﻿// c++
+// c++
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -488,6 +488,86 @@ namespace NexusEngine::Tests {
 } // namespace NexusEngine::Tests
 
 #if defined(NEXUS_ECS_TEST_MAIN)
+#include "Runtime/Level/Prefab.h"
+#include "Runtime/Scene/TransformSystem.h"
+#include "Runtime/Scene/Components/PrefabInstanceComponent.h"
+#include "Runtime/Scene/Components/ScriptComponent.h"
+#include "Runtime/Scene/EntityReference.h"
+#include "Runtime/Reflection/GamePropertyMetadata.h"
+#include "Platform/FileSystem/AssetIdentity.h"
+#include "Platform/FileSystem/AtomicFile.h"
+
+namespace NexusEngine::Tests {
+    void RunPrefabTests() {
+        const auto uuid = CreateUuid();
+        assert(uuid);
+        const auto project = std::filesystem::temp_directory_path() / ("NexusPrefab-" + *uuid);
+        const auto assets = project / "Assets";
+        std::filesystem::create_directories(assets);
+        const auto path = assets / "Parent.nxprefab";
+        Level world;
+        assert(world.SetResourceRoot(project));
+        assert(world.LoadEmpty());
+        const auto root = world.CreateEntity("Parent");
+        auto child = world.CreateEntity("Child");
+        auto external = world.CreateEntity("External");
+        assert(TransformSystem{}.SetParent(*world.GetScene(), child, root));
+        const auto local = child.GetComponent<PersistentIdComponent>()->value;
+        const auto outside = external.GetComponent<PersistentIdComponent>()->value;
+        auto* script = child.AddComponent<ScriptComponent>();
+        assert(script);
+        script->scriptType = "Test";
+        auto state = GamePropertyMetadata::State("");
+        auto& scope = state["types"]["Test"];
+        scope["version"] = 1;
+        scope["values"]["Target"]["EntityReference"] = FormatEntityReference(local);
+        scope["values"]["External"]["EntityReference"] = FormatEntityReference(outside);
+        script->propertyState = state.dump();
+        assert(PrefabSerializer::Save(path, world, root));
+        auto id = EnsureAssetIdentity(assets, path);
+        assert(id);
+        const PrefabReference reference{*id};
+        PrefabPlacement placement;
+        placement.parent = external;
+        const auto first = world.Instantiate(reference, placement);
+        const auto second = world.Instantiate(reference, {});
+        assert(first && second && first->GetId() != second->GetId());
+        assert(world.GetScene()->GetEntityCount() == 7);
+        const auto firstId = world.GetScene()->GetComponent<PersistentIdComponent>(first->GetId())->value;
+        assert(world.GetScene()->GetComponent<HierarchyComponent>(first->GetId())->parent == external.GetId());
+        size_t matched = 0;
+        world.GetScene()->ForEach<PrefabInstanceComponent, ScriptComponent>([&](Entity entity,
+            const PrefabInstanceComponent& link, const ScriptComponent& slot) {
+            ++matched;
+            assert(link.localId == local);
+            const auto values = GamePropertyMetadata::State(slot.propertyState).at("types").at("Test").at("values");
+            const auto expected = FormatEntityReference(entity.GetComponent<PersistentIdComponent>()->value);
+            assert(values.at("Target").at("EntityReference") == expected);
+            assert(values.at("External").at("EntityReference") == "");
+        });
+        assert(matched == 2);
+        const auto duplicate = world.DuplicatePrefab(*first);
+        assert(duplicate && duplicate->GetId() != first->GetId());
+        assert(world.GetScene()->GetEntityCount() == 9);
+        const auto* duplicateLink = world.GetScene()->GetComponent<PrefabInstanceComponent>(duplicate->GetId());
+        assert(duplicateLink && duplicateLink->localId == first->GetComponent<PrefabInstanceComponent>()->localId);
+        assert(duplicateLink->instance != firstId);
+        const auto levelPath = project / "Scene.level";
+        assert(world.Save(levelPath));
+        Level restored;
+        assert(restored.Load(levelPath));
+        assert(restored.FindEntity(firstId).GetComponent<PrefabInstanceComponent>()->assetId == *id);
+        const auto renamed = assets / "Renamed.nxprefab";
+        assert(RenameAssetWithIdentity(assets, path, renamed));
+        assert(world.Instantiate(reference, {}));
+        const auto before = world.GetScene()->GetEntityCount();
+        assert(WriteFileAtomically(renamed, "NEXUS_PREFAB 999\n"));
+        assert(!world.Instantiate(reference, {}));
+        assert(world.GetScene()->GetEntityCount() == before);
+        std::filesystem::remove_all(project);
+    }
+}
+
 namespace NexusEngine::Tests { void RunAnimationSystemTests(); void RunCurveTests(); void BuildAnimationDemo(const std::filesystem::path&); void RunCurveIpcTests(); int RunCurveIpcChild(const std::string&, const std::filesystem::path&); }
 int main(int argc, char** argv) {
     if(argc == 3 && std::strcmp(argv[1], "--build-animation-demo") == 0) {
@@ -508,6 +588,10 @@ int main(int argc, char** argv) {
 	_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 	_CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
 	_CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    if(argc == 2 && std::strcmp(argv[1], "--prefab") == 0) {
+        NexusEngine::Tests::RunPrefabTests();
+        return 0;
+    }
     if(argc == 2 && std::strcmp(argv[1], "--animation-system") == 0) {
         try {
             NexusEngine::Tests::RunAnimationSystemTests();
@@ -517,6 +601,7 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+	NexusEngine::Tests::RunPrefabTests();
 	NexusEngine::Tests::RunEcsTests(argc == 2 && std::strcmp(argv[1], "--animation") == 0);
 	return 0;
 }
