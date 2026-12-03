@@ -1363,6 +1363,7 @@ void ExecutionModeRouting() {
     std::cout << "PASS: one Run/Stop command pair routes by menu mode, blocks mode changes while active, preserves F5/Shift+F5 and restores selection.\n";
 }
 void RunGameRuntimeTests();
+void RunPhysicsSystemTests();
 void RunReflectedComponentTests();
 namespace NexusEngine::Tests { void RunAnimationStudioTests(); void RunNodeEditorTests(); void RunCurveDocumentTests(); }
 #include "ContentBrowserTests.inl"
@@ -1374,6 +1375,12 @@ int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    if(argc == 2 && std::string_view(argv[1]) == "--physics") {
+        RunPhysicsSystemTests();
+        CollisionSettingsEditingTests();
+        std::cout << "PASS: Physics system and collision settings.\n";
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--viewport-interactions") {
         ViewportPickingAndValidation();
         ViewportInteractionTests();

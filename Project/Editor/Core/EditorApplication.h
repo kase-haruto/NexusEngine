@@ -113,13 +113,15 @@ namespace NexusEngine {
 			std::shared_ptr<const ModelAssetData> asset;
 			ModelInstance pose;
 			std::unique_ptr<PrimitiveRenderer> renderer, preview;
+            std::string previewError; //< 専用プレビューだけに影響する読み込みエラー
 			double loadMilliseconds = 0, rendererMilliseconds = 0;
 			~PreparedAssets() {
 				if(preview) preview->Shutdown();
 				if(renderer) renderer->Shutdown();
 			}
 		};
-		Result<void> PrepareAssets(std::vector<ModelAssetLibrary::Request> requests);
+		Result<void> PrepareAssets(std::vector<ModelAssetLibrary::Request> required,
+            std::vector<ModelAssetLibrary::Request> previewRequests);
 		Result<void> PrepareCameraPreview(bool requested);
 		void FinishAssetPreparation() noexcept;
 		ImTextureRef RequestAssetPreview(const std::string& key, const std::string& reference, bool texture, int node);

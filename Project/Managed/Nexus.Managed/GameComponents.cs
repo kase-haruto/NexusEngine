@@ -88,7 +88,7 @@ public sealed unsafe partial class GameWorld
     internal byte[] ComponentCall(uint operation, EntityHandle target, string typeId, string propertyId = "",
         ComponentValue value = default, string text = "", uint offset = 0, uint limit = 0)
     {
-        if(operation is 2 or 3 or 5) WriteAccess(); else Access();
+        if(operation is 2 or 3 or 5 or 10) WriteAccess(); else Access();
         if(target.World != 0) Access(target);
         if(servicesClient == 0) throw new InvalidOperationException("Component API requires Game services.");
         if(string.IsNullOrEmpty(typeId)) throw new ArgumentException("A stable Component Type ID is required.", nameof(typeId));
@@ -105,8 +105,8 @@ public sealed unsafe partial class GameWorld
         Buffer.BlockCopy(property, 0, request, sizeof(ComponentRequest) + type.Length, property.Length);
         Buffer.BlockCopy(content, 0, request, sizeof(ComponentRequest) + type.Length + property.Length, content.Length);
         fixed(byte* input = request) *(ComponentRequest*)input = header;
-        var result = InvokeWorldCommand("nexus.engine.components", target, request, operation is 2 or 3 or 5);
-        if((operation is 2 or 3 or 5) && result.Length != 0) throw new InvalidOperationException("Unexpected Component mutation response.");
+        var result = InvokeWorldCommand("nexus.engine.components", target, request, operation is 2 or 3 or 5 or 10);
+        if((operation is 2 or 3 or 5 or 10) && result.Length != 0) throw new InvalidOperationException("Unexpected Component mutation response.");
         return result;
     }
     /// <summary>共通のsession / Thread / Reload検査後に固定Engine protocolを呼び出す。</summary>

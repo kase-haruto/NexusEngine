@@ -96,6 +96,8 @@ template<> struct ReflectionTraits<ColliderComponent> {
         visitor("sensor", &ColliderComponent::sensor);
         visitor("collisionLayer", &ColliderComponent::collisionLayer);
         visitor("collisionMask", &ColliderComponent::collisionMask);
+        visitor("center", &ColliderComponent::center);
+        visitor("localRotation", &ColliderComponent::localRotation);
     }
 };
 template<> struct ReflectionTraits<CurveBindingComponent> {
@@ -277,6 +279,8 @@ template<> struct ReflectionTraits<RigidBodyComponent> {
         visitor("linearDamping", &RigidBodyComponent::linearDamping);
         visitor("angularDamping", &RigidBodyComponent::angularDamping);
         visitor("allowSleeping", &RigidBodyComponent::allowSleeping);
+        visitor("positionConstraints", &RigidBodyComponent::positionConstraints);
+        visitor("rotationConstraints", &RigidBodyComponent::rotationConstraints);
     }
 };
 template<> struct ReflectionTraits<ScriptComponent> {

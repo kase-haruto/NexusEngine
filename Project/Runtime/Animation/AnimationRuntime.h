@@ -34,8 +34,12 @@ public:
     Result<void> Sample(Scene& scene, Entity entity, const std::vector<AnimationPoseSample>& samples,
         const ReflectionRegistration& reflection);
     const std::vector<Event>& Events() const noexcept;
+    /** \brief 現在の通知スナップショットの世代。 */
+    uint64_t EventRevision() const noexcept;
     void SetEventHandler(std::function<void(const Event&)> handler);
     Result<const AnimationClipDocument*> Clip(const std::string& reference);
+    /** \brief 再生用のClipを共有キャッシュから解決する。glTFのサブアセットも含む。 */
+    Result<std::shared_ptr<const AnimationClipDocument>> PlaybackClip(const std::string& reference);
     Result<const AnimatorDocument*> Controller(const std::string& reference);
     Result<const TimelineDocument*> Timeline(const std::string& reference);
     Entity Target(Entity root, const std::string& path) const;
@@ -63,6 +67,7 @@ private:
     bool enabled_ = true;
     Scene* scene_ = nullptr;
     std::vector<Event> events_;
+    uint64_t eventRevision_ = 0; //< 同じ通知スナップショットの二重配信を防ぐ
     std::map<std::tuple<uint32_t, uint32_t, std::string>, float> previousTimes_;
     std::function<void(const Event&)> handler_;
 };

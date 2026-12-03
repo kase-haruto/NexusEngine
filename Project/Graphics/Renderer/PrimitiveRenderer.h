@@ -82,6 +82,8 @@ namespace NexusEngine {
         }
 		/** \brief Application所有の値snapshotを接続する。Rendererより長く生存すること */
 		void SetRenderScene(const RenderScene* scene) noexcept { renderScene_ = scene; }
+        /** \brief 借用したRenderSceneを描く際、評価済みの骨格姿勢を診断線に重ねる。 */
+        void SetSkeletonPreview(bool visible) noexcept;
         const RenderScene* GetRenderScene() const noexcept override { return renderScene_; }
 		/** \brief Editorは設定/統計だけを利用する。ImGuiをRuntimeへ持ち込まない */
 		[[nodiscard]] ShadowSystem& GetShadows() noexcept { return shadows_; }
@@ -170,6 +172,7 @@ namespace NexusEngine {
         std::vector<std::unique_ptr<ConstantBuffer>> drawBuffers_; //< Nodeを共有するMeshもDrawごとに独立したFrame安全な転送領域
 		PrimitiveDrawData drawData_; //< 抽出済み行列とMaterial parameterのCPU側転送値
 		const RenderScene* renderScene_ = nullptr; //< Component参照を持たないApplication所有snapshot
+        bool skeletonPreview_ = false; //< アニメーションプレビュー用の表示オプション
 	};
 
 } // namespace NexusEngine

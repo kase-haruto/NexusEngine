@@ -5,6 +5,8 @@
 
 namespace NexusEngine {
 bool IsAssetIdentity(const std::string& reference);
+/** @brief 既存sidecarを読み、永続参照を返す。ファイルは生成しない。 */
+std::string ReadAssetIdentity(const std::filesystem::path& root, const std::filesystem::path& file);
 /** \brief Editorの保存/選択でsidecarとroot内registryを発行する。Runtimeの読込では書き込まない。 */
 Result<std::string> EnsureAssetIdentity(const std::filesystem::path& root, const std::filesystem::path& file);
 Result<std::filesystem::path> ResolveAssetIdentity(const std::filesystem::path& root, const std::string& reference);

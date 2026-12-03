@@ -19,8 +19,8 @@ ContentItemRegistry::ContentItemRegistry() {
     Register({"Animator", "asset.animator", "asset_animation", {".nxcontroller"}});
     Register({"Timeline", "asset.timeline", "asset_animation", {".nxtimeline"}});
     Register({"Curve", "asset.curve", "asset_curve", {".curve"}});
-    Register({"InputAction", "asset.inputAction", "settings", {".inputaction"}});
-    Register({"InputContext", "asset.inputContext", "settings", {".inputcontext"}});
+    Register({"InputAction", "asset.inputAction", "asset_input_action", {".inputaction"}});
+    Register({"InputContext", "asset.inputContext", "asset_input_context", {".inputcontext"}});
     Register({"Audio", "asset.audio", "asset_audio", {".wav", ".ogg", ".mp3", ".flac"}});
     Register({"Shader", "asset.shader", "asset_shader", {".hlsl", ".hlsli"}});
     Register({"Cpp", "asset.cpp", "source_cpp", {".cpp", ".cc", ".cxx"}, ContentPreview::None, true});

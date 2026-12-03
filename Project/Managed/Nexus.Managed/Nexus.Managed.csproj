@@ -12,7 +12,7 @@
     <Compile Include="MonoInterop.cs" />
   </ItemGroup>
   <ItemGroup><Compile Include="Interop.cs" /><Compile Include="Entity.cs" /><Compile Include="GameWorld.cs" /><Compile Include="GameScripts.cs" /><Compile Include="ScriptBehaviour.cs" /><Compile Include="ExposeAttribute.cs" /><Compile Include="ScriptMetadata.cs" /><Compile Include="GameServices.cs" /><Compile Include="GameComponents.cs" /><Compile Include="NativeBindings.cs" /></ItemGroup>
-  <ItemGroup><Compile Include="GamePhysics.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="GamePhysics.cs" /><Compile Include="GameAnimation.cs" /></ItemGroup>
   <ItemGroup><Compile Include="GameInput.cs" /></ItemGroup>
   <ItemGroup><Compile Include="GameAudio.cs" /></ItemGroup>
   <ItemGroup><Compile Include="GameWorldControl.cs" /></ItemGroup>

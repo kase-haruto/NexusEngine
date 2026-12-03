@@ -48,6 +48,10 @@ void InputConfigurationPanelIntegration() {
     frame();
     click("Add Modifier");
     assert(panel.HasUnsavedChanges());
+    click("Undo Input Edit");
+    assert(!panel.HasUnsavedChanges());
+    click("Redo Input Edit");
+    assert(panel.HasUnsavedChanges());
     // 実際の編集draftがある状態でも外部変更を上書きせず、別Assetへ切り替えない。
     action.name = "ExternalJump";
     assert(InputAssets::Save(file, action));

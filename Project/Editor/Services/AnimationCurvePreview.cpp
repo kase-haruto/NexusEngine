@@ -18,16 +18,16 @@ struct PreviewTarget {
     bool skeletal = false; //< 用途側でcomponentを解決する
     double duration = 1, elapsed = 0; //< normalized Xと独立経過秒の変換
 };
-std::optional<PreviewTarget> Target(CurveEditDocument& curve, EditorSession& session) {
-    if(!session.HasAnimationPreview() && !session.IsPlaying()) {
+std::optional<PreviewTarget> Target(CurveEditDocument& curve, AnimationStudioDocument& studio, EditorSession& session) {
+    if(!studio.PreviewLevel() && !session.HasAnimationPreview() && !session.IsPlaying()) {
         return {};
     }
-    auto* level = session.GetPreviewLevel();
+    auto* level = studio.PreviewLevel() ? studio.PreviewLevel() : session.GetPreviewLevel();
     if(!level) {
         return {};
     }
     PreviewTarget result;
-    result.entity = level->FindEntity(session.GetSelection());
+    result.entity = level->FindEntity(studio.PreviewLevel() ? studio.PreviewTarget() : session.GetSelection());
     std::string asset;
     if(const auto* component = result.entity.GetComponent<KeyframeAnimationComponent>(); component && SameAssetReference(level->Animations().Root(), component->speedCurveAsset, curve.AssetReference())) {
         result.duration = component->speedCurveDuration;
@@ -60,15 +60,15 @@ std::optional<PreviewTarget> Target(CurveEditDocument& curve, EditorSession& ses
 }
 void ConnectAnimationCurvePreview(CurveEditDocument& curve, AnimationStudioDocument& studio, EditorSession& session) {
     curve.preview.label = "Normalized Time (0..1) / Curve Output";
-    curve.preview.input = [&curve, &session]() -> std::optional<double> {
-        auto target = Target(curve, session);
+    curve.preview.input = [&curve, &studio, &session]() -> std::optional<double> {
+        auto target = Target(curve, studio, session);
         if(!target) {
             return {};
         }
         return target->generic ? target->elapsed / target->duration : (std::min)(1.0, target->elapsed / target->duration);
     };
     curve.preview.play = [&curve, &studio, &session] {
-        auto target = Target(curve, session);
+        auto target = Target(curve, studio, session);
         if(!target) {
             return;
         }
@@ -83,7 +83,7 @@ void ConnectAnimationCurvePreview(CurveEditDocument& curve, AnimationStudioDocum
         }
     };
     curve.preview.pause = [&curve, &studio, &session] {
-        auto target = Target(curve, session);
+        auto target = Target(curve, studio, session);
         if(!target) {
             return;
         }
@@ -98,7 +98,7 @@ void ConnectAnimationCurvePreview(CurveEditDocument& curve, AnimationStudioDocum
         }
     };
     curve.preview.seek = [&curve, &studio, &session](double x) {
-        auto target = Target(curve, session);
+        auto target = Target(curve, studio, session);
         if(!target || !std::isfinite(x) || std::abs(x) > 1e12) {
             return;
         }

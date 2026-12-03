@@ -87,6 +87,9 @@ void AnimationRuntime::Invalidate() {
 const std::vector<AnimationRuntime::Event>& AnimationRuntime::Events() const noexcept {
     return events_;
 }
+uint64_t AnimationRuntime::EventRevision() const noexcept {
+    return eventRevision_;
+}
 void AnimationRuntime::SetEventHandler(std::function<void(const Event&)> handler) {
     handler_ = std::move(handler);
 }
@@ -101,6 +104,9 @@ Result<const AnimationClipDocument*> AnimationRuntime::Clip(const std::string& r
         return std::unexpected(loaded.error());
     }
     return loaded->get();
+}
+Result<std::shared_ptr<const AnimationClipDocument>> AnimationRuntime::PlaybackClip(const std::string& reference) {
+    return clips_.Load(reference);
 }
 CurveAssets& AnimationRuntime::Curves() noexcept {
     return curves_;
@@ -491,6 +497,7 @@ Result<void> AnimationRuntime::Update(Scene& scene, float deltaTime, const Refle
     InitializeTypes(reflection);
     RestoreProperties();
     events_.clear();
+    ++eventRevision_;
     std::vector<Entity> animators, timelines, players;
     scene.ForEach<KeyframeAnimationComponent>([](Entity, auto& component) {
         component.timelineDriven = false;
@@ -540,7 +547,7 @@ Result<void> AnimationRuntime::Update(Scene& scene, float deltaTime, const Refle
             component.runtimeDriven = true;
             return;
         }
-        component.runtimeDriven = !component.controllerAsset.empty();
+        component.runtimeDriven = !component.directPlayback && !component.controllerAsset.empty();
         if(!component.runtimeDriven) {
             component.activeController.clear();
             return;

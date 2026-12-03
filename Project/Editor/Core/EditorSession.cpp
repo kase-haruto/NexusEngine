@@ -3,6 +3,7 @@
 #include "Runtime/Scene/Components/TransformComponent.h"
 #include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
 #include "Runtime/Scene/Components/CameraComponent.h"
+#include "Graphics/Grid/GridSettings.h"
 
 /** \brief CLR非依存のMetadataを検証してからPlay設定へ接続する。失敗時は旧Catalogを維持する */
 bool NexusEngine::EditorSession::SetCSharpRuntime(CSharpRuntimeSettings settings) {
@@ -186,6 +187,15 @@ NexusEngine::Result<void> NexusEngine::EditorSession::BeginAnimationPreview() {
     animationPreview_ = std::move(preview);
     return {};
 }
+NexusEngine::Result<std::unique_ptr<NexusEngine::Level>> NexusEngine::EditorSession::CreateInstancePreview(
+    const std::filesystem::path& assets) const {
+    auto level = std::make_unique<Level>("Instance Preview", reflection_);
+    if(auto loaded = level->LoadEmpty(); !loaded) {
+        return std::unexpected(loaded.error());
+    }
+    level->Animations().SetRoot(assets);
+    return level;
+}
 void NexusEngine::EditorSession::EndAnimationPreview() noexcept {
     animationPreview_.reset();
 }
@@ -256,4 +266,13 @@ bool NexusEngine::EditorSession::SetTransform(PersistentId id, Vector3 translati
 	transform->scale	   = scale;
 	dirty_				   = true;
 	return true;
+}
+NexusEngine::GridSettings NexusEngine::MakeEditorPreviewFloor(bool showLines) noexcept {
+    GridSettings settings;
+    settings.enabled = true;
+    settings.fadeDistance = 100.0f;
+    settings.color = {.30f, .34f, .39f, .75f};
+    settings.previewFloor = true;
+    settings.showFloorLines = showLines;
+    return settings;
 }

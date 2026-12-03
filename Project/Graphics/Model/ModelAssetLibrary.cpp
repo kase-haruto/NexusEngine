@@ -293,7 +293,10 @@ Result<void> ModelAssetLibrary::PreviewAnimation(const std::string& reference, c
     if(!asset) {
         return std::unexpected(asset.error());
     }
-    animationOverrides_[reference] = *asset;
+    // インポート元のsubassetとClipの設定を分け、共有元を変更せずに補正を保持する。
+    auto preview = **asset;
+    preview.retargetProfile = definition.retargetProfile;
+    animationOverrides_[reference] = std::make_shared<const AnimationAsset>(std::move(preview));
     aggregate_ = std::make_shared<ModelAssetData>();
     ranges_.clear();
     ++revision_;

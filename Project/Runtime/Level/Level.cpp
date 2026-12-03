@@ -153,8 +153,17 @@ namespace NexusEngine {
     const NexusInputActionsFrameV1& Level::InputActions() const noexcept {
         return inputActions_.Frame();
     }
+    const NexusEnhancedInputFrameV2& Level::EnhancedInputActions3D() const noexcept {
+        return inputActions_.EnhancedFrame3D();
+    }
     const NexusEnhancedInputFrameV1& Level::EnhancedInputActions() const noexcept {
         return inputActions_.EnhancedFrame();
+    }
+    ////////////////////////////
+    // Editorの診断要求を、入力を所有するRuntimeへ渡す
+    ////////////////////////////
+    const InputDebugFrame* Level::RequestInputDebugFrame() {
+        return inputActions_.RequestDebugFrame();
     }
     bool Level::AddInputContext(std::string_view context, int32_t priority) noexcept {
         return inputActions_.AddContext(context, priority);

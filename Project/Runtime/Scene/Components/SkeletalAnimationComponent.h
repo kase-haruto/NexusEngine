@@ -34,6 +34,8 @@ struct SkeletalAnimationComponent {
     std::string controllerAsset, controllerParameters = "{}";
     AnimationControllerPlayer controller;
     std::string activeController;
+    bool directPlayback = false; //< スクリプトの直接再生中は Controller の時計を評価しない
+    bool paused = false; //< 一時停止と初期停止を区別する実行時フラグ
     bool runtimeDriven = false;
     bool timelineDriven = false; //< frame内のTimeline所有権。controller時計は借用中に進めない
     std::vector<ControllerEventRange> timelineRanges;
@@ -46,11 +48,22 @@ struct SkeletalAnimationComponent {
     RootMotionDelta extractedRootMotion; //< frameごとの差分。assetやLevelには保存しない
     bool reverseEvents = false; //< 逆方向のイベント通知を明示許可する
     bool IsValid() const;
+    /** \brief 明示的な一時停止中の場合に true。 */
+    bool IsPaused() const noexcept;
     void Play();
     void Pause();
+    void Resume();
+    void Restart();
+    void PlayClip(const std::string& asset);
+    void UseController();
+    /** \brief 割り当て済みControllerのステートを再生し、自動遷移を再開する。 */
+    Result<void> PlayState(const AnimatorDocument& document, const std::string& name);
+    void CrossFadeClip(const std::string& asset, float seconds, float speed = 1, bool shouldLoop = true);
     void Stop();
     /** \brief 共通の独立時刻へ移動する。遷移中は両clockとfade経過の相対差を維持する。 */
     void Seek(float seconds);
+    /** \brief 等速の直接Clip再生を0〜1の位置へ移す。 */
+    Result<void> SeekNormalized(float position, float duration);
     /** \brief 割込時は現在の混合姿勢を固定したsourceとする。Assetそのものは変更しない。 */
     void CrossFade(const std::string& target, float seconds, float targetSpeed = 1, bool targetLoop = true);
 };

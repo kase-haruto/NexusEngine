@@ -24,9 +24,13 @@ void EditorWorkspace::InitializeContentServices(const std::filesystem::path &roo
     service.showInspector = [this] {
         panels_.Open("Details");
     };
+    service.showBrowser = [this] {
+        panels_.Open("ContentBrowser");
+    };
     const auto config = project ? project->Config() : root / "Config";
     for(const bool action : {true, false}) {
-        service.assetCreators.push_back({action ? "input.createAction" : "input.createContext", "settings",
+        service.assetCreators["input.category"].push_back({action ? "input.createAction" : "input.createContext",
+            action ? "asset_input_action" : "asset_input_context",
             [this, action](const std::filesystem::path& directory) -> Result<void> {
                 if(session_.IsPlaying()) {
                     return std::unexpected(Error(ErrorCategory::Resource, 280, "Stop Play before creating Input Assets."));

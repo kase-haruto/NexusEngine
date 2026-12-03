@@ -37,6 +37,19 @@ public sealed class Entity : IEquatable<Entity>
     }
     public GameComponent GetComponent(string typeId) => HasComponent(typeId) ? new(this, typeId) : throw new InvalidOperationException($"Missing Component: {typeId}");
     public bool TryGetComponent(string typeId, out GameComponent? component) { component = HasComponent(typeId) ? new(this, typeId) : null; return component != null; }
+    /// <summary>型の安定 ID でコンポーネントを取得する。ネイティブポインターは保持しない。</summary>
+    public bool TryGetComponent<T>([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out T? component)
+        where T : class
+    {
+        component = null;
+        if(typeof(T) == typeof(SkeletalAnimation) && HasComponent("SkeletalAnimation"))
+            component = new SkeletalAnimation(this) as T;
+        else if(typeof(T) == typeof(KeyframeAnimation) && HasComponent("KeyframeAnimation"))
+            component = new KeyframeAnimation(this) as T;
+        else if(typeof(T) == typeof(TimelinePlayer) && HasComponent("TimelinePlayer"))
+            component = new TimelinePlayer(this) as T;
+        return component != null;
+    }
     /// <summary>既存Sceneへ既定値で追加する。必須Component / Scriptは専用APIを使う。</summary>
     public GameComponent AddComponent(string typeId) { _ = World.ComponentCall(2, Handle, typeId); return new(this, typeId); }
     public void RemoveComponent(string typeId) => World.ComponentCall(3, Handle, typeId);

@@ -4,6 +4,7 @@
 #include <array>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,7 @@ AnimationClipKind EffectiveAnimationClipKind(const AnimationClipDocument& docume
 struct AnimatorParameter {
     std::string name = "Speed", type = "Float";
     float value = 0;
+    std::optional<std::array<float, 2>> position = std::nullopt; //< グラフ内の論理座標。旧アセットは自動配置
 };
 struct AnimatorMotion {
     std::string asset;

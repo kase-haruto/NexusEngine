@@ -13,6 +13,9 @@
 #include "Graphics/Renderer/RenderScene.h"
 
 namespace NexusEngine {
+    struct GridSettings;
+    /** \brief エディタの各3Dプレビューで共通利用する床とメートル目盛り。 */
+    GridSettings MakeEditorPreviewFloor(bool showLines = true) noexcept;
 
 	/*-----------------------------------------------------------------------------------------
 	 * EditorSession
@@ -65,6 +68,8 @@ namespace NexusEngine {
 		/** \brief 描画・更新用World。再生中は編集Worldの複製を返す */
 		Level* GetPreviewLevel() noexcept { return IsPlaying() ? playRuntime_.GetLevel() : animationPreview_ ? animationPreview_.get() : GetLevel(); }
         Result<void> BeginAnimationPreview();
+        /** \brief 空のプレビューLevelを構築する。呼出側が専用インスタンスを所有する。 */
+        Result<std::unique_ptr<Level>> CreateInstancePreview(const std::filesystem::path& assets) const;
         void EndAnimationPreview() noexcept;
         bool HasAnimationPreview() const noexcept;
 		Level* GetPlayLevel() noexcept { return playRuntime_.GetLevel(); }

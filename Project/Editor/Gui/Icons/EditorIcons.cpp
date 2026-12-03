@@ -72,6 +72,8 @@ const EditorIconDefinition definitions[] = {
                                             {"asset_prefab", "asset_prefab.png", "", ""},
                                             {"asset_animation", "asset_animation.png", "", ""},
                                             {"asset_curve", "asset_curve.png", "", ""},
+                                            {"asset_input_action", "asset_input_action.png", "", "settings"},
+                                            {"asset_input_context", "asset_input_context.png", "", "settings"},
                                             {"asset_audio", "asset_audio.png", "", ""},
                                             {"asset_shader", "asset_shader.png", "", ""},
                                             {"source_cpp", "source_cpp.png", "", "component.Script"},

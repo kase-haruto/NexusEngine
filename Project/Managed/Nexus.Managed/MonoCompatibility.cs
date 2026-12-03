@@ -8,3 +8,13 @@ namespace System.Runtime.CompilerServices
      *---------------------------------------------------------------------------------------*/
     public static class IsExternalInit { }
 }
+
+namespace System.Diagnostics.CodeAnalysis
+{
+    /// <summary>net48のコンパイラにTryGetComponent成功時の非null契約を伝える。</summary>
+    [AttributeUsage(AttributeTargets.Parameter, Inherited = false)]
+    internal sealed class NotNullWhenAttribute(bool returnValue) : Attribute
+    {
+        public bool ReturnValue { get; } = returnValue;
+    }
+}

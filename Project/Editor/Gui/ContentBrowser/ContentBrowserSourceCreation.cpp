@@ -141,14 +141,20 @@ void ContentBrowserPanel::DrawCreateMenu(const EditorContext &context, const std
             RequestSource(true, directory);
         }
         ImGui::EndDisabled();
-        for(const auto& creator : services_->assetCreators) {
-            if(UI::IconMenuItem(creator.icon, context.text.Text(creator.labelKey).c_str(), false,
-                assetEnabled && (!creator.enabled || creator.enabled(directory)))) {
-                const auto result = creator.execute(directory);
-                if(!result) {
-                    error_ = result.error().GetMessageText();
+        for(const auto& [category, creators] : services_->assetCreators) {
+            if(!ImGui::BeginMenu(context.text.Text(category).c_str(), assetEnabled)) {
+                continue;
+            }
+            for(const auto& creator : creators) {
+                if(UI::IconMenuItem(creator.icon, context.text.Text(creator.labelKey).c_str(), false,
+                    !creator.enabled || creator.enabled(directory))) {
+                    const auto result = creator.execute(directory);
+                    if(!result) {
+                        error_ = result.error().GetMessageText();
+                    }
                 }
             }
+            ImGui::EndMenu();
         }
         ImGui::EndMenu();
     }

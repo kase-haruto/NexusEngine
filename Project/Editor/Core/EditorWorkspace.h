@@ -53,7 +53,7 @@ namespace NexusEngine {
         /** \brief ImGui NewFrame前にStyle・font・scaleの変更を反映する */
         void PrepareFrame();
         /** \brief 共通Menu、DockSpace、登録Panelを描画する */
-        void Draw();
+        void Draw(const InputFrame* editorInput = nullptr);
         /** \brief Context破棄前に設定と配置を保存する */
         void Shutdown();
         /** 編集値と表示状態だけを保存し、旧レイアウトのクロージャは持ち越さない。 */

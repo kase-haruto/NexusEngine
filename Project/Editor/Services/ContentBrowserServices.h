@@ -3,6 +3,7 @@
 #include "ContentIndex.h"
 #include "ContentDependencyGraph.h"
 #include "AssetDocumentRegistry.h"
+#include <map>
 
 namespace NexusEngine {
 class TypeRegistry;
@@ -27,7 +28,7 @@ enum class ContentInspectorMode { Metadata, Dependencies, References };
  *---------------------------------------------------------------------------------------*/
 class ContentBrowserServices final {
   public:
-    std::vector<ContentItemAction> assetCreators; //< 各機能の作成callback。Browserは具体Asset型を知らない。
+    std::map<std::string, std::vector<ContentItemAction>> assetCreators; //< 翻訳キーのカテゴリごとに作成callbackを保持する。
     EditorSettingsStore *settings = nullptr; //< Workspaceより短い借用。OriginはUser設定だけへ保存
     std::optional<ContentImportOrigin> Origin(const ContentReference &reference) const;
     Result<void> RememberOrigins(std::span<const std::pair<ContentReference, ContentImportOrigin>> origins);
@@ -37,6 +38,8 @@ class ContentBrowserServices final {
     ContentDependencyGraph dependencies;
     ContentMetadataRequest metadata;
     std::function<void()> showInspector, contentChanged;
+    std::function<void()> showBrowser; //< 外部のAsset参照から主Browserを開く
+    std::optional<std::filesystem::path> revealAsset; //< 主Browserが次の描画で消費する
     std::vector<ContentBrowserRoot> roots;
     std::vector<std::filesystem::path> fileClipboard; //< Browser間で共有するAsset fileの値。Sourceの複製は専用生成器を使う
     bool clipboardCut = false;

@@ -3,6 +3,19 @@
 #include <cmath>
 
 namespace NexusEngine {
+Result<float> NormalizedAnimationElapsed(float position, float duration, float speed) {
+    if(!std::isfinite(position) || position < 0 || position > 1 ||
+        !std::isfinite(duration) || duration < 0 || !std::isfinite(speed) || speed == 0) {
+        return std::unexpected(Error(ErrorCategory::Scene, 397, "Invalid normalized animation seek."));
+    }
+    // 逆再生の経過時間はclip終端を原点として計算する。
+    const double distance = static_cast<double>(duration) * (speed < 0 ? 1.0 - position : position);
+    const double elapsed = distance / std::abs(speed);
+    if(elapsed > 1e12) {
+        return std::unexpected(Error(ErrorCategory::Scene, 397, "Normalized animation seek exceeds clock range."));
+    }
+    return static_cast<float>(elapsed);
+}
 std::vector<std::pair<double, double>> AnimationTraversal(double beginElapsed, double endElapsed,
     const AnimationPlaybackSettings& settings, const FloatCurve* curve) {
     std::vector<std::pair<double, double>> ranges;

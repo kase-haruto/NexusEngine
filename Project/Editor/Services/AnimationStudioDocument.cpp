@@ -1,19 +1,36 @@
 #include "AnimationStudioDocument.h"
 #include "Editor/Core/EditorSession.h"
 #include "Graphics/Model/ModelAssetLibrary.h"
+#include "Graphics/Renderer/RenderScene.h"
 #include "Runtime/Scene/Components/AnimationPlayerComponent.h"
 #include "Runtime/Scene/Components/AnimatorComponent.h"
 #include "Runtime/Scene/Components/TimelinePlayerComponent.h"
 #include "Runtime/Scene/Components/KeyframeAnimationComponent.h"
 #include "Runtime/Scene/Components/SkeletalAnimationComponent.h"
+#include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
+#include "Runtime/Scene/Components/CameraComponent.h"
 #include <algorithm>
+#include <cmath>
 #include "Platform/FileSystem/AssetIdentity.h"
 
 namespace NexusEngine {
+AnimationStudioDocument::AnimationStudioDocument() = default;
+AnimationStudioDocument::~AnimationStudioDocument() = default;
+Level* AnimationStudioDocument::PreviewLevel() const noexcept {
+    return previewLevel_.get();
+}
+PersistentId AnimationStudioDocument::PreviewTarget() const noexcept {
+    return previewTarget_;
+}
+const std::string& AnimationStudioDocument::PreviewClipReference() {
+    static const std::string reference = "__NexusStudioPreview__/Draft.nxanim";
+    return reference;
+}
 void AnimationStudioDocument::Initialize(const std::filesystem::path& assetRoot) {
     root = std::filesystem::weakly_canonical(assetRoot);
 }
 void AnimationStudioDocument::New(int kind) {
+    Activate(AnimationStudioDraft{});
     value = kind == 0 ? Value{AnimationClipDocument{}} : kind == 1 ? Value{AnimatorDocument{}} : Value{TimelineDocument{}};
     if(kind == 0) {
         std::get<AnimationClipDocument>(value).kind = AnimationClipKind::Keyframe;
@@ -31,7 +48,11 @@ void AnimationStudioDocument::New(int kind) {
     identityPath_.clear();
     const auto extension = std::filesystem::path(reference).extension().string();
     const auto prefix = reference.substr(0, reference.size() - extension.size());
-    for(size_t index = 2; std::filesystem::exists(root / reference); ++index) {
+    const auto inUse = [&] {
+        return std::filesystem::exists(root / reference) ||
+            std::ranges::any_of(parked_, [&](const auto& draft) { return draft.reference == reference; });
+    };
+    for(size_t index = 2; inUse(); ++index) {
         reference = prefix + std::to_string(index) + extension;
     }
     dirty = true;
@@ -85,6 +106,92 @@ Result<void> AnimationStudioDocument::Open(const std::filesystem::path& file) {
     ++revision;
     return {};
 }
+void AnimationStudioDocument::Activate(AnimationStudioDraft draft) {
+    auto& current = static_cast<AnimationStudioDraft&>(*this);
+    // 初期の空テンプレートにはファイルも編集履歴もない。
+    if(dirty || !identity_.empty()) {
+        parked_.push_back(std::move(current));
+    }
+    current = std::move(draft);
+    editing_ = false;
+    previewLevel_.reset();
+    preview = playing = recording = false;
+    previewParameterChanges.clear();
+    previewTimelineTarget.clear();
+    time = 0;
+    ++revision;
+}
+Result<void> AnimationStudioDocument::SwitchTo(const std::filesystem::path& file) {
+    if(const auto current = ResolveAnimationPath(root, reference); current && *current == file &&
+        (dirty || !identity_.empty())) {
+        return {};
+    }
+    for(auto it = parked_.begin(); it != parked_.end(); ++it) {
+        if(const auto parked = ResolveAnimationPath(root, it->reference); parked && *parked == file) {
+            auto draft = std::move(*it);
+            parked_.erase(it);
+            Activate(std::move(draft));
+            return {};
+        }
+    }
+    // 読み込みに失敗した場合もアクティブな内容とUndo履歴を保持する。
+    AnimationStudioDocument candidate;
+    candidate.root = root;
+    if(auto loaded = candidate.Open(file); !loaded) {
+        return loaded;
+    }
+    Activate(std::move(static_cast<AnimationStudioDraft&>(candidate)));
+    return {};
+}
+bool AnimationStudioDocument::RestoreMode(size_t kind) {
+    for(auto index = parked_.size(); index > 0; --index) {
+        auto it = parked_.begin() + (index - 1);
+        if(it->value.index() == kind) {
+            auto draft = std::move(*it);
+            parked_.erase(it);
+            Activate(std::move(draft));
+            return true;
+        }
+    }
+    return false;
+}
+bool AnimationStudioDocument::HasUnsaved() const {
+    return dirty || std::ranges::any_of(parked_, [](const auto& draft) { return draft.dirty; });
+}
+Result<void> AnimationStudioDocument::SaveAll() {
+    auto& current = static_cast<AnimationStudioDraft&>(*this);
+    if(dirty) {
+        if(auto saved = Save(); !saved) {
+            return saved;
+        }
+    }
+    for(auto& draft : parked_) {
+        if(draft.dirty) {
+            std::swap(current, draft);
+            auto saved = Save();
+            std::swap(current, draft);
+            if(!saved) {
+                return saved;
+            }
+        }
+    }
+    return {};
+}
+void AnimationStudioDocument::DiscardOnExit() {
+    dirty = false;
+    parked_.clear();
+}
+std::vector<std::string> AnimationStudioDocument::OpenableAssets(const std::string& extension) const {
+    auto assets = Assets(extension);
+    for(const auto& draft : parked_) {
+        if(std::filesystem::path(reinterpret_cast<const char8_t*>(draft.reference.c_str())).extension() == extension &&
+            std::ranges::find(assets, draft.reference) == assets.end()) {
+            assets.push_back(draft.reference);
+        }
+    }
+    std::ranges::sort(assets);
+    return assets;
+}
 Result<void> AnimationStudioDocument::Save() {
     RefreshLocation();
     auto path = ResolveAnimationPath(root, reference);
@@ -109,6 +216,30 @@ Result<void> AnimationStudioDocument::Save() {
         savedRevision = ++revision;
         status = "Saved: " + reference;
         error = false;
+    }
+    return saved;
+}
+Result<void> AnimationStudioDocument::SaveAs(const std::string& destination) {
+    const auto path = ResolveAnimationPath(root, destination);
+    if(!path) {
+        return std::unexpected(path.error());
+    }
+    std::error_code failure;
+    const bool exists = std::filesystem::exists(*path, failure);
+    if(failure) {
+        return std::unexpected(Error(ErrorCategory::FileSystem, 393, failure.message()));
+    }
+    if(exists || std::ranges::any_of(parked_, [&](const auto& draft) {
+        const auto reserved = ResolveAnimationPath(root, draft.reference);
+        return reserved && *reserved == *path;
+    })) {
+        return std::unexpected(Error(ErrorCategory::Resource, 393, "Choose an unused animation asset path."));
+    }
+    const auto previous = reference;
+    reference = destination;
+    auto saved = Save();
+    if(!saved) {
+        reference = previous;
     }
     return saved;
 }
@@ -336,30 +467,57 @@ Result<void> AnimationStudioDocument::Preview(EditorSession& session, float delt
     if(!valid) {
         return valid;
     }
-    const auto selection = session.GetSelection();
-    if(!session.HasAnimationPreview() || previewReference_ != reference || previewKind_ != value.index() || previewEntity_ != selection) {
-        auto started = session.BeginAnimationPreview();
-        if(!started) {
-            return started;
+    if(!previewLevel_ || previewReference_ != reference || previewKind_ != value.index() || activePreviewMesh_ != previewMesh) {
+        auto created = session.CreateInstancePreview(root);
+        if(!created) {
+            return std::unexpected(created.error());
         }
-        previewRevision_ = revision;
+        auto& level = **created;
+        auto actor = level.CreateEntity("Preview Instance");
+        auto* model = actor.AddComponent<PrimitiveRenderComponent>();
+        if(!model) {
+            return std::unexpected(Error(ErrorCategory::Scene, 393, "Cannot create the preview mesh component."));
+        }
+        // Meshを明示指定した場合はアセット由来の既定Meshより優先する。
+        std::string mesh = previewMesh;
+        if(mesh.empty()) {
+            const auto setDefaultMesh = [&](const AnimationClipDocument& clip) {
+                mesh = clip.skeletonSource.empty() ? clip.source : clip.skeletonSource;
+            };
+            if(const auto* clip = std::get_if<AnimationClipDocument>(&value)) {
+                setDefaultMesh(*clip);
+            } else if(const auto* controller = std::get_if<AnimatorDocument>(&value)) {
+                const auto entry = std::ranges::find(controller->states, controller->entry, &AnimatorState::name);
+                if(entry != controller->states.end()) {
+                    const auto& asset = entry->blend == "Clip" || entry->motions.empty() ? entry->asset : entry->motions.front().asset;
+                    if(const auto entryClip = level.Animations().PlaybackClip(asset)) {
+                        setDefaultMesh(**entryClip);
+                    }
+                }
+            }
+        }
+        model->shape = mesh.empty() ? PrimitiveShape::Sphere : PrimitiveShape::Asset;
+        model->meshAsset = std::move(mesh);
+        model->staticLighting = false;
+        previewTarget_ = actor.GetComponent<PersistentIdComponent>()->value;
         previewReference_ = reference;
         previewKind_ = value.index();
-        previewEntity_ = selection;
+        activePreviewMesh_ = previewMesh;
+        previewLevel_ = std::move(*created);
     }
-    auto* level = session.GetPreviewLevel();
-    auto target = level->FindEntity(selection);
-    if(!target.IsAlive()) {
-        return std::unexpected(Error(ErrorCategory::Scene, 393, "Select an Entity to preview."));
-    }
-    if(playing) {
-        time += deltaTime;
+    auto* level = previewLevel_.get();
+    auto target = level->FindEntity(previewTarget_);
+    const float step = playing ? deltaTime * previewSpeed : 0.0f;
+    // Clip/Timelineは再生ヘッドを共通時計で進め、インスタンスへ時刻を明示的に渡す。
+    if(const auto* clip = std::get_if<AnimationClipDocument>(&value)) {
+        time = AnimationClipTime(time + step, clip->duration, playing && previewLoop);
+        playing = playing && (previewLoop ? clip->duration > 0 : time < clip->duration);
+    } else if(const auto* timeline = std::get_if<TimelineDocument>(&value)) {
+        time = AnimationClipTime(time + step, timeline->duration, playing && previewLoop);
+        playing = playing && (previewLoop ? timeline->duration > 0 : time < timeline->duration);
     }
     if(auto* clip = std::get_if<AnimationClipDocument>(&value)) {
-        if(clip->kind == AnimationClipKind::Legacy) {
-            time = AnimationClipTime(time, clip->duration, clip->loop);
-        }
-        level->Animations().OverrideClip(reference, *clip);
+        level->Animations().OverrideClip(PreviewClipReference(), *clip);
         target.RemoveComponent<AnimatorComponent>();
         target.RemoveComponent<TimelinePlayerComponent>();
         if(clip->kind == AnimationClipKind::Keyframe) {
@@ -369,10 +527,13 @@ Result<void> AnimationStudioDocument::Preview(EditorSession& session, float delt
             if(!component) {
                 component = target.AddComponent<KeyframeAnimationComponent>();
             }
-            component->clipAsset = reference;
+            // アセット再生をStudioの時計で駆動する。
+            component->directPlayback = true;
+            component->clipAsset = PreviewClipReference();
+            component->speedCurveAsset = previewSpeedCurve;
             component->elapsed = time;
             component->playing = false;
-            component->loop = clip->loop;
+            component->loop = false;
             return level->Update(0);
         }
         if(clip->kind == AnimationClipKind::Skeletal) {
@@ -382,10 +543,16 @@ Result<void> AnimationStudioDocument::Preview(EditorSession& session, float delt
             if(!component) {
                 component = target.AddComponent<SkeletalAnimationComponent>();
             }
-            component->clipAsset = reference;
+            // アセット再生をStudioの時計で駆動する。
+            component->directPlayback = true;
+            component->clipAsset = PreviewClipReference();
+            component->speedCurveAsset = previewSpeedCurve;
             component->elapsed = time;
             component->playing = false;
-            component->loop = clip->loop;
+            component->loop = false;
+            component->blendClipAsset.clear();
+            component->layerAsset.clear();
+            component->applyRootMotion = false;
             return level->Update(0);
         }
         target.RemoveComponent<KeyframeAnimationComponent>();
@@ -396,34 +563,61 @@ Result<void> AnimationStudioDocument::Preview(EditorSession& session, float delt
         }
         target.RemoveComponent<AnimatorComponent>();
         target.RemoveComponent<TimelinePlayerComponent>();
-        player->PlayAsset(reference);
+        player->PlayAsset(PreviewClipReference());
         player->time = time;
-        player->loop = clip->loop;
+        player->loop = false;
         player->playing = false;
     } else if(auto* controller = std::get_if<AnimatorDocument>(&value)) {
         // Controller/Timelineの未保存draftは評価器のoverrideから使用する。
         level->Animations().OverrideController(reference, *controller);
+        const auto entry = std::ranges::find(controller->states, controller->entry, &AnimatorState::name);
+        if(entry != controller->states.end()) {
+            const auto& asset = entry->blend == "Clip" || entry->motions.empty() ? entry->asset : entry->motions.front().asset;
+            if(const auto entryClip = level->Animations().PlaybackClip(asset)) {
+                const auto kind = EffectiveAnimationClipKind(**entryClip);
+                if(kind == AnimationClipKind::Skeletal) {
+                    target.RemoveComponent<KeyframeAnimationComponent>();
+                    if(!target.GetComponent<SkeletalAnimationComponent>()) {
+                        static_cast<void>(target.AddComponent<SkeletalAnimationComponent>());
+                    }
+                } else if(kind == AnimationClipKind::Keyframe) {
+                    target.RemoveComponent<SkeletalAnimationComponent>();
+                    if(!target.GetComponent<KeyframeAnimationComponent>()) {
+                        static_cast<void>(target.AddComponent<KeyframeAnimationComponent>());
+                    }
+                }
+            }
+        }
+        // 変更した入力だけを渡し、Runtime が消費した Trigger を次フレームで再設定しない。
+        const auto applyParameters = [&](auto& component) {
+            if(const auto loaded = component.controller.SetParameters(component.controllerParameters); !loaded) {
+                return;
+            }
+            for(const auto& [name, input] : previewParameterChanges) {
+                component.controller.SetFloat(name, input);
+            }
+            if(!previewParameterChanges.empty()) {
+                component.controllerParameters = component.controller.Parameters();
+            }
+            previewParameterChanges.clear();
+        };
         if(auto* skeletal = target.GetComponent<SkeletalAnimationComponent>()) {
+            skeletal->directPlayback = false;
             skeletal->controllerAsset = reference;
             skeletal->playing = playing;
-            for(const auto& parameter : controller->parameters) {
-                skeletal->controller.SetFloat(parameter.name, parameter.value);
-            }
-            skeletal->controllerParameters = skeletal->controller.Parameters();
+            applyParameters(*skeletal);
             target.RemoveComponent<AnimatorComponent>();
             target.RemoveComponent<TimelinePlayerComponent>();
-            return level->Update(playing ? deltaTime : 0);
+            return level->Update(step);
         }
         if(auto* keyframe = target.GetComponent<KeyframeAnimationComponent>()) {
+            keyframe->directPlayback = false;
             keyframe->controllerAsset = reference;
             keyframe->playing = playing;
-            for(const auto& parameter : controller->parameters) {
-                keyframe->controller.SetFloat(parameter.name, parameter.value);
-            }
-            keyframe->controllerParameters = keyframe->controller.Parameters();
+            applyParameters(*keyframe);
             target.RemoveComponent<AnimatorComponent>();
             target.RemoveComponent<TimelinePlayerComponent>();
-            return level->Update(playing ? deltaTime : 0);
+            return level->Update(step);
         }
         auto* animator = target.GetComponent<AnimatorComponent>();
         if(!animator) {
@@ -432,13 +626,27 @@ Result<void> AnimationStudioDocument::Preview(EditorSession& session, float delt
         target.RemoveComponent<TimelinePlayerComponent>();
         animator->controllerAsset = reference;
         animator->playing = playing;
-        for(const auto& parameter : controller->parameters) {
-            animator->SetFloat(parameter.name, parameter.value);
+        for(const auto& [name, input] : previewParameterChanges) {
+            animator->SetFloat(name, input);
         }
+        previewParameterChanges.clear();
     } else {
         const auto& timelineDocument = std::get<TimelineDocument>(value);
-        time = AnimationClipTime(time, timelineDocument.duration, timelineDocument.loop);
-        level->Animations().OverrideTimeline(reference, timelineDocument);
+        auto previewTimeline = timelineDocument;
+        previewTimeline.loop = false;
+        // 選択したターゲットのトラックだけを、専用インスタンスのルートへ割り当てる。
+        std::erase_if(previewTimeline.tracks, [&](const auto& track) { return track.target != previewTimelineTarget; });
+        for(auto& track : previewTimeline.tracks) {
+            track.target.clear();
+        }
+        if(!target.GetComponent<CameraComponent>()) {
+            // Cameraプロパティも同じインスタンスで評価し、FOVを独立カメラへ反映する。
+            if(auto* camera = target.AddComponent<CameraComponent>()) {
+                camera->enabled = false;
+                camera->verticalFieldOfViewRadians = .785398f;
+            }
+        }
+        level->Animations().OverrideTimeline(reference, previewTimeline);
         auto* timeline = target.GetComponent<TimelinePlayerComponent>();
         if(!timeline) {
             timeline = target.AddComponent<TimelinePlayerComponent>();
@@ -447,11 +655,38 @@ Result<void> AnimationStudioDocument::Preview(EditorSession& session, float delt
         timeline->playing = false;
         timeline->time = time;
     }
-    return level->Update(value.index() == 1 && playing ? deltaTime : 0);
+    return level->Update(value.index() == 1 ? step : 0);
 }
-void AnimationStudioDocument::StopPreview(EditorSession& session) {
+void AnimationStudioDocument::PreparePreviewCamera(Level& level, RenderScene& scene) const {
+    scene.grid = MakeEditorPreviewFloor(previewGrid);
+    const auto actor = level.FindEntity(previewTarget_);
+    const auto* model = actor.GetComponent<PrimitiveRenderComponent>();
+    const bool sphere = model && model->shape == PrimitiveShape::Sphere;
+    scene.grid.height = sphere ? -.5f : 0.0f;
+    scene.directionalLight.direction = {.36f, .8f, -.48f};
+    scene.directionalLight.intensity = 2.0f;
+    scene.ambientIrradiance = {.12f, .12f, .12f};
+    Vector3 center = previewPan + Vector3{0, sphere ? 0.0f : .8f, 0};
+    if(const auto* transform = actor.GetComponent<TransformComponent>()) {
+        center = center + Vector3{transform->worldMatrix.elements[12], transform->worldMatrix.elements[13],
+            transform->worldMatrix.elements[14]};
+    }
+    const auto* camera = actor.GetComponent<CameraComponent>();
+    const float fov = camera ? std::clamp(camera->verticalFieldOfViewRadians, .01f, 3.0f) : .785398f;
+    const Vector3 forward{std::cos(previewPitch) * std::sin(previewYaw), -std::sin(previewPitch),
+        std::cos(previewPitch) * std::cos(previewYaw)};
+    const auto world = MakeAffineMatrix(Vector3::One(), Quaternion::FromEulerRadians({previewPitch, previewYaw, 0}),
+        center - forward * previewDistance);
+    if(const auto view = TryInverse(world)) {
+        const auto projection = MakePerspectiveFovMatrix(fov, 16.0f / 9, .02f, 10000);
+        scene.camera = RenderCamera{{}, *view, projection, Multiply(*view, projection)};
+    }
+}
+void AnimationStudioDocument::StopPreview(EditorSession&) {
     preview = playing = false;
-    session.EndAnimationPreview();
+    previewImageVisible = false;
+    previewParameterChanges.clear();
+    previewLevel_.reset();
 }
 void AnimationStudioDocument::Report(const Result<void>& result) {
     if(!result) {

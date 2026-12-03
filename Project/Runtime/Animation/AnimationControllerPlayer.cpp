@@ -30,6 +30,30 @@ void AnimationControllerPlayer::SetBool(const std::string& name, bool value) {
 void AnimationControllerPlayer::SetTrigger(const std::string& name) {
     SetBool(name, true);
 }
+Result<float> AnimationControllerPlayer::GetParameter(const AnimatorDocument& document, const std::string& name, std::string_view type) const {
+    const auto definition = std::ranges::find(document.parameters, name, &AnimatorParameter::name);
+    if(definition == document.parameters.end() || definition->type != type) {
+        return std::unexpected(ControllerError("unknown parameter or type mismatch: " + name));
+    }
+    const auto value = std::ranges::find(parameters_, name, &std::pair<std::string, float>::first);
+    return value == parameters_.end() ? definition->value : value->second;
+}
+Result<void> AnimationControllerPlayer::SetParameter(const AnimatorDocument& document, const std::string& name, std::string_view type, float value) {
+    const auto previous = GetParameter(document, name, type);
+    if(!previous) {
+        return std::unexpected(previous.error());
+    }
+    if(!std::isfinite(value) || ((type == "Bool" || type == "Trigger") && value != 0 && value != 1) ||
+        (type == "Int" && std::trunc(value) != value)) {
+        return std::unexpected(ControllerError("invalid parameter value: " + name));
+    }
+    SetFloat(name, value);
+    return {};
+}
+float AnimationControllerPlayer::BlendWeight() const noexcept {
+    return next_.empty() ? 0.0f : fadeDuration_ <= 0 ? 1.0f :
+        static_cast<float>(std::clamp(fadeElapsed_ / fadeDuration_, 0.0, 1.0));
+}
 Result<void> AnimationControllerPlayer::SetParameters(const std::string& text) {
     if(text == lastParameters_) {
         return {};
@@ -305,6 +329,15 @@ Result<void> AnimationControllerPlayer::Update(const AnimatorDocument& document,
         }
     }
     samples_ = std::move(result);
+    return {};
+}
+Result<void> AnimationControllerPlayer::PlayState(const AnimatorDocument& document, const std::string& name) {
+    if(std::ranges::find(document.states, name, &AnimatorState::name) == document.states.end()) {
+        return std::unexpected(ControllerError("unknown state: " + name));
+    }
+    // 実行中の遷移だけを解除し、個体のパラメータ値は維持する。
+    Stop();
+    state_ = name;
     return {};
 }
 void AnimationControllerPlayer::Stop() {

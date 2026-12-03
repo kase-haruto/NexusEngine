@@ -105,17 +105,43 @@ public sealed class GamepadInputState
 [Flags]
 public enum InputTriggerEvent : uint { Started=1, Ongoing=2, Triggered=4, Completed=8, Canceled=16 }
 
+/// <summary>Input Action アセットの永続 UUID 参照。</summary>
+public readonly struct InputActionReference
+{
+    private readonly string? asset;
+    public string Asset => asset ?? "";
+    public InputActionReference(string asset) => this.asset = InputMappingContextReference.Validate(asset);
+    public override string ToString() => Asset;
+}
+/// <summary>Mapping Context アセットの永続 UUID 参照。</summary>
+public readonly struct InputMappingContextReference
+{
+    private readonly string? asset;
+    public string Asset => asset ?? "";
+    public InputMappingContextReference(string asset) => this.asset = Validate(asset);
+    public override string ToString() => Asset;
+
+    internal static string Validate(string asset)
+    {
+        if (asset == "") return asset;
+        if (asset == null || !asset.StartsWith("asset://", StringComparison.Ordinal) ||
+            !Guid.TryParseExact(asset.Substring(8), "D", out var id))
+            throw new ArgumentException("Expected an input asset UUID reference.", nameof(asset));
+        return "asset://" + id.ToString("D");
+    }
+}
 public sealed class InputActions
 {
     private readonly Dictionary<string, ActionValue> actions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> assetNames = new(StringComparer.Ordinal);
     public string Context { get; }
     public bool Focused { get; }
     private readonly struct ActionValue
     {
-        public readonly Vector2 Value;
+        public readonly Vector3 Value;
         public readonly bool Down, Pressed, Released;
         public readonly uint Events;
-        public ActionValue(Vector2 value, bool down, bool pressed, bool released, uint events)
+        public ActionValue(Vector3 value, bool down, bool pressed, bool released, uint events)
         {
             Value = value;
             Down = down;
@@ -126,7 +152,7 @@ public sealed class InputActions
     }
     internal InputActions(byte[] data)
     {
-        if(data.Length != 3016 || BitConverter.ToUInt32(data, 0) > 32 || BitConverter.ToUInt32(data, 4) > 1)
+        if((data.Length != 3016 && data.Length != 3784) || BitConverter.ToUInt32(data, 0) > 32 || BitConverter.ToUInt32(data, 4) > 1)
             throw new InvalidOperationException("Input Actions ABI mismatch.");
         Context = Name(data, 8);
         Focused = BitConverter.ToUInt32(data, 4) != 0;
@@ -135,12 +161,25 @@ public sealed class InputActions
         {
             var offset = 72 + index * 88;
             var name = Name(data, offset);
-            var value = new Vector2(BitConverter.ToSingle(data, offset + 68), BitConverter.ToSingle(data, offset + 72));
+            var z = data.Length == 3784 ? BitConverter.ToSingle(data, 3016 + index * 4) : 0f;
+            var value = new Vector3(BitConverter.ToSingle(data, offset + 68), BitConverter.ToSingle(data, offset + 72), z);
             if(BitConverter.ToUInt32(data, offset + 64) > 2 ||
-                float.IsNaN(value.X) || float.IsInfinity(value.X) || float.IsNaN(value.Y) || float.IsInfinity(value.Y) ||
+                float.IsNaN(value.X) || float.IsInfinity(value.X) || float.IsNaN(value.Y) || float.IsInfinity(value.Y) || float.IsNaN(z) || float.IsInfinity(z) ||
                 BitConverter.ToUInt32(data, offset + 76) > 1 || BitConverter.ToUInt32(data, offset + 80) > 1 ||
                 BitConverter.ToUInt32(data, offset + 84) > 1 || actions.ContainsKey(name))
                 throw new InvalidOperationException("Invalid Input Action state.");
+            if (data.Length == 3784)
+            {
+                var assetOffset = 3272 + index * 16;
+                if (BitConverter.ToUInt32(data, 3144 + index * 4) > 3)
+                    throw new InvalidOperationException("Invalid Input Action asset state.");
+                if (BitConverter.ToUInt64(data, assetOffset) != 0 || BitConverter.ToUInt64(data, assetOffset + 8) != 0)
+                {
+                    var hex = BitConverter.ToString(data, assetOffset, 16).Replace("-", "").ToLowerInvariant();
+                    var id = Guid.ParseExact(hex, "N");
+                    assetNames.Add("asset://" + id.ToString("D"), name);
+                }
+            }
             var events = BitConverter.ToUInt32(data, 2888 + index * 4);
             if (events > 31) throw new InvalidOperationException("Invalid Input trigger events.");
             actions.Add(name, new ActionValue(value, BitConverter.ToUInt32(data, offset + 76) != 0,
@@ -160,7 +199,18 @@ public sealed class InputActions
     public bool Pressed(string name) => actions.TryGetValue(name, out var action) && action.Pressed;
     public bool Released(string name) => actions.TryGetValue(name, out var action) && action.Released;
     public float Value(string name) => actions.TryGetValue(name, out var action) ? action.Value.X : 0;
-    public Vector2 Vector2(string name) => actions.TryGetValue(name, out var action) ? action.Value : default;
+    public Vector2 Vector2(string name) => actions.TryGetValue(name, out var action) ? new Vector2(action.Value.X, action.Value.Y) : default;
+    public Vector3 Vector3(string name) => actions.TryGetValue(name, out var action) ? action.Value : default;
+    private string Resolve(InputActionReference action) => assetNames.TryGetValue(action.Asset, out var name) ? name : "";
+    public bool Contains(InputActionReference action) => Contains(Resolve(action));
+    public bool Triggered(InputActionReference action) => Triggered(Resolve(action));
+    public bool Down(InputActionReference action) => Down(Resolve(action));
+    public bool Pressed(InputActionReference action) => Pressed(Resolve(action));
+    public bool Released(InputActionReference action) => Released(Resolve(action));
+    public float Value(InputActionReference action) => Value(Resolve(action));
+    public Vector2 Vector2(InputActionReference action) => Vector2(Resolve(action));
+    public Vector3 Vector3(InputActionReference action) => Vector3(Resolve(action));
+    public bool HasEvent(InputActionReference action, InputTriggerEvent events) => HasEvent(Resolve(action), events);
 }
 public sealed partial class GameWorld
 {
@@ -169,13 +219,15 @@ public sealed partial class GameWorld
     public InputActions ReadActions()
     {
         var request = new byte[68];
-        BitConverter.GetBytes(4u).CopyTo(request, 0);
+        BitConverter.GetBytes(8u).CopyTo(request, 0);
         return new InputActions(InvokeWorldCommand("nexus.engine.input", default, request, false));
     }
     /// <summary>次のframeからContextを追加する。高いpriorityが同じ入力を優先する。</summary>
     public void AddMappingContext(string context, int priority = 0) => ChangeMappingContext(5u, context, priority);
     public void RemoveMappingContext(string context) => ChangeMappingContext(6u, context, 0);
     public void ClearMappingContexts() => ChangeMappingContext(7u, "", 0);
+    public void AddMappingContext(InputMappingContextReference context, int priority = 0) => AddMappingContext(context.Asset, priority);
+    public void RemoveMappingContext(InputMappingContextReference context) => RemoveMappingContext(context.Asset);
     private void ChangeMappingContext(uint operation, string context, int priority)
     {
         if (context == null || (operation != 7 && context.Length == 0)) throw new ArgumentException("Context is required.", nameof(context));

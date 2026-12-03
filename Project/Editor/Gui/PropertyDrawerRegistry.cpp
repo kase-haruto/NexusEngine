@@ -11,7 +11,7 @@ UI::ItemResult PropertyDrawerRegistry::Draw(const UI::ItemOptions& options, Prop
     return {};
 }
 void PropertyDrawerRegistry::RegisterDefaults() {
-    const auto integerChoices = [](const UI::ItemOptions& options, PropertyValue& value, const PropertyDescriptor& property, const LocalizationService&) {
+    const auto integerChoices = [](const UI::ItemOptions& options, PropertyValue& value, const PropertyDescriptor& property, const LocalizationService& text) {
         auto* integer = std::get_if<int>(&value);
         if(!integer) {
             return UI::ItemResult{};
@@ -25,7 +25,7 @@ void PropertyDrawerRegistry::RegisterDefaults() {
         } else {
             for(const auto& [number, label] : property.enumValues) {
                 static_cast<void>(number);
-                labels.push_back(label);
+                labels.push_back(text.Text(label));
             }
         }
         for(size_t index = 0; index < labels.size(); ++index) {

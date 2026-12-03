@@ -23,6 +23,9 @@
 #include "Foundation/Logging/Logger.h"
 
 namespace NexusEngine {
+    void PrimitiveRenderer::SetSkeletonPreview(bool visible) noexcept {
+        skeletonPreview_ = visible;
+    }
 	struct RendererModelResources {
 		std::unordered_map<uint64_t, std::shared_ptr<const MeshResource>> meshes;
 		std::unordered_map<uint64_t, std::shared_ptr<PrimitiveRenderer::SharedTexture>> textures;
@@ -664,7 +667,34 @@ namespace NexusEngine {
         }
         auto outlined = selectionOutline_.Render(context, selectionDraws_);
         if(!outlined) NEXUS_LOG_ERROR("Selection", outlined.error().GetMessageText());
-        auto debug = debugDraw_.Render(context, projection, renderScene_->debugLines);
+        // Skinと描画が共有した姿勢を使い、診断表示のための再評価を避ける。
+        std::vector<DebugDrawLine> previewLines;
+        std::span<const DebugDrawLine> lines = renderScene_->debugLines;
+        if(skeletonPreview_) {
+            previewLines.assign(lines.begin(), lines.end());
+            for(size_t index = 0; index < objectCount; ++index) {
+                const auto& object = renderScene_->primitives[index];
+                const auto& transforms = objectPoses[index]->GetNodeWorldTransforms();
+                for(const auto& skin : modelAsset_->skins) {
+                    for(const auto joint : skin.joints) {
+                        if(joint < object.nodeBegin || joint >= object.nodeEnd || joint >= transforms.size() ||
+                            joint >= modelAsset_->nodes.size() || previewLines.size() >= 4096) {
+                            continue;
+                        }
+                        const auto parent = modelAsset_->nodes[joint].parentIndex;
+                        if(parent < object.nodeBegin || parent >= object.nodeEnd || parent >= transforms.size()) {
+                            continue;
+                        }
+                        const auto from = Multiply(transforms[parent], object.worldMatrix);
+                        const auto to = Multiply(transforms[joint], object.worldMatrix);
+                        previewLines.push_back({{from.At(3, 0), from.At(3, 1), from.At(3, 2)},
+                            {to.At(3, 0), to.At(3, 1), to.At(3, 2)}, {1.0f, .65f, .2f, 1.0f}, false});
+                    }
+                }
+            }
+            lines = previewLines;
+        }
+        auto debug = debugDraw_.Render(context, projection, lines);
         if(!debug) {
             NEXUS_LOG_ERROR("DebugDraw", debug.error().GetMessageText());
         }

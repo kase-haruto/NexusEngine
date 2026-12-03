@@ -456,21 +456,25 @@ NexusGameStatus NEXUS_GAME_CALL Input(void* state, NexusEntityHandle entity, Nex
         NexusInputActionRequestV1 query {};
         std::memcpy(&query, request.data, sizeof(query));
         auto& level = *static_cast<WorldEntry*>(state)->level;
-        if(query.operation == 2 || query.operation == 4) {
+        if(query.operation == 2 || query.operation == 4 || query.operation == 8) {
             for(char value : query.context) {
                 if(value != 0) {
                     return NEXUS_GAME_INVALID_ARGUMENT;
                 }
             }
-            *length = query.operation == 2 ? sizeof(NexusInputActionsFrameV1) : sizeof(NexusEnhancedInputFrameV1);
+            *length = query.operation == 2 ? sizeof(NexusInputActionsFrameV1) :
+                query.operation == 4 ? sizeof(NexusEnhancedInputFrameV1) : sizeof(NexusEnhancedInputFrameV2);
             if(capacity < *length) {
                 return NEXUS_GAME_BUFFER_TOO_SMALL;
             }
             if(query.operation == 2) {
                 const auto& snapshot = level.InputActions();
                 std::memcpy(response, &snapshot, sizeof(snapshot));
-            } else {
+            } else if(query.operation == 4) {
                 const auto& snapshot = level.EnhancedInputActions();
+                std::memcpy(response, &snapshot, sizeof(snapshot));
+            } else {
+                const auto& snapshot = level.EnhancedInputActions3D();
                 std::memcpy(response, &snapshot, sizeof(snapshot));
             }
             return NEXUS_GAME_OK;

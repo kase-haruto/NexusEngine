@@ -2,7 +2,7 @@
 #include "Foundation/Reflection/ReflectionMarkers.h"
 #include <array>
 #include <cmath>
-NEXUS_REFLECT_COMPONENT(RigidBodyComponent, "RigidBody", "component.rigidBody", enabled, motion, shape, halfExtent, radius, halfHeight, mass, friction, restitution, gravityScale, velocity, angularVelocity, sensor, continuous, collisionLayer, collisionMask, linearDamping, angularDamping, allowSleeping)
+NEXUS_REFLECT_COMPONENT(RigidBodyComponent, "RigidBody", "component.rigidBody", enabled, motion, shape, halfExtent, radius, halfHeight, mass, friction, restitution, gravityScale, velocity, angularVelocity, sensor, continuous, collisionLayer, collisionMask, linearDamping, angularDamping, allowSleeping, positionConstraints, rotationConstraints)
 NEXUS_COMPONENT_EDITOR(RigidBodyComponent, "Physics", "componentBrowser.description.rigidBody", "component.Physics")
 
 namespace NexusEngine {
@@ -22,12 +22,18 @@ struct RigidBodyComponent {
     bool sensor = false; //< 接触応答のないtrigger body
     // 旧Levelで省略された場合も、従来のJolt既定値と同じ運動になる。
     float linearDamping = 0.05f, angularDamping = 0.05f; //< Dynamicの速度減衰率（1/s）
+    int positionConstraints = 0; //< ワールドX/Y/Zの並進を固定するビット（1/2/4）
+    int rotationConstraints = 0; //< ワールドX/Y/Zの回転を固定するビット（1/2/4）
     bool allowSleeping = true; //< Dynamicが静止時に自動休止へ移行できるか
     bool continuous = false; //< DynamicでLinearCast CCDを使い、高速移動時のすり抜けを抑制する
     int collisionLayer = 0, collisionMask = -1; //< 所属layer。maskは保存互換用。接触可否はProject共通マトリクスで決める
     std::array<float, 3> force{}, impulse{}; //< 次Physics stepで消費する値。保存対象外
     /** \brief solverへ非有限値・不正形状を渡さない。Editorの共通setterも同じ検証を使う */
     bool IsValid() const noexcept {
+        if(positionConstraints < 0 || positionConstraints > 7 || rotationConstraints < 0 ||
+            rotationConstraints > 7 || (motion == 1 && positionConstraints == 7 && rotationConstraints == 7)) {
+            return false;
+        }
         if(motion < 0 || motion > 2 || shape < 0 || shape > 2 || collisionLayer < 0 || collisionLayer > 31) return false;
         for(float value : halfExtent) if(!std::isfinite(value) || value <= 0 || value > 100000) return false;
         for(const auto* vector : {&velocity,&angularVelocity}) for(float value : *vector) if(!std::isfinite(value) || std::abs(value)>1000000) return false;

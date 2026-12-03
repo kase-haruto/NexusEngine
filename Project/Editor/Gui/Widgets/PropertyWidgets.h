@@ -6,6 +6,18 @@
 #include <string>
 
 namespace NexusEngine::UI {
+/** 2列のDetailsを構成し、入力側に利用可能な幅を渡す。 */
+class PropertyTable final {
+public:
+    explicit PropertyTable(const char* id);
+    ~PropertyTable();
+    PropertyTable(const PropertyTable&) = delete;
+    PropertyTable& operator=(const PropertyTable&) = delete;
+    /** \brief ラベルとツールチップを表示し、入力列へ移動する。 */
+    bool Row(std::string_view label, const char* tooltip = nullptr) const;
+private:
+    bool open_ = false; //< ImGuiがTableの描画を受け入れた場合だけ終了する
+};
 /*-----------------------------------------------------------------------------------------
  * PropertyWidgets
  * - 安定ID、共通Style、編集区間を持つ再利用可能なProperty入力部品

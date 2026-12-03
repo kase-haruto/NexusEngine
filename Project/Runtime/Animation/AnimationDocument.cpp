@@ -112,6 +112,7 @@ Result<void> ValidateAnimationDocument(const AnimatorDocument& document) {
     std::set<std::string> states, parameters;
     for(const auto& parameter : document.parameters) {
         if(parameter.name.empty() || !parameters.insert(parameter.name).second || !std::isfinite(parameter.value) ||
+            (parameter.position && (!std::isfinite((*parameter.position)[0]) || !std::isfinite((*parameter.position)[1]))) ||
             (parameter.type != "Float" && parameter.type != "Int" && parameter.type != "Bool" && parameter.type != "Trigger")) {
             return std::unexpected(InvalidAnimation("invalid or duplicate parameter"));
         }
@@ -240,7 +241,11 @@ Result<AnimatorDocument> LoadAnimatorDocument(const std::filesystem::path& file)
         AnimatorDocument document;
         document.entry = json.at("entry");
         for(const auto& parameter : json.value("parameters", Json::array())) {
-            document.parameters.push_back({parameter.at("name"), parameter.at("type"), parameter.value("value", 0.0f)});
+            AnimatorParameter parsed{parameter.at("name"), parameter.at("type"), parameter.value("value", 0.0f)};
+            if(parameter.contains("position")) {
+                parsed.position = parameter.at("position").get<std::array<float, 2>>();
+            }
+            document.parameters.push_back(std::move(parsed));
         }
         for(const auto& stateJson : json.at("states")) {
             AnimatorState state;
@@ -349,7 +354,11 @@ Result<void> SaveAnimationDocument(const std::filesystem::path& file, const Anim
     }
     Json json{{"version", 1}, {"entry", document.entry}, {"parameters", Json::array()}, {"states", Json::array()}, {"transitions", Json::array()}};
     for(const auto& parameter : document.parameters) {
-        json["parameters"].push_back({{"name", parameter.name}, {"type", parameter.type}, {"value", parameter.value}});
+        Json item{{"name", parameter.name}, {"type", parameter.type}, {"value", parameter.value}};
+        if(parameter.position) {
+            item["position"] = *parameter.position;
+        }
+        json["parameters"].push_back(std::move(item));
     }
     for(const auto& state : document.states) {
         Json item{{"name", state.name}, {"asset", state.asset}, {"speed", state.speed}, {"loop", state.loop}, {"position", state.position},

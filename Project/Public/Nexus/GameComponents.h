@@ -10,7 +10,8 @@
 enum NexusComponentOperation {
     NEXUS_COMPONENT_HAS = 1, NEXUS_COMPONENT_ADD = 2, NEXUS_COMPONENT_REMOVE = 3,
     NEXUS_COMPONENT_READ = 4, NEXUS_COMPONENT_WRITE = 5, NEXUS_COMPONENT_QUERY = 6,
-    NEXUS_COMPONENT_ATTACHMENT = 7, NEXUS_COMPONENT_WRITE_ATTACHED = 8, NEXUS_COMPONENT_READ_ATTACHED = 9
+    NEXUS_COMPONENT_ATTACHMENT = 7, NEXUS_COMPONENT_WRITE_ATTACHED = 8, NEXUS_COMPONENT_READ_ATTACHED = 9,
+    NEXUS_COMPONENT_ANIMATION_CONTROL = 10, NEXUS_COMPONENT_ANIMATION_READ = 11
 };
 enum NexusComponentValueKind {
     NEXUS_COMPONENT_BOOL = 1, NEXUS_COMPONENT_INT = 2, NEXUS_COMPONENT_FLOAT = 3,
@@ -37,7 +38,7 @@ typedef struct NexusComponentValueV1 {
 typedef struct NexusComponentRequestV1 {
     uint32_t operation, typeLength, propertyLength; //< 安定Type / Property ID。class名推測は行わない
     uint32_t offset, limit, reserved; //< Queryはcursor / 件数。ATTACHED操作ではtokenの下位 / 上位32bit
-    NexusComponentValueV1 value; //< Write / WriteAttachedだけが使用し、他操作では全fieldを0とする
+    NexusComponentValueV1 value; //< Write / WriteAttached / AnimationControlが使用し、他操作では全fieldを0とする
 } NexusComponentRequestV1;
 /* Query応答はheaderの後ろにcount個のNexusEntityHandleをコピーする。
  * nextOffset=UINT32_MAXは終端。Has応答はuint32_t 0 / 1、Read応答はValueとStringの連結。

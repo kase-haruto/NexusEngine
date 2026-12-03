@@ -25,10 +25,14 @@
 #include "Foundation/Reflection/ReinstancingService.h"
 
 namespace NexusEngine {
-	Result<void> EditorApplication::PrepareAssets(std::vector<ModelAssetLibrary::Request> requests) {
+	Result<void> EditorApplication::PrepareAssets(std::vector<ModelAssetLibrary::Request> required,
+        std::vector<ModelAssetLibrary::Request> previewRequests) {
+        auto requests = required;
+        requests.insert(requests.end(), previewRequests.begin(), previewRequests.end());
 		// 空のEntityや組み込み形状の未使用ファイル名は、GPUアセット集合を変えない。
 		std::erase_if(requests, [](const auto& request) { return request.shape == PrimitiveShape::Asset && request.mesh.empty(); });
 		for(auto& request : requests) if(request.shape != PrimitiveShape::Asset) request.mesh.clear();
+		for(auto& request : required) if(request.shape != PrimitiveShape::Asset) request.mesh.clear();
 		std::ranges::sort(requests, [](const auto& a, const auto& b) {
 			return std::tie(a.shape, a.mesh, a.texture, a.animationAsset, a.blendAnimationAsset, a.layers) < std::tie(b.shape, b.mesh, b.texture, b.animationAsset, b.blendAnimationAsset, b.layers);
 		});
@@ -52,6 +56,15 @@ namespace NexusEngine {
 					NEXUS_LOG_ERROR("Assets", built.error().GetMessageText());
 				} else {
 					auto& prepared = **built;
+                    if(workspace_) {
+                        if(prepared.previewError.empty()) {
+                            session_.Diagnostics().Resolve("preview.assets");
+                        } else {
+                            session_.Diagnostics().Set("preview.assets", prepared.previewError, true);
+                            workspace_->AnimationStudio().Report(std::unexpected(
+                                Error(ErrorCategory::Resource, 131, prepared.previewError)));
+                        }
+                    }
 					const auto publicationStart = std::chrono::steady_clock::now();
 					if(prepared.renderer) {
 						auto idle = graphicsSystem_->WaitForIdle(); if(!idle) return idle;
@@ -95,22 +108,31 @@ namespace NexusEngine {
 		}
 		if(!assetBuild_.valid() && resolvedAssetRequestRevision_ != assetRequestRevision_ && failedAssetRequestRevision_ != assetRequestRevision_) {
 			auto library = std::make_unique<ModelAssetLibrary>(*modelLibrary_);
-			const bool withPreview = workspace_ && session_.GetCameraPreview().IsValid() && workspace_->Viewport().IsCameraPreviewVisible();
+			const bool withPreview = workspace_ && (workspace_->AnimationStudio().previewImageVisible || (session_.GetCameraPreview().IsValid() && workspace_->Viewport().IsCameraPreviewVisible()));
 			const bool reusePreview = cameraPreviewRenderer_ != nullptr;
 			auto reuse = materialRenderer_->CaptureModelResources();
 			assetBuildCancellation_ = std::stop_source{};
 			buildingAssetRevision_ = assetRequestRevision_;
 			assetBuild_ = std::async(std::launch::async,
-				[library = std::move(library), requests = std::move(requests), reuse = std::move(reuse), current = modelAsset_,
+				[library = std::move(library), requests = std::move(requests), required = std::move(required),
+                 reuse = std::move(reuse), current = modelAsset_,
 				 graphics = graphicsSystem_, withPreview, reusePreview, cancellation = assetBuildCancellation_.get_token()]() mutable -> Result<std::unique_ptr<PreparedAssets>> {
 					auto prepared = std::make_unique<PreparedAssets>();
 					const auto start = std::chrono::steady_clock::now();
 					library->Retain(requests);
-					for(const auto& request : requests) {
-						if(cancellation.stop_requested()) return std::unexpected(Error(ErrorCategory::Resource,132,"Asset preparation cancelled."));
-						auto range = library->Resolve(request);
-						if(!range) return std::unexpected(std::move(range.error()));
-					}
+                    // Studioの互換性エラーで通常シーンの更新まで中断しない。
+                    for(const auto& request : requests) {
+                        if(cancellation.stop_requested()) {
+                            return std::unexpected(Error(ErrorCategory::Resource, 132, "Asset preparation cancelled."));
+                        }
+                        const auto range = library->Resolve(request);
+                        if(!range) {
+                            if(std::ranges::find(required, request) != required.end()) {
+                                return std::unexpected(range.error());
+                            }
+                            prepared->previewError = range.error().GetMessageText();
+                        }
+                    }
 					prepared->asset = library->SharedSnapshot(); prepared->library = std::move(library);
 					if(prepared->asset == current) return prepared;
 					auto pose = prepared->pose.Initialize(*prepared->asset); if(!pose) return std::unexpected(std::move(pose.error()));
@@ -313,7 +335,7 @@ namespace NexusEngine {
 
         void EditorApplication::ShowGui() {
             if (workspace_) {
-                workspace_->Draw();
+                workspace_->Draw(&frameInput_);
             }
             if (showLegacyDiagnostics_) {
                 ShowLegacyDiagnostics();
@@ -931,7 +953,8 @@ namespace NexusEngine {
             if(saved || rigSaved || (nativePreview && animationStudioRevision_ != studio.revision) || (animationPreviewWasActive_ && !nativePreview)) {
                 modelLibrary_->InvalidateAnimations();
                 if(nativePreview) {
-                    auto applied = modelLibrary_->PreviewAnimation(studio.reference, std::get<AnimationClipDocument>(studio.value));
+                    auto applied = modelLibrary_->PreviewAnimation(AnimationStudioDocument::PreviewClipReference(),
+                        std::get<AnimationClipDocument>(studio.value));
                     studio.Report(applied);
                 }
                 if(auto* active = session_.GetPreviewLevel(); active && !nativePreview) {
@@ -948,17 +971,36 @@ namespace NexusEngine {
         }
 		const auto previousPrimitives = renderScene_.primitives;
 		const auto previousAssetRevision = uploadedAssetRevision_;
-        // Animation previewは複製WorldのCamera/FOVも評価する。Cameraなしの編集SceneはTools側で補う。
-        auto extracted = extractor_.ExtractInto(*preview->GetScene(), aspect, renderScene_, session_.IsPlaying() || session_.HasAnimationPreview());
-		if(extracted && modelLibrary_ && graphicsSystem_) {
+        auto* studioLevel = workspace_ && workspace_->AnimationStudio().previewImageVisible && !session_.IsPlaying()
+            ? workspace_->AnimationStudio().PreviewLevel() : nullptr;
+        auto extracted = extractor_.ExtractInto(*preview->GetScene(), aspect, renderScene_,
+            session_.IsPlaying() || session_.HasAnimationPreview());
+		bool studioExtracted = false;
+        if(studioLevel) {
+            auto result = extractor_.ExtractInto(*studioLevel->GetScene(), 16.0f / 9, cameraPreviewScene_, true);
+            if(result) {
+                workspace_->AnimationStudio().PreparePreviewCamera(*studioLevel, cameraPreviewScene_);
+                studioExtracted = cameraPreviewScene_.camera.has_value();
+            } else {
+                workspace_->AnimationStudio().Report(result);
+            }
+        }
+        if(extracted && modelLibrary_ && graphicsSystem_) {
             std::vector<ModelAssetLibrary::Request> requests;
+            std::vector<ModelAssetLibrary::Request> previewRequests;
             requests.reserve(renderScene_.primitives.size());
             for(const auto& item : renderScene_.primitives) {
                 requests.push_back(ModelAssetLibrary::Request::FromItem(item));
             }
-            auto preparation = PrepareAssets(std::move(requests));
+            if(studioExtracted) {
+                for(const auto& item : cameraPreviewScene_.primitives) {
+                    previewRequests.push_back(ModelAssetLibrary::Request::FromItem(item));
+                }
+            }
+            auto preparation = PrepareAssets(std::move(requests), std::move(previewRequests));
             if(!preparation) return preparation;
-            for(auto& item : renderScene_.primitives) {
+            const auto resolveItems = [&](auto& items, bool studio) {
+            for(auto& item : items) {
                 auto range = modelLibrary_->FindRange(item.shape, item.meshAsset, item.baseColorTexture);
                 if(range) {
                     item.nodeBegin = range->begin; item.nodeEnd = range->end;
@@ -972,17 +1014,22 @@ namespace NexusEngine {
                 } else {
                     // 準備中は同じEntityの旧メッシュを表示し、Transformや選択の編集は継続する。
                     const auto previous = std::ranges::find(previousPrimitives, item.sourceObject, &PrimitiveRenderItem::sourceObject);
-                    if(previous != previousPrimitives.end() && uploadedAssetRevision_ == previousAssetRevision) {
+                    if(!studio && previous != previousPrimitives.end() && uploadedAssetRevision_ == previousAssetRevision) {
                         item.nodeBegin = previous->nodeBegin; item.nodeEnd = previous->nodeEnd;
                         item.nodeIndex = previous->nodeIndex; item.materialBegin = previous->materialBegin;
                         item.animation = previous->animation;
                     } else item.nodeEnd = 0;
                 }
-                if(!session_.IsPlaying()) for(auto id : session_.Selection().All()) {
+                if(!studio && !session_.IsPlaying()) for(auto id : session_.Selection().All()) {
                     const auto entity = preview->FindEntity(id);
                     const auto local = entity.GetId();
                     item.selected |= entity.IsAlive() && item.sourceObject.value == ((static_cast<uint64_t>(local.generation) << 32) | local.index);
                 }
+            }
+            };
+            resolveItems(renderScene_.primitives, false);
+            if(studioExtracted) {
+                resolveItems(cameraPreviewScene_.primitives, true);
             }
         }
 		if(!extracted) {
@@ -1009,16 +1056,23 @@ namespace NexusEngine {
                 renderScene_.camera = workspace_->ViewportEditor().ResolveEditCamera(aspect);
             }
         }
-		const bool previewRequested = extracted && graphicsSystem_ && workspace_ && session_.GetCameraPreview().IsValid() && workspace_->Viewport().IsCameraPreviewVisible();
+		const bool previewRequested = studioExtracted || (extracted && graphicsSystem_ && workspace_ && session_.GetCameraPreview().IsValid() && workspace_->Viewport().IsCameraPreviewVisible());
 		if(graphicsSystem_) { auto prepared = PrepareCameraPreview(previewRequested); if(!prepared) return prepared; }
-		if(extracted && graphicsSystem_ && workspace_ && session_.GetCameraPreview().IsValid()) {
+        if(cameraPreviewRenderer_) {
+            cameraPreviewRenderer_->SetSkeletonPreview(studioExtracted && workspace_->AnimationStudio().previewBones);
+        }
+		if(studioExtracted && graphicsSystem_) {
+            if(cameraPreviewRenderer_ && !previewInitializationFailed_) {
+                graphicsSystem_->SetCameraPreviewActive(true);
+            }
+        } else if(extracted && graphicsSystem_ && workspace_ && session_.GetCameraPreview().IsValid()) {
 			auto camera = session_.ResolveCameraPreview(16.0f / 9.0f);
 			if(!camera) session_.Diagnostics().Set("preview.camera", camera.error().GetMessageText(), true);
 			else {
 				session_.Diagnostics().Resolve("preview.camera");
 				if(workspace_->Viewport().IsCameraPreviewVisible()) {
 					cameraPreviewScene_ = renderScene_;
-                    cameraPreviewScene_.grid.enabled = false;
+                    cameraPreviewScene_.grid = MakeEditorPreviewFloor();
 					cameraPreviewScene_.camera = *camera;
 					for(auto& item : cameraPreviewScene_.primitives) item.selected = false;
 					if(previewAssetRevision_ != uploadedAssetRevision_) previewInitializationFailed_ = false;

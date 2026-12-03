@@ -216,23 +216,34 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
         }, {}});
         commands_.Register("animation.previewSelection." + id, {[this, id] {
             panels_.Open("AnimationStudio");
-            if(animationStudio_.dirty) {
-                notifications_.Push("編集中のアニメーションを保存または破棄してからプレビューしてください。", true);
-                return;
-            }
             const auto value = properties_.Read({session_.GetSelection(), id, "clipAsset", {}});
             if(value && std::holds_alternative<std::string>(*value)) {
                 auto path = ResolveFileWithinRoot(assets_->Root(), std::get<std::string>(*value));
                 if(path) {
-                    auto opened = animationStudio_.Open(*path);
-                    Report(opened);
-                    if(opened) {
-                        animationStudio_.preview = true;
-                    }
+                    animationStudio_.pendingOpen = *path;
+                    animationStudio_.pendingPreview = true;
                 }
             }
         }, {}});
     }
+    commands_.Register("animation.editSelection.SkeletalAnimation", {[this] {
+        panels_.Open("AnimationStudio");
+        if(!assets_) {
+            return;
+        }
+        auto value = properties_.Read({session_.GetSelection(), "SkeletalAnimation", "controllerAsset", {}});
+        if(!value || !std::holds_alternative<std::string>(*value) || std::get<std::string>(*value).empty()) {
+            value = properties_.Read({session_.GetSelection(), "SkeletalAnimation", "clipAsset", {}});
+        }
+        if(value && std::holds_alternative<std::string>(*value) && !std::get<std::string>(*value).empty()) {
+            const auto path = ResolveAnimationPath(assets_->Root(), std::get<std::string>(*value));
+            if(path) {
+                animationStudio_.pendingOpen = *path;
+            } else {
+                animationStudio_.Report(std::unexpected(path.error()));
+            }
+        }
+    }, {}});
     commands_.Register("animation.previewCrossfade.SkeletalAnimation", {[this] {
         auto started = session_.BeginAnimationPreview();
         Report(started);
@@ -248,6 +259,7 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
     }, {}});
     commands_.Register("animation.stopComponentPreview", {[this] {
         componentPreview_ = false;
+        session_.EndAnimationPreview();
         animationStudio_.StopPreview(session_);
     }, {}});
     menu_.RegisterTool({"animation.stopPreview", "animation.stopComponentPreview"});
@@ -267,6 +279,10 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
     panels_.RegisterFactory("InputConfiguration", "input.title", [this, inputFile] {
         return std::make_unique<InputConfigurationPanel>(inputFile, assets_->Root());
     }, false);
+    assetEditor_.ConfigureInputOpen([this](const std::filesystem::path& path) {
+        pendingInputAsset_ = path;
+        panels_.Open("InputConfiguration");
+    });
     commands_.Register("input.open", {[this] { panels_.Open("InputConfiguration"); }, {}});
     menu_.RegisterTool({"input.title", "input.open"});
     panels_.RegisterFactory("Viewport", "panel.viewport", [this] { return std::make_unique<ViewportPanel>(viewport_, viewportTools_, logs_); }, settings_.editor.viewport);
@@ -417,7 +433,7 @@ void EditorWorkspace::RequestExit() {
         panels_.Open("AnimationRig");
         return;
     }
-    if(animationStudio_.dirty) {
+    if(animationStudio_.HasUnsaved()) {
         animationStudio_.exitRequested = true;
         panels_.Open("AnimationStudio");
         return;
@@ -621,7 +637,7 @@ void EditorWorkspace::PrepareFrame() {
     for(const auto& poll : framePollers_) poll();
     if(settingsChanged_) ApplyUserSettings();
 }
-void EditorWorkspace::Draw() {
+void EditorWorkspace::Draw(const InputFrame* editorInput) {
     if(!initialized_) return;
     SynchronizeDocument();
     std::string activeLevel;
@@ -653,11 +669,13 @@ void EditorWorkspace::Draw() {
     const EditorContext context{
         session_,        session_.Selection(), properties_,   types_,         drawers_,          text_,
         commands_,       sceneEdits_,          &assetEditor_, sources_.get(), &collisionLayers_, assets_.get(),
-        &curveDocument_, contentBrowser_.get(), &SourceCreation()};
+        &curveDocument_, contentBrowser_.get(), &SourceCreation(), {}, editorInput, &viewport_,
+        animationStudio_.preview && !session_.IsPlaying()};
     // Panelを閉じた後にProject履歴へUndoを送り続けないよう、実際のfocusを毎frame確認する。
     collisionLayers_.focused = false;
     viewport_.SetCameraPreviewVisible(false);
     animationStudio_.focused = false;
+    animationStudio_.previewImageVisible = false;
     curveDocument_.focused = false;
     renderGraph_.capturesKeyboard = false;
     if (contentBrowser_) {
@@ -764,9 +782,16 @@ void EditorWorkspace::Draw() {
             Report(level->Animations().Curves().Override(curveDocument_.AssetReference(), curveDocument_.Value()));
         }
     }
+    if(auto* studio = animationStudio_.PreviewLevel(); studio && (curveDocument_.HasSavedFile() || curveDocument_.IsDirty())) {
+        Report(studio->Animations().Curves().Override(curveDocument_.AssetReference(), curveDocument_.Value()));
+    }
     const bool studioOpen = std::ranges::any_of(panels_.Entries(), [](const auto& entry) {
         return entry.Id() == "AnimationStudio" && entry.isOpen;
     });
+    if(animationStudio_.preview && componentPreview_) {
+        session_.EndAnimationPreview();
+        componentPreview_ = false;
+    }
     if(componentPreview_ && session_.HasAnimationPreview() && !session_.IsPlaying()) {
         Report(session_.GetPreviewLevel()->Update(ImGui::GetIO().DeltaTime));
     } else if(!studioOpen || session_.IsPlaying()) {

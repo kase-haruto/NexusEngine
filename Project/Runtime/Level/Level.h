@@ -117,6 +117,9 @@ namespace NexusEngine {
         void SetFrameInput(const InputFrame& input) noexcept;
         const NexusInputActionsFrameV1& InputActions() const noexcept;
         const NexusEnhancedInputFrameV1& EnhancedInputActions() const noexcept;
+        const NexusEnhancedInputFrameV2& EnhancedInputActions3D() const noexcept;
+        /** @brief 次の入力frameに診断収集を要求する。 */
+        const InputDebugFrame* RequestInputDebugFrame();
         bool AddInputContext(std::string_view context, int32_t priority) noexcept;
         bool RemoveInputContext(std::string_view context) noexcept;
         void ClearInputContexts() noexcept;

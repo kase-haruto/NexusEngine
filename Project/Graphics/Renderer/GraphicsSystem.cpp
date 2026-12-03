@@ -413,7 +413,11 @@ namespace NexusEngine {
 			// 視点ごとにHDR・深度・定数バッファ・時間履歴を分離する。
 			const auto image = impl_->cameraPreviewTarget.Image();
 			const D3D12_CPU_DESCRIPTOR_HANDLE previewDsv{impl_->cameraPreviewDepth.GetNativeDsvHandle()};
-			impl_->cameraPreviewPost.BeginScene(frame.commandList.Get(), previewDsv, impl_->clearColor.data());
+            const auto* previewScene = impl_->cameraPreviewRenderer->GetRenderScene();
+            const std::array<float, 4> studioBackground{.045f, .05f, .06f, 1.0f};
+            const auto& previewBackground = previewScene && previewScene->grid.previewFloor
+                ? studioBackground : impl_->clearColor;
+			impl_->cameraPreviewPost.BeginScene(frame.commandList.Get(), previewDsv, previewBackground.data());
 			frame.commandList->ClearDepthStencilView(previewDsv, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
 			impl_->bindlessDescriptors.Bind(frame.commandList.Get());
 			const D3D12_VIEWPORT previewViewport{0, 0, static_cast<float>(image.width), static_cast<float>(image.height), 0, 1};
@@ -422,8 +426,8 @@ namespace NexusEngine {
 			frame.commandList->RSSetScissorRects(1, &previewScissor);
 			previewContext.nativeRtv_ = impl_->cameraPreviewPost.GetSceneRtv().ptr;
 			previewContext.nativeDsv_ = previewDsv.ptr;
-            if(const auto* scene = impl_->cameraPreviewRenderer->GetRenderScene(); scene && impl_->cameraPreviewSkyInitialized) {
-                auto sky = impl_->cameraPreviewSky.Render(previewContext, *scene);
+            if(previewScene && impl_->cameraPreviewSkyInitialized) {
+                auto sky = impl_->cameraPreviewSky.Render(previewContext, *previewScene);
                 if(!sky) return sky;
             }
 			impl_->cameraPreviewRenderer->Render(previewContext);

@@ -66,6 +66,13 @@ typedef struct NexusEnhancedInputFrameV1 {
     NexusInputActionsFrameV1 frame;
     uint32_t events[NEXUS_INPUT_MAX_ACTIONS];
 } NexusEnhancedInputFrameV1;
+/* operation=8: XYとイベントに各ActionのZと実際の値型を追加する。 */
+typedef struct NexusEnhancedInputFrameV2 {
+    NexusEnhancedInputFrameV1 base;
+    float z[NEXUS_INPUT_MAX_ACTIONS];
+    uint32_t kinds[NEXUS_INPUT_MAX_ACTIONS];
+    uint8_t actionAssets[NEXUS_INPUT_MAX_ACTIONS][16]; /* UUIDの各byteを文字列表記と同じ順で保持。 */
+} NexusEnhancedInputFrameV2;
 /* operation=5: Add、6: Remove、7: Clear。変更は次frameへまとめて適用する。 */
 typedef struct NexusInputContextRequestV1 {
     uint32_t operation;
@@ -84,5 +91,6 @@ static_assert(sizeof(NexusGamepadsFrameV1)==272);
 static_assert(sizeof(NexusInputActionStateV1) == 88);
 static_assert(sizeof(NexusInputActionsFrameV1) == 2888);
 static_assert(sizeof(NexusEnhancedInputFrameV1) == 3016);
+static_assert(sizeof(NexusEnhancedInputFrameV2) == 3784);
 static_assert(sizeof(NexusInputContextRequestV1) == 72);
 #endif

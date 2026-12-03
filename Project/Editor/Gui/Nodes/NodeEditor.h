@@ -34,7 +34,8 @@ public:
     void PushTitleColor(uint32_t color);
     void PopTitleColor();
     void SetDraggable(int id, bool enabled);
-    void Link(int id, int output, int input);
+    /** \brief ピンを接続し、指定時はリンク固有の色を使う。 */
+    void Link(int id, int output, int input, uint32_t color = 0, bool directed = false);
     bool LinkCreated(int& output, int& input) const;
     bool LinkDestroyed(int& id) const;
     bool HoveredNode(int& id) const;

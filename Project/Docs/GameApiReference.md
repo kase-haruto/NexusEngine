@@ -12,6 +12,17 @@
 
 ## 目次
 
+### Enhanced Input
+
+| C# | C++ | 用途 |
+|---|---|---|
+| `World.ReadActions()` | `Input.ReadActions(frame)` | 同じ評価済み入力スナップショットを取得 |
+| `actions.Value / Vector2 / Vector3` | `ActionFrame::Value / Vector2 / Vector3` | 値を取得。Axis3D と `Vector3` は開発ソースに対応 |
+| `actions.HasEvent(action, events)` | `ActionFrame::HasEvent(action, event)` | Trigger イベントを確認 |
+| `World.AddMappingContext / RemoveMappingContext / ClearMappingContexts` | `Input::AddMappingContext / RemoveMappingContext / ClearMappingContexts` | 次の入力フレームから有効 Context を変更 |
+
+Editor の設定、型付きアセット参照、購読、旧 InputMap の移行手順は [Enhanced Input ガイド](EnhancedInput.md)を参照してください。
+
 ### 1.1.xで追加したサービスAPI
 
 | C# | C++ | 契約 |
@@ -506,7 +517,7 @@ NexusGameStatus ConfigureFog(
 
 Native DLLの値Component宣言、共通Editorへの配置・保存、既存SchedulerによるC++ Entity Lifecycleを追加した。詳細は[Native Entity Component](NativeEntityComponentsREADME.md)。Debug EditorTestsとMono/CoreCLR統合の検証範囲は[1.1.0](Release-1.1.0.md)を参照。
 
-Native System共有PropertyはCrowdSettingsをEntityに明示配置するサンプルを追加した。任意Systemの保存ownerを自動定義するものではない。C#の複数Scriptアタッチ・個別解除・共通保存は[追加実装](MultipleScriptsREADME.md)を参照。Input snapshot / WAV Audio / Jolt基本Physics / AssetExists / Level切替を提供する。gamepadのaction mapping/振動、3D Audio、Constraint/Character Controller、汎用Native Extension、任意C++ object型の自動Binding / Serializationは未提供。Native stateは明示的な保存/復元契約で、pointer/GPU資源の自動移行は保証しない。
+Native System共有PropertyはCrowdSettingsをEntityに明示配置するサンプルを追加した。任意Systemの保存ownerを自動定義するものではない。C#の複数Scriptアタッチ・個別解除・共通保存は[追加実装](MultipleScriptsREADME.md)を参照。Input snapshot / WAV Audio / Jolt基本Physics / AssetExists / Level切替を提供する。gamepadの振動、3D Audio、Constraint/Character Controller、汎用Native Extension、任意C++ object型の自動Binding / Serializationは未提供。Native stateは明示的な保存/復元契約で、pointer/GPU資源の自動移行は保証しない。
 
 | 資料 | 内容 |
 |---|---|

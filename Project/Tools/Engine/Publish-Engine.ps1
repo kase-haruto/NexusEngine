@@ -26,6 +26,9 @@ $parent = [IO.Path]::GetDirectoryName($destinationPath)
 if(-not $parent) { throw 'Installed Engine destination needs a parent directory.' }
 # Installed templates use Mono even without a separately installed SDK.
 # Validate before compiling or creating staging; bundled files enter inventory below.
+# A launcher already running may have inherited its environment before Mono was configured.
+if(-not $MonoRoot) { $MonoRoot = [Environment]::GetEnvironmentVariable('NEXUS_MONO_ROOT', 'User') }
+if(-not $MonoRoot) { $MonoRoot = [Environment]::GetEnvironmentVariable('NEXUS_MONO_ROOT', 'Machine') }
 if(-not $MonoRoot) { $MonoRoot = Join-Path $sdkSource 'ThirdParty/Mono/Runtime' }
 $monoDeployment = Join-Path $sdkSource 'Tools/Project/Deploy-MonoRuntime.ps1'
 if(-not [IO.Directory]::Exists($MonoRoot)) { throw 'Publishing requires the official Mono x64 SDK. Set -MonoRoot or NEXUS_MONO_ROOT; the runtime will be bundled for launcher users.' }
@@ -151,7 +154,7 @@ try {
         'Managed/Nexus.Managed/ExposeAttribute.cs', 'Managed/Nexus.Managed/ScriptMetadata.cs',
         'Managed/Nexus.Managed/GameCollider.cs', 'Managed/Nexus.Managed/GameReferences.cs', 'Managed/Nexus.Managed/GameTime.cs',
         'Managed/Nexus.Managed/GameMath.cs', 'Managed/Nexus.Managed/GameDebug.cs',
-        'Managed/Nexus.Managed/GameServices.cs', 'Managed/Nexus.Managed/GameComponents.cs', 'Managed/Nexus.Managed/GameScripts.cs', 'Managed/Nexus.Managed/GamePhysics.cs', 'Managed/Nexus.Managed/GameInput.cs', 'Managed/Nexus.Managed/GameAudio.cs', 'Managed/Nexus.Managed/GameWorldControl.cs', 'Managed/Nexus.Managed/NativeBindings.cs',
+        'Managed/Nexus.Managed/GameServices.cs', 'Managed/Nexus.Managed/GameComponents.cs', 'Managed/Nexus.Managed/GameAnimation.cs', 'Managed/Nexus.Managed/GameScripts.cs', 'Managed/Nexus.Managed/GamePhysics.cs', 'Managed/Nexus.Managed/GameInput.cs', 'Managed/Nexus.Managed/GameAudio.cs', 'Managed/Nexus.Managed/GameWorldControl.cs', 'Managed/Nexus.Managed/NativeBindings.cs',
         'Managed/Nexus.Managed.Metadata/Nexus.Managed.Metadata.csproj', 'Managed/Nexus.Managed.Metadata/Program.cs',
         'Managed/Nexus.Managed.Bootstrap/GameplayEntryPoints.cs', 'Managed/Nexus.Managed.Bootstrap/ScriptRuntime.cs', 'Managed/Nexus.Managed.Bootstrap/GameScriptCatalog.cs', 'Managed/Nexus.Managed.Bootstrap/ReloadEntryPoints.cs')) { Copy-File (Join-Path $sdkSource $file) (Join-Path $sdk $file) }
     foreach($directory in @('Shaders')) {

@@ -33,7 +33,7 @@ void AdaptiveGridTests() {
     ComPtr<ID3D12Resource> readback;
     Native(test.device.GetDevice()->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&buffer,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&readback)));
     TransientDescriptorArena arena; Check(arena.Initialize(test.device.GetDevice(),&test.descriptors.Resources(),2,8));
-    auto render=[&](const Matrix4x4& view, const std::array<float,3>& camera) {
+    auto render=[&](const Matrix4x4& view, const std::array<float,3>& camera, GridSettings settings = {}) {
         Check(test.queue.WaitForIdle()); Native(test.allocator->Reset()); Native(test.commands->Reset(test.allocator.Get(),nullptr));
         const std::array<float,4> clear{.025f,.025f,.025f,1};
         post.BeginScene(test.commands.Get(),dsv,clear.data()); test.commands->ClearDepthStencilView(dsv,D3D12_CLEAR_FLAG_DEPTH,1,0,0,nullptr);
@@ -42,7 +42,7 @@ void AdaptiveGridTests() {
         arena.ResetFrame(0); test.bindless.Bind(test.commands.Get());
         auto context=GraphicsBackendTestAccess::Context(test.commands.Get(),test.bindless,0,size,size);
         GraphicsBackendTestAccess::Targets(context,post.GetSceneRtv().ptr,dsv.ptr,&arena);
-        GridSettings settings; settings.enabled=true;
+        settings.enabled = true;
         Check(grid.Render(context,view,camera,settings));
         PostProcessSettings postSettings; postSettings.bloomEnabled=false; postSettings.antiAliasingEnabled=false; postSettings.filmicEnabled=false;
         post.Resolve(test.commands.Get(),rtv,postSettings);
@@ -87,8 +87,19 @@ void AdaptiveGridTests() {
     auto view=TryInverse(world); Require(view.has_value(),"Test camera inversion failed.");
     auto perspective=Multiply(*view,MakePerspectiveFovMatrix(1.0472f,1,.05f,100000));
     save("Perspective.bmp",render(perspective,{0,2,-10}));
+    // 目盛りを切っても床は描画され、目盛りの有無だけが画像に反映される。
+    GridSettings studioFloor;
+    studioFloor.previewFloor = true;
+    studioFloor.fadeDistance = 100;
+    const auto withLines = render(perspective, {0,2,-10}, studioFloor);
+    studioFloor.showFloorLines = false;
+    const auto withoutLines = render(perspective, {0,2,-10}, studioFloor);
+    const size_t floorPixel = (400 * size + 300) * 4;
+    const size_t skyPixel = (100 * size + 300) * 4;
+    Require(withoutLines[floorPixel] > withoutLines[skyPixel] + 15, "Preview floor is transparent without grid lines.");
+    Require(withLines != withoutLines, "Preview grid marks did not respond to the toggle.");
     grid.Shutdown(); post.Shutdown(); arena.Shutdown(); test.shadows.ReleaseTexture(depth);
     Check(test.descriptors.RenderTargets().Free(*slot)); test.Validate();
-    std::cout<<"PASS: adaptive grid zoom density, red X / green Z axes, infinite plane and perspective horizon.\n";
+    std::cout<<"PASS: adaptive grid zoom density, red X / green Z axes, perspective horizon and preview floor.\n";
 }
 }

@@ -13,6 +13,7 @@
 #include "Runtime/Animation/RetargetProfile.h"
 #include "Platform/FileSystem/AssetIdentity.h"
 #include "Runtime/Scene/Components/CurveBindingComponent.h"
+#include "Runtime/Scene/Components/SkeletalAnimationComponent.h"
 
 namespace NexusEngine {
 namespace {
@@ -127,9 +128,13 @@ void DrawCurveBinding(const EditorContext& context) {
 }
 void Draw(const EditorContext& context, const char* type) {
     ImGui::PushID(type);
-    Asset(context, type, "controllerAsset", "State Machine", ".nxcontroller");
+    const bool skeletal = std::string_view(type) == "SkeletalAnimation";
+    if(skeletal) {
+        ImGui::SeparatorText("Animation");
+    }
+    Asset(context, type, "controllerAsset", skeletal ? "Animation Controller" : "State Machine", ".nxcontroller");
     const auto controllerReference = String(context, type, "controllerAsset");
-    if(!controllerReference.empty() && context.session.GetLevel()) {
+    if(!skeletal && !controllerReference.empty() && context.session.GetLevel()) {
         const auto definition = context.session.GetLevel()->Animations().Controller(controllerReference);
         if(definition) {
             auto values = nlohmann::json::parse(String(context, type, "controllerParameters"), nullptr, false);
@@ -164,7 +169,15 @@ void Draw(const EditorContext& context, const char* type) {
             }
         }
     }
-    Asset(context, type, "clipAsset", "クリップ", ".nxanim");
+    if(!skeletal || controllerReference.empty()) {
+        Asset(context, type, "clipAsset", skeletal ? "Animation Clip" : "クリップ", ".nxanim");
+    }
+    if(skeletal) {
+        ImGui::TextDisabled("Animation Source  %s", controllerReference.empty() ? "Clip" : "Controller");
+        if(ImGui::Button("Open in Animation Studio")) {
+            context.commands.Execute("animation.editSelection.SkeletalAnimation");
+        }
+    }
     if(auto* level = context.session.GetLevel()) {
         const auto reference = String(context, type, "clipAsset");
         if(!reference.empty()) {
@@ -176,7 +189,10 @@ void Draw(const EditorContext& context, const char* type) {
             }
         }
     }
-    ImGui::SeparatorText("再生");
+    ImGui::SeparatorText(skeletal ? "Playback" : "再生");
+    if(skeletal) {
+        DrawReflectedProperty(context, type, "playing");
+    }
     if(ImGui::Button("再生")) {
         Set(context, type, "playing", true);
     }
@@ -197,7 +213,9 @@ void Draw(const EditorContext& context, const char* type) {
     }
     DrawReflectedProperty(context, type, "elapsed");
     DrawReflectedProperty(context, type, "playbackSpeed");
-    DrawReflectedProperty(context, type, "loop");
+    if(!skeletal || controllerReference.empty()) {
+        DrawReflectedProperty(context, type, "loop");
+    }
     DrawReflectedProperty(context, type, "reverseEvents");
     if(ImGui::Button("Viewportでプレビュー")) {
         context.commands.Execute(std::string("animation.previewSelection.") + type);
@@ -286,6 +304,24 @@ void Draw(const EditorContext& context, const char* type) {
             context.commands.Execute("animation.previewCrossfade.SkeletalAnimation");
         }
         ImGui::EndDisabled();
+    }
+    if(skeletal && (context.session.IsPlaying() || context.session.HasAnimationPreview())) {
+        auto* level = context.session.GetPreviewLevel();
+        const auto actor = level->FindEntity(context.session.GetSelection());
+        if(const auto* animation = actor.GetComponent<SkeletalAnimationComponent>()) {
+            ImGui::SeparatorText("Runtime Debug");
+            ImGui::Text("Control Mode  %s", animation->runtimeDriven ? "Controller" : "Direct");
+            ImGui::Text("Current State  %s", animation->controller.State().c_str());
+            ImGui::Text("Next State  %s", animation->controller.NextState().c_str());
+            ImGui::Text("Current Animation  %s", animation->samples.empty() ? "-" : animation->samples.front().asset.c_str());
+            ImGui::Text("Elapsed Time  %.3f s", animation->elapsed);
+            const float blend = animation->runtimeDriven ? animation->controller.BlendWeight() : animation->blendWeight;
+            ImGui::ProgressBar(blend, {-1, 0}, "Blend Weight");
+            if(animation->runtimeDriven && ImGui::TreeNode("Controller Parameters")) {
+                ImGui::TextWrapped("%s", animation->controllerParameters.c_str());
+                ImGui::TreePop();
+            }
+        }
     }
     ImGui::PopID();
 }

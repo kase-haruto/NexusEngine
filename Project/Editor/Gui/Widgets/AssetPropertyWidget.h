@@ -26,6 +26,8 @@ class AssetPropertyWidget final {
                         const LocalizationService &, const std::string &mesh, int node);
     /** \brief Browserのhoverにも同じcache画像を表示する */
     void ConfigureExternalRefresh(std::function<void()> refresh);
+    /** @brief 入力アセットの編集要求をWorkspaceへ渡す。 */
+    void ConfigureInputOpen(std::function<void(const std::filesystem::path&)> open);
     void RefreshPreviews(bool reloadAssets = true);
     ImTextureRef PreviewImage(const std::string &path, bool texture, int node);
     void DrawPreview(const std::string &path, bool texture, int node, float size = 112);
@@ -39,6 +41,7 @@ class AssetPropertyWidget final {
     Validate validate_;
     Model model_;
     Preview preview_;
+    std::function<void(const std::filesystem::path&)> openInput_;
     std::function<void()> refreshPreviews_, externalRefresh_; //< Applicationへの非所有操作窓口
     std::string error_, search_;                              //< 不正Dropも理由を表示する
 };

@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory=$true)][string]$EngineManifest,
     [string]$OtherEngineManifest,
     [string]$DevelopmentManifest,
@@ -8,11 +8,11 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $workspace = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $tool = Join-Path $workspace "Generated/Modules/x64/$Configuration/NexusProjectTool/NexusProjectTool.exe"
-$root = Join-Path $workspace ('Generated/InstalledValidation/Tests/' + [guid]::NewGuid().ToString())
+$root = Join-Path $workspace ('Generated/IV/' + [guid]::NewGuid().ToString('N').Substring(0,12))
 [IO.Directory]::CreateDirectory($root) | Out-Null
 $sourceFile = [IO.Path]::GetFullPath($EngineManifest)
 $sourceRoot = [IO.Path]::GetDirectoryName($sourceFile)
-$clone = Join-Path $root 'Installed Clone'
+$clone = Join-Path $root 'Clone'
 # 破損検証は専用コピーだけで行い、登録済みの安定版は一切変更しない。
 foreach($entry in Get-ChildItem -LiteralPath $sourceRoot -Recurse -Force) {
     if($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Installed test source contains a link.' }
@@ -22,6 +22,8 @@ $file = Join-Path $clone ([IO.Path]::GetFileName($sourceFile))
 $registry = Join-Path $root 'Engines.json'
 $utf8 = [Text.UTF8Encoding]::new($false)
 function Invoke-Expected([string[]]$Arguments,[int]$Expected = 0) {
+    # Capture stderr from CLI failures so the expected exit code can be checked on Windows PowerShell 5.1.
+    $ErrorActionPreference = 'Continue'
     $output = & $tool @Arguments 2>&1 | Out-String
     if($LASTEXITCODE -ne $Expected) { throw "Exit $LASTEXITCODE (expected $Expected): $Arguments`n$output" }
     return $output

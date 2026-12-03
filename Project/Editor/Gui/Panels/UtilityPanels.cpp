@@ -594,7 +594,8 @@ namespace NexusEngine {
 				const float	 requestedWidths[]{220, 320, 480};
 				float		 previewWidth = std::min(requestedWidths[tools_.PreviewSize()] * ImGui::GetFontSize() / 16,
 													 std::min(size.x * .48f, (size.y - header - padding * 4) * 16 / 9));
-				const bool	 showPreview  = context.session.GetCameraPreview().IsValid() && previewWidth >= 120;
+				const bool	 showPreview  = !context.studioPreviewActive && !context.session.HasAnimationPreview() &&
+                    context.session.GetCameraPreview().IsValid() && previewWidth >= 120;
 				const ImVec2 previewSize{previewWidth, previewWidth * 9 / 16 + header + padding * 2};
 				const ImVec2 previewOrigin{origin.x + size.x - previewSize.x - padding, origin.y + size.y - previewSize.y - padding};
 				session_.SetCameraPreviewVisible(showPreview);

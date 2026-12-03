@@ -2,6 +2,8 @@
 
 ## 機能概要と調査結果
 
+ゲーム操作へボタンやスティックを割り当てるには、[Enhanced Input ガイド](EnhancedInput.md)を参照してください。このページでは XInput の物理入力を扱います。
+
 WindowsのXInput対応コントローラーを最大4台扱う。A/B/X/Y、D-pad、Start/Back、左右Shoulder、Stick押込み、左右Stick、左右Trigger、接続/切断、Down/Pressed/Releasedを提供する。1 slotはXInput user indexで、切断後に別deviceが同じslotを使う可能性がある。永続device IDとして保存しない。
 
 既存入力は`ProjectWindow → InputFrame → NexusFramework → GameApplication/GameRuntime → Level.Input → GameServices`。Editorは同じ値を`EditorApplication → EditorSession.PlayRuntime`へGame Viewの許可判定後に渡す。C++の`Input.Read`、C#の`World.ReadInput`は800 byteのキーボード/マウスsnapshotを共有している。この経路を再利用し、別Input Manager、別ECS、別のManaged device objectは作らない。
@@ -91,6 +93,6 @@ include/namespace/宣言定義、固定layout、thread、所有権、focus、旧
 
 ## 制約と拡張
 
-振動、battery、button remapping/action mapping、DirectInput/HIDの汎用対応、4台を超える入力、リモートIPCへのゲームパッド転送は今回対象外。XInputGetStateの短いpoll間に押して離したbuttonは検出できない。slotは永続IDではない。実機のボタン操作・USB/Bluetooth接続は接続された機器で別途確認が必要で、合成sampleのテスト成功を実機全機種の確認と扱わない。
+振動、battery、DirectInput/HIDの汎用対応、4台を超える入力、リモートIPCへのゲームパッド転送は今回対象外。XInputGetStateの短いpoll間に押して離したbuttonは検出できない。slotは永続IDではない。実機のボタン操作・USB/Bluetooth接続は接続された機器で別途確認が必要で、合成sampleのテスト成功を実機全機種の確認と扱わない。
 
 将来の追加も同じInputFrame/値APIを利用する。振動を追加する場合は、出力の所有client、focus/Stop時の停止、Reload中の副作用を入力とは別に定義する。

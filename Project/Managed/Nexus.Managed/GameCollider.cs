@@ -3,7 +3,7 @@ namespace Nexus.Managed;
 
 /// <summary>Triangle MeshはStatic/Kinematic専用。動く複雑な形状はConvexMeshを使う。</summary>
 public enum ColliderShape { Box = 0, Sphere = 1, Capsule = 2, Mesh = 3, ConvexMesh = 4 }
-/// <summary>32個の衝突レイヤー。両方のColliderのmaskが相手を許可したときだけ衝突する。</summary>
+/// <summary>32個の衝突レイヤー。接触可否はプロジェクトの衝突マトリクスで決まる。</summary>
 public static class CollisionLayers
 {
     public const uint Everything = uint.MaxValue;
@@ -32,6 +32,11 @@ public sealed class GameCollider
             Component.Set("shape", (int)value);
         }
     }
+    /// <summary>Entityのローカル座標で指定する形状の中心。</summary>
+    public Vector3 Center { get => Component.Get<Vector3>("center"); set => Component.Set("center", value); }
+    /// <summary>形状のローカルEuler回転（度）。</summary>
+    public Vector3 LocalRotation { get => Component.Get<Vector3>("localRotation"); set => Component.Set("localRotation", value); }
+    public bool Enabled { get => Component.Get<bool>("enabled"); set => Component.Set("enabled", value); }
     public string MeshAsset { get => Component.Get<string>("meshAsset"); set => Component.Set("meshAsset", value); }
     public Vector3 HalfExtent { get => Component.Get<Vector3>("halfExtent"); set => Component.Set("halfExtent", value); }
     public float Radius { get => Component.Get<float>("radius"); set => Component.Set("radius", value); }

@@ -1,6 +1,8 @@
 #pragma once
 #include "GameInput.h"
 #include <array>
+#include <functional>
+#include <string>
 #include <string_view>
 namespace NexusGame {
 /*-----------------------------------------------------------------------------------------
@@ -9,6 +11,8 @@ namespace NexusGame {
  * - WindowやEditorを参照せず、Module寿命の借用clientだけを保持する
  *---------------------------------------------------------------------------------------*/
 /** 1frameの操作snapshot。未登録名はfalse/zeroになり、複数回読んでも消費しない。 */
+struct InputActionReference { std::string_view asset; };
+struct InputMappingContextReference { std::string_view asset; };
 class ActionFrame final {
 public:
     bool Down(std::string_view name) const noexcept;
@@ -16,20 +20,53 @@ public:
     bool Released(std::string_view name) const noexcept;
     float Value(std::string_view name) const noexcept;
     std::array<float, 2> Vector2(std::string_view name) const noexcept;
+    /** @brief 入力のXYZ値。未定義の成分は0。 */
+    std::array<float, 3> Vector3(std::string_view name) const noexcept;
     bool Contains(std::string_view name) const noexcept;
     bool HasEvent(std::string_view name, NexusInputTriggerEvent event) const noexcept;
     std::string_view Context() const noexcept;
+    bool Contains(InputActionReference action) const noexcept;
+    bool Down(InputActionReference action) const noexcept;
+    bool Pressed(InputActionReference action) const noexcept;
+    bool Released(InputActionReference action) const noexcept;
+    bool HasEvent(InputActionReference action, NexusInputTriggerEvent event) const noexcept;
+    float Value(InputActionReference action) const noexcept;
+    std::array<float, 2> Vector2(InputActionReference action) const noexcept;
+    std::array<float, 3> Vector3(InputActionReference action) const noexcept;
 private:
     friend class Input;
     const NexusInputActionStateV1* Find(std::string_view name) const noexcept;
     NexusInputActionsFrameV1 frame_ {};
     std::array<uint32_t, NEXUS_INPUT_MAX_ACTIONS> events_{};
+    std::array<float, NEXUS_INPUT_MAX_ACTIONS> z_{};
+    std::array<std::array<char, 45>, NEXUS_INPUT_MAX_ACTIONS> assets_{};
+    std::string_view ActionName(InputActionReference action) const noexcept;
+};
+/** C++ゲームオブジェクトが所有する購読。更新時に一度Dispatchし、無効化時にResetする。 */
+class InputActionSubscription final {
+public:
+    using Callback = std::function<void(const ActionFrame&)>;
+    /** @brief Actionと通知対象のイベントを登録する。 */
+    void Bind(InputActionReference action, NexusInputTriggerEvent events, Callback callback);
+    /** @brief 購読を解除する。 */
+    void Reset() noexcept;
+    /** @brief 今回の評価snapshotが登録条件を満たす場合に通知する。 */
+    void Dispatch(const ActionFrame& frame) const;
+    InputActionSubscription() = default;
+    InputActionSubscription(const InputActionSubscription&) = delete;
+    InputActionSubscription& operator=(const InputActionSubscription&) = delete;
+private:
+    std::string asset_; //< 入力アセットのUUIDを所有し文字列ビューを保持しない。
+    NexusInputTriggerEvent events_{}; //< 通知対象のイベント。
+    Callback callback_; //< Module内の所有オブジェクトと共に破棄する。
 };
 class Input final {
 public:
     NexusGameStatus AddMappingContext(std::string_view context, int32_t priority = 0) const noexcept;
     NexusGameStatus RemoveMappingContext(std::string_view context) const noexcept;
     NexusGameStatus ClearMappingContexts() const noexcept;
+    NexusGameStatus AddMappingContext(InputMappingContextReference context, int32_t priority = 0) const noexcept;
+    NexusGameStatus RemoveMappingContext(InputMappingContextReference context) const noexcept;
     /** \brief Loaderが所有するservices接続を借用する */
     explicit Input(const NexusGameServicesContextV1& context) noexcept : api_(context.api),
         client_(context.abiVersion==1 && context.structSize==sizeof(context) ? context.client : 0) {}

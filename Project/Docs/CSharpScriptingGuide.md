@@ -219,12 +219,13 @@ Entity.Transform = transform;
 
 ### Enhanced Inputの操作名で読む
 
-Content BrowserでInput Action / Mapping Contextを作成し、Tools → Enhanced Inputで割り当てと有効Contextを設定します。新規テンプレートの初期割り当ては `Move`＝WASD／左スティック、`Jump`＝Space／A、`Attack`＝左クリック／Xです。
+Content BrowserでInput Action / Mapping Contextを作成し、Tools → Enhanced Inputで割り当てと有効Contextを設定します。アセット作成から Play 中の診断までは[Enhanced Input ガイド](EnhancedInput.md)を参照してください。新規テンプレートの初期割り当ては `Move`＝WASD／左スティック、`Jump`＝Space／A、`Attack`＝左クリック／Xです。
 
 | API | 用途 |
 |---|---|
 | `World.ReadActions()` | 今のフレームの操作入力を取得 |
 | `actions.Vector2("Move")` | 2方向入力。Xは左右、Yは前後 |
+| `actions.Vector3("Fly")` | Axis3D で設定した 3 軸の入力（開発ソース） |
 | `actions.Value("操作名")` | 1方向の値 |
 | `actions.Triggered("Jump")` | Trigger条件を満たしたフレーム |
 | `actions.HasEvent("Jump", InputTriggerEvent.Started)` | 入力評価の開始 |
@@ -245,6 +246,10 @@ if (actions.Pressed("Jump"))
 ```
 
 これは入力の検出です。ジャンプ動作そのものは別途実装します。未登録の操作はfalse／ゼロです。Pressedは読み取っても消費されません。入力スナップショットは1つのcallback内で使い回してください。
+
+### Details から入力アセットを指定する
+
+開発ソースでは `[Expose]` を付けた `InputActionReference` または `InputMappingContextReference` プロパティに、Details からアセットを割り当てられます。Action の UUID はアセットの改名・移動後も維持されます。`BindInputAction` の購読例と、Context の追加・解除は[Enhanced Input ガイド](EnhancedInput.md#c-スクリプトで入力を読む)を参照してください。
 
 ### キー・マウスを直接読む
 

@@ -23,22 +23,28 @@ $buildEnvironment = @{}
 foreach ($entry in $start.Environment.GetEnumerator()) { $buildEnvironment[$entry.Key] = $entry.Value }
 $start.Environment.Clear()
 foreach ($key in $buildEnvironment.Keys) { $start.Environment[$key] = $buildEnvironment[$key] }
-$start.ArgumentList.Add($projectPath)
-$start.ArgumentList.Add("/p:Configuration=$Configuration")
-$start.ArgumentList.Add('/p:Platform=x64')
-$start.ArgumentList.Add("/p:SolutionDir=$workspace\Project\")
-$start.ArgumentList.Add('/m')
-$start.ArgumentList.Add('/verbosity:quiet')
+$arguments = [System.Collections.Generic.List[string]]::new()
+$arguments.Add($projectPath)
+$arguments.Add("/p:Configuration=$Configuration")
+$arguments.Add('/p:Platform=x64')
+$arguments.Add("/p:SolutionDir=$workspace\Project\")
+$arguments.Add('/m')
+$arguments.Add('/verbosity:quiet')
 foreach($key in $BuildProperties.Keys) {
     if($key -notmatch '^[A-Za-z][A-Za-z0-9_]*$') { throw 'Invalid MSBuild property name.' }
-    $start.ArgumentList.Add("/p:${key}=$($BuildProperties[$key])")
+    $arguments.Add("/p:${key}=$($BuildProperties[$key])")
 }
 if($IsolatedOutput) {
     # 並行開発中の既存成果物と中間物には触れず、検証専用Directoryを使う。
     $isolatedRoot = [IO.Path]::GetFullPath((Join-Path $workspace $IsolatedOutput))
-    $start.ArgumentList.Add("/p:OutDir=$isolatedRoot\bin\")
-    $start.ArgumentList.Add("/p:IntDir=$isolatedRoot\obj\")
+    $arguments.Add("/p:OutDir=$isolatedRoot\bin\")
+    $arguments.Add("/p:IntDir=$isolatedRoot\obj\")
 }
+# Windows PowerShell 5.1 exposes only Arguments. Quote each token for the
+# Windows argv parser, doubling backslashes before quotes and the closing quote.
+$start.Arguments = ($arguments | ForEach-Object {
+    '"' + ($_ -creplace '(\\*)"', '$1$1\"' -creplace '(\\+)$', '$1$1') + '"'
+}) -join ' '
 $process = [System.Diagnostics.Process]::Start($start)
 $process.WaitForExit()
 exit $process.ExitCode

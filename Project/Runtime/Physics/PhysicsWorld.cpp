@@ -10,6 +10,7 @@
 #include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/RayCast.h>
@@ -29,6 +30,7 @@
 #include <thread>
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 #include <tuple>
 
@@ -42,6 +44,14 @@ namespace {
 Error Failure(const char* message) { return Error(ErrorCategory::Scene, 260, message); }
 JPH::Vec3 Vector(const std::array<float,3>& value) { return {value[0],value[1],value[2]}; }
 std::array<float,3> Array(JPH::Vec3Arg value) { return {value.GetX(),value.GetY(),value.GetZ()}; }
+/** 形状寸法と中心をスケールした後、形状をローカル回転で配置する。 */
+JPH::Vec3 LocalCenter(const ColliderComponent* collider, const std::array<float, 3>& scale) {
+    return collider ? Vector(collider->center) * Vector(scale) : JPH::Vec3::sZero();
+}
+/** EditorとBodyが同じEuler規則を使うよう、この境界で度をラジアンへ変換する。 */
+JPH::Quat LocalRotation(const ColliderComponent* collider) {
+    return collider ? JPH::Quat::sEulerAngles(Vector(collider->localRotation) * (std::numbers::pi_v<float> / 180.0f)) : JPH::Quat::sIdentity();
+}
 uint64_t Key(EntityId id) { return (static_cast<uint64_t>(id.generation)<<32)|id.index; }
 /*-----------------------------------------------------------------------------------------
  * JoltRegistration
@@ -115,6 +125,8 @@ struct PhysicsWorld::Impl {
         std::array<float,3> scale; //< 形状再生成の判定に使う前回scale
         JPH::RVec3 position; //< solverから最後に書き戻した位置
         JPH::Quat rotation; //< solverから最後に書き戻した回転
+        JPH::Vec3 center; //< 前回のスケール済み形状中心
+        JPH::Quat localRotation; //< 前回の形状ローカル回転
         std::string meshAsset; //< 形状変更の検出用の参照名。CPU model pointerは保持しない
     };
     std::thread::id thread=std::this_thread::get_id(); //< solver/APIを同じ所有threadに限定する
@@ -172,6 +184,7 @@ struct PhysicsWorld::Impl {
     static bool Same(const Body& body,const RigidBodyComponent& value,const std::array<float,3>& scale) {
         const auto& old=body.settings;
         return old.motion==value.motion && old.shape==value.shape && old.halfExtent==value.halfExtent && old.radius==value.radius && old.halfHeight==value.halfHeight &&
+            (value.motion != 1 || (old.positionConstraints == value.positionConstraints && old.rotationConstraints == value.rotationConstraints)) &&
             old.mass==value.mass && old.friction==value.friction && old.restitution==value.restitution && old.gravityScale==value.gravityScale && old.sensor==value.sensor && old.continuous==value.continuous && body.scale==scale && old.collisionLayer==value.collisionLayer;
     }
     /** \brief 全入力を検証後、同じScene内の世代付きEntityIdをBodyへ同期する */
@@ -232,9 +245,14 @@ struct PhysicsWorld::Impl {
             const std::array<float,3> scale{transform.scale.x,transform.scale.y,transform.scale.z};
             JPH::RVec3 position(transform.translation.x,transform.translation.y,transform.translation.z);
             JPH::Quat rotation(transform.rotation.x,transform.rotation.y,transform.rotation.z,transform.rotation.w);
-            const auto key=Key(entity.GetId()); keep.insert(key); auto found=bodies.find(key);
-            if(found!=bodies.end() && (!Same(found->second,component,scale) || (component.shape>=3 && found->second.meshAsset!=mesh))) { wakeDynamics=true; api.RemoveBody(found->second.id); api.DestroyBody(found->second.id); bodies.erase(found); found=bodies.end(); }
-            if(found==bodies.end()) {
+            const auto center = LocalCenter(collider, scale);
+            const auto localRotation = LocalRotation(collider);
+            const auto key = Key(entity.GetId());
+            auto found = bodies.find(key);
+            const bool rebuild = found != bodies.end() && (!Same(found->second, component, scale) ||
+                found->second.center != center || found->second.localRotation != localRotation ||
+                (component.shape >= 3 && found->second.meshAsset != mesh));
+            if(found == bodies.end() || rebuild) {
                 wakeDynamics |= component.motion==0;
                 JPH::ShapeRefC shape;
                 if(component.shape>=3) {
@@ -244,6 +262,17 @@ struct PhysicsWorld::Impl {
                 else if(component.shape==1) shape=new JPH::SphereShape(component.radius*(std::max)({scale[0],scale[1],scale[2]}));
                 else if(component.halfHeight==0) shape=new JPH::SphereShape(component.radius*(std::max)(scale[0],scale[2]));
                 else shape=new JPH::CapsuleShape(component.halfHeight*scale[1],component.radius*(std::max)(scale[0],scale[2]));
+                // Bodyの位置にはEntity原点を渡し、質量中心への変換はJoltに任せる。
+                if(center != JPH::Vec3::sZero() || localRotation != JPH::Quat::sIdentity()) {
+                    shape = new JPH::RotatedTranslatedShape(center, localRotation, shape.GetPtr());
+                }
+                // Cookingで失敗した場合は既存Bodyを保持する。形状の準備後にIDを入れ替える。
+                if(rebuild) {
+                    wakeDynamics = true;
+                    api.RemoveBody(found->second.id);
+                    api.DestroyBody(found->second.id);
+                    bodies.erase(found);
+                }
                 const auto motion=component.motion==0?JPH::EMotionType::Static:component.motion==1?JPH::EMotionType::Dynamic:JPH::EMotionType::Kinematic;
                 JPH::BodyCreationSettings settings(shape,position,rotation,motion,static_cast<JPH::ObjectLayer>(component.motion==0?0:1));
                 settings.mCollisionGroup = JPH::CollisionGroup(collisionMasks, UINT32_MAX, static_cast<uint32_t>(component.collisionLayer));
@@ -252,12 +281,17 @@ struct PhysicsWorld::Impl {
                 settings.mLinearDamping = component.linearDamping;
                 settings.mAngularDamping = component.angularDamping;
                 settings.mAllowSleeping = component.allowSleeping;
+                if(component.motion == 1) {
+                    // Joltの6軸ビットは並進、回転の順。固定軸を許可ビットから外す。
+                    const int locked = component.positionConstraints | (component.rotationConstraints << 3);
+                    settings.mAllowedDOFs = static_cast<JPH::EAllowedDOFs>(static_cast<int>(JPH::EAllowedDOFs::All) & ~locked);
+                }
                 settings.mMotionQuality=component.continuous && component.motion==1 ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete;
                 settings.mCollideKinematicVsNonDynamic=component.motion==2;
                 settings.mLinearVelocity=Vector(component.velocity); settings.mAngularVelocity=Vector(component.angularVelocity); settings.mUserData=key;
                 if(component.motion!=0) { settings.mOverrideMassProperties=JPH::EOverrideMassProperties::CalculateInertia; settings.mMassPropertiesOverride.mMass=component.mass; }
                 auto id=api.CreateAndAddBody(settings,JPH::EActivation::Activate); if(id.IsInvalid()) { valid=false; return; }
-                found=bodies.emplace(key,Body{id,component,scale,position,rotation,std::string(mesh)}).first;
+                found=bodies.emplace(key,Body{id,component,scale,position,rotation,center,localRotation,std::string(mesh)}).first;
             } else {
                 if(position!=found->second.position || rotation!=found->second.rotation) {
                     wakeDynamics |= component.motion==0;
@@ -339,8 +373,10 @@ PhysicsWorld::WireframeStats PhysicsWorld::CollectWireframe(Scene& scene, const 
         }
         // solverと同じroot座標・正scale・正規化回転を要求する。無効な形状を実体があるように描かない。
         const std::array<float, 3> scale{transform->scale.x, transform->scale.y, transform->scale.z};
-        const JPH::Vec3 position(transform->translation.x, transform->translation.y, transform->translation.z);
-        const JPH::Quat rotation(transform->rotation.x, transform->rotation.y, transform->rotation.z, transform->rotation.w);
+        const JPH::Quat entityRotation(transform->rotation.x, transform->rotation.y, transform->rotation.z, transform->rotation.w);
+        const JPH::Vec3 position = JPH::Vec3(transform->translation.x, transform->translation.y, transform->translation.z) +
+            entityRotation * LocalCenter(collider, scale);
+        const JPH::Quat rotation = entityRotation * LocalRotation(collider);
         const auto supported = [](float dimension) {
             return std::isfinite(dimension) && dimension >= .0001f && dimension <= 100000;
         };

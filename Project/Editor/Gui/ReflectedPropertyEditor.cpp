@@ -104,6 +104,33 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
             return;
         }
     }
+    if(auto* level = context.session.GetLevel(); level && typeId == "RigidBody") {
+        constexpr std::string_view dynamics[] = {"mass", "gravityScale", "linearDamping", "angularDamping",
+            "continuous", "allowSleeping", "positionConstraints", "rotationConstraints"};
+        const bool dynamicOnly = std::ranges::find(dynamics, propertyId) != std::end(dynamics);
+        const bool velocity = propertyId == "velocity" || propertyId == "angularVelocity";
+        if(dynamicOnly || velocity) {
+            // 同じ編集でStaticやKinematicの未使用値を変えない。
+            for(const auto selected : context.selection.All()) {
+                const auto* body = level->FindEntity(selected).GetComponent<RigidBodyComponent>();
+                if(body && (body->motion == 0 || (dynamicOnly && body->motion != 1))) {
+                    return;
+                }
+            }
+        }
+    }
+    if(auto* level = context.session.GetLevel(); level && typeId == "Collider") {
+        // 複数選択時は全対象で有効な寸法だけを編集できるようにする。
+        for(const auto selected : context.selection.All()) {
+            const auto* collider = level->FindEntity(selected).GetComponent<ColliderComponent>();
+            if(collider && ((propertyId == "halfExtent" && collider->shape != 0) ||
+                (propertyId == "radius" && collider->shape != 1 && collider->shape != 2) ||
+                (propertyId == "halfHeight" && collider->shape != 2) ||
+                (propertyId == "meshAsset" && collider->shape < 3))) {
+                return;
+            }
+        }
+    }
     const auto* type = context.types.Find(typeId);
     if(!type) return;
     const auto found = std::ranges::find(type->properties, propertyId, &PropertyDescriptor::id);
@@ -168,7 +195,8 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
         descriptor.kind == PropertyKind::Vector4 || descriptor.kind == PropertyKind::Rotation ? tooltip : label;
     options.enabled = instance.IsValid() ? static_cast<bool>(found->setInstance) : static_cast<bool>(found->set);
     options.size.x = std::max(40.0f, ImGui::GetContentRegionAvail().x * .54f);
-    const bool asset = descriptor.kind == PropertyKind::MeshAsset || descriptor.kind == PropertyKind::TextureAsset || descriptor.kind == PropertyKind::MeshNode;
+    const bool asset = descriptor.kind == PropertyKind::MeshAsset || descriptor.kind == PropertyKind::TextureAsset || descriptor.kind == PropertyKind::MeshNode ||
+        descriptor.kind == PropertyKind::InputActionReference || descriptor.kind == PropertyKind::InputMappingContextReference;
     // Stable columns align labels across independently drawn reflected properties.
     // Asset cards keep their full-width layout for previews and drop targets.
     const bool fullWidth = asset || descriptor.kind == PropertyKind::Vector2 || descriptor.kind == PropertyKind::Vector3 ||
@@ -368,13 +396,14 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
         }
         ImGui::EndDisabled();
     }
-    if(typeId == "Collider" && propertyId == "shape") {
+    if(typeId == "Collider" && propertyId == "meshAsset") {
         ImGui::PushTextWrapPos(0);
         ImGui::TextWrapped("%s", context.text.Text(mesh.empty() ? "physics.mesh.missing" : "physics.mesh.help").c_str());
         ImGui::PopTextWrapPos();
     }
-    if(typeId == "RigidBody" && propertyId == "motion" && std::ranges::any_of(context.selection.All(), hasCollider)) {
-        ImGui::TextWrapped("%s", context.text.Text("physics.rigidbody.help").c_str());
+    if(typeId == "RigidBody" && propertyId == "motion") {
+        const bool missingCollider = !std::ranges::all_of(context.selection.All(), hasCollider);
+        ImGui::TextWrapped("%s", context.text.Text(missingCollider ? "physics.rigidbody.legacyShape" : "physics.rigidbody.help").c_str());
     }
     if(result.Changed() && descriptor.kind == PropertyKind::MeshAsset && !nodeProperty.empty()) {
         std::vector<PropertyValue> values(handles.size(), *value);

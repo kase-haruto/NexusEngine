@@ -10,9 +10,10 @@
 
 namespace NexusEngine {
 struct EnhancedInputDefinition;
+struct InputDebugFrame;
 class EnhancedInputRuntime;
 /** 操作の値型。Buttonでも閾値を越えるアナログ入力を割り当てられる。 */
-enum class InputActionType : uint32_t { Button, Axis1D, Axis2D };
+enum class InputActionType : uint32_t { Button, Axis1D, Axis2D, Axis3D };
 enum class InputBindingSource : uint32_t {
     Key, GamepadButton, LeftX, LeftY, RightX, RightY,
     LeftTrigger, RightTrigger, MouseX, MouseY, Wheel
@@ -21,7 +22,7 @@ struct InputBinding {
     InputBindingSource source = InputBindingSource::Key;
     uint32_t code = 32;
     uint32_t slot = 0;
-    std::array<float, 2> scale {1, 0};
+    std::array<float, 3> scale {1, 0, 0};
     friend bool operator==(const InputBinding&, const InputBinding&) = default;
 };
 /** Project共通の定義。デバイス状態やWorldへの参照を保存しない。 */
@@ -44,8 +45,11 @@ public:
     bool RemoveContext(std::string_view context) noexcept;
     void ClearContexts() noexcept;
     const NexusEnhancedInputFrameV1& EnhancedFrame() const noexcept;
+    const NexusEnhancedInputFrameV2& EnhancedFrame3D() const noexcept;
     const NexusInputActionsFrameV1& Frame() const noexcept;
     const InputConfiguration& Map() const noexcept;
+    /** @brief 次の入力frameに診断収集を要求する。 */
+    const InputDebugFrame* RequestDebugFrame();
 private:
     InputConfiguration map_;
     std::unique_ptr<EnhancedInputRuntime> enhanced_;
