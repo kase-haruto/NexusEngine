@@ -65,6 +65,18 @@ void EditorSettingsStore::Load(const std::filesystem::path& root, const ProjectC
     if(e.contains("gizmo")) editor.gizmo = e.at("gizmo") == "true";
     if(e.contains("viewport")) editor.viewport = e.at("viewport") == "true";
     const auto u = Read(userDirectory_ / "User.settings");
+    auto& terminal = user.terminal;
+    terminal.shell = static_cast<TerminalShell>(static_cast<int>(Number(u, "terminal.shell", 0, 0, 3)));
+    String(u, "terminal.directory", terminal.directory);
+    terminal.font = static_cast<int>(Number(u, "terminal.font", 0, 0, 1));
+    terminal.fontSize = Number(u, "terminal.fontSize", 16, 10, 32);
+    terminal.lineSpacing = Number(u, "terminal.lineSpacing", 2, 0, 12);
+    terminal.cursor = static_cast<int>(Number(u, "terminal.cursor", 0, 0, 3));
+    terminal.scrollback = static_cast<int>(Number(u, "terminal.scrollback", 3000, 0, 20000));
+    terminal.palette = static_cast<int>(Number(u, "terminal.palette", 0, 0, 1));
+    terminal.blink = !u.contains("terminal.blink") || u.at("terminal.blink") == "true";
+    terminal.followOutput = !u.contains("terminal.followOutput") || u.at("terminal.followOutput") == "true";
+    terminal.showBranch = !u.contains("terminal.showBranch") || u.at("terminal.showBranch") == "true";
     String(u, "language", user.language); String(u, "theme", user.theme);
     String(u, "workspace", user.workspace);
     if(user.workspace != "Lighting" && user.workspace != "Animation") user.workspace = "General";
@@ -125,6 +137,18 @@ void EditorSettingsStore::Load(const std::filesystem::path& root, const ProjectC
 bool EditorSettingsStore::SaveUser() const {
     Values values {{"language", user.language}, {"theme", user.theme}, {"workspace", user.workspace}, {"fontSize", std::to_string(user.fontSize)},
         {"uiScale", std::to_string(user.uiScale)}, {"autoSaveLayout", user.autoSaveLayout ? "true" : "false"}};
+    const auto& terminal = user.terminal;
+    values["terminal.shell"] = std::to_string(static_cast<int>(terminal.shell));
+    values["terminal.directory"] = terminal.directory;
+    values["terminal.font"] = std::to_string(terminal.font);
+    values["terminal.fontSize"] = std::to_string(terminal.fontSize);
+    values["terminal.lineSpacing"] = std::to_string(terminal.lineSpacing);
+    values["terminal.cursor"] = std::to_string(terminal.cursor);
+    values["terminal.scrollback"] = std::to_string(terminal.scrollback);
+    values["terminal.palette"] = std::to_string(terminal.palette);
+    values["terminal.blink"] = terminal.blink ? "true" : "false";
+    values["terminal.followOutput"] = terminal.followOutput ? "true" : "false";
+    values["terminal.showBranch"] = terminal.showBranch ? "true" : "false";
     for(size_t index = 0; index < std::min<size_t>(user.componentFavorites.size(), 256); ++index) {
         values["component.favorite." + std::to_string(index)] = user.componentFavorites[index];
     }

@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include "ToolbarLayout.h"
+#include "Terminal/TerminalSettings.h"
 #include "Runtime/Application/ProjectSettings.h"
 
 namespace NexusEngine {
@@ -16,6 +17,7 @@ class EditorSettingsStore final {
 public:
     struct User {
         std::string language = "en"; //< 翻訳言語
+        TerminalSettings terminal;
         std::string theme = "Dark"; //< UI配色
         float fontSize = 18; //< 論理フォントサイズ
         float uiScale = 1; //< UI倍率

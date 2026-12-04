@@ -251,6 +251,17 @@ void ImGuiRenderer::LoadIconTheme() {
 			return std::unexpected(Error(ErrorCategory::Graphics, kFontLoadFailed, "Failed to load Resources/Assets/Fonts/NotoSerifJP.ttf."));
 		}
 		io.FontDefault = interFont;
+        // Consolasの等幅欧文に、同梱フォントから日本語グリフを補完する。
+        // Windowsフォントを読めない環境でも、内蔵の等幅フォントでTerminalを初期化する。
+        wchar_t windowsDirectory[MAX_PATH]{};
+        const auto windowsLength = GetWindowsDirectoryW(windowsDirectory, MAX_PATH);
+        ImFontConfig terminalFontConfig;
+        strcpy_s(terminalFontConfig.Name, "Nexus Terminal");
+        if (!windowsLength || windowsLength >= MAX_PATH ||
+            !loadFont((std::filesystem::path(windowsDirectory) / L"Fonts/consola.ttf").c_str(), terminalFontConfig)) {
+            io.Fonts->AddFontDefault(&terminalFontConfig);
+        }
+        loadFont(L"NotoSerifJP.ttf", japaneseFontConfig);
 		UI::ApplyEditorStyle();
 
 		descriptors_ = context.resourceDescriptors;

@@ -228,7 +228,7 @@ namespace NexusEngine {
 						   ? console_.Complete(input)
 						   : std::vector<std::string>{};
 	}
-	void TerminalPanel::Draw(const EditorContext& context) {
+	void TerminalPanel::DrawEngineConsole(const EditorContext& context) {
 		ImGui::BeginChild("results", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() * 2), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
 		for(const auto& line : output_) ImGui::TextUnformatted(line.c_str());
 		if(scrollToBottom_) {

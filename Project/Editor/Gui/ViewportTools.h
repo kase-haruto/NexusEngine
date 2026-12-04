@@ -21,8 +21,9 @@ namespace NexusEngine {
 		ViewportTools(EditorSession& session, PropertyEditService& properties);
 		/** \brief CPU Geometryの寿命を借用し、meshの境界を一度だけ計算する */
 		void SetModel(const ModelAssetData& model, const ModelInstance& pose);
-		/** \brief 編集時だけCameraを上書きする。Runtime再生Cameraは保持する */
+		/** \brief 編集時とPlay中のエディター視点で描画Cameraを上書きする */
 		void Prepare(RenderScene& frame, float aspect);
+        bool IsObservingPlay() const noexcept;
         /** \brief 現在の編集Cameraから行列を求める。位置・回転には触れない */
         std::optional<RenderCamera> ResolveEditCamera(float aspect) const;
 		/** \brief 正規化Viewport座標からCamera/Light/環境アイコン、または最近傍の三角形を選択する */
@@ -93,6 +94,7 @@ namespace NexusEngine {
 		int						  mode_		  = 0;						 //< 0:移動、1:回転、2:拡縮
 		bool					  localSpace_ = true, snapping_ = false, guidesVisible_ = true, showDiagnostics_ = true;
 		std::array<float, 3>	  snapSteps_{.5f, 15.0f, .1f};
+        std::optional<uint64_t> observerPlayEpoch_; //< 視点切り替えは現在のPlayセッションだけに適用する。
 		float					  cameraSpeed_ = 10, fieldOfView_ = 60;
 		int						  previewSize_	= 1;	 //< 小・中・大の表示サイズ。描画解像度と構図は固定
 		bool					  navigating_	= false; //< RMB dragのcapture状態
