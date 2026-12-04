@@ -68,6 +68,10 @@ Result<ProjectMigrationPlan> Inspect(const std::filesystem::path& file, const st
     std::set<std::filesystem::path> candidates{project->StartupLevel()};
     for(const auto& entry : std::filesystem::recursive_directory_iterator(project->Levels())) {
         if(entry.is_symlink()) return std::unexpected(Invalid("Review cannot traverse linked Level entries."));
+        // Levelsにも置かれるアセットIDの台帳を、旧形式の .json Level と区別する。
+        if(entry.path().filename() == L".nexusassets.json") {
+            continue;
+        }
         auto extension = entry.path().extension().wstring(); std::ranges::transform(extension,extension.begin(),[](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
         if(entry.is_regular_file() && (extension == L".json" || extension == L".level")) candidates.insert(entry.path());
         if(candidates.size() > 4096) return std::unexpected(Invalid("Too many Levels for a single migration review."));
