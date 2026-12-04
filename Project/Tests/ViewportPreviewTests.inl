@@ -232,6 +232,13 @@ void ViewportPreviewOverlayTests() {
     for(auto* window : ImGui::GetCurrentContext()->Windows)
         if(std::strstr(window->Name,"/CameraPreview_")) preview = window;
     assert(preview && preview->Active && viewport.IsCameraPreviewVisible());
+    // 同じターゲットのStudio映像をSceneに出さず、Sceneの描画要求は保持する。
+    viewport.SetStudioPreviewRendering(true);
+    frame({-100,-100}, false);
+    assert(!preview->Active && viewport.IsCameraPreviewVisible());
+    viewport.SetStudioPreviewRendering(false);
+    frame({-100,-100}, false);
+    assert(preview->Active && viewport.IsCameraPreviewVisible());
     bool previewImage = false;
     for(const auto& command : preview->DrawList->CmdBuffer) if(command.GetTexID() == 12 && command.ElemCount) previewImage = true;
     assert(previewImage);

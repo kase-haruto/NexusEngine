@@ -52,6 +52,9 @@ namespace NexusEngine {
 		std::optional<UI::ResolvedTexture> CameraPreviewImage() const {
 			return localTextures_ ? localTextures_->Resolve(cameraPreviewTexture_) : std::nullopt;
 		}
+        // 共通ターゲットに今フレーム描画する映像を識別する。
+        void SetStudioPreviewRendering(bool rendering) noexcept { studioPreviewRendering_ = rendering; }
+        bool IsStudioPreviewRendering() const noexcept { return studioPreviewRendering_; }
 		void SetCameraPreviewVisible(bool visible) noexcept { cameraPreviewVisible_ = visible; }
 		bool IsCameraPreviewVisible() const noexcept { return cameraPreviewVisible_; }
 
@@ -60,6 +63,7 @@ namespace NexusEngine {
         std::array<float,4> inputRegion_{}; //< client座標の描画領域。非表示時はfocusを解除する
 		UI::TextureHandle						cameraPreviewTexture_;
 		bool									cameraPreviewVisible_ = false;
+        bool studioPreviewRendering_ = false;
 		IPC::IRuntimeConnection*				connection_			  = nullptr; //< host所有
 		IViewportFrameTransport*				frames_				  = nullptr; //< Graphics host所有
 		UI::ITextureProvider*					textures_			  = nullptr; //< ImGui adapter所有

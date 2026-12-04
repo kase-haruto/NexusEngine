@@ -495,7 +495,8 @@ void AnimationStudioPanel::DrawPreview(const EditorContext& context) {
     ImGui::SeparatorText("Preview");
     const bool visible = document.preview && !context.session.IsPlaying();
     document.previewImageVisible = visible;
-    const auto image = visible && context.viewport ? context.viewport->CameraPreviewImage() : std::nullopt;
+    const auto image = visible && context.viewport && context.viewport->IsStudioPreviewRendering()
+        ? context.viewport->CameraPreviewImage() : std::nullopt;
     const float width = (std::max)(1.0f, ImGui::GetContentRegionAvail().x);
     const ImVec2 imageSize{width, width * 9 / 16};
     // この領域だけホイールを止める。カメラドラッグは押下した画像がボタンを離すまで所有する。
@@ -529,6 +530,15 @@ void AnimationStudioPanel::DrawPreview(const EditorContext& context) {
         }
     }
     ImGui::EndChild();
+    if(visible) {
+        // 描画前の失敗もPreviewの近くに表示し、Sceneのオーバーレイ設定に依存させない。
+        const auto& diagnostics = context.session.Diagnostics().Items();
+        for(const auto* key : {"animationStudio.preview.scene", "preview.assets", "preview.renderer"}) {
+            if(const auto item = diagnostics.find(key); item != diagnostics.end()) {
+                ImGui::TextWrapped("%s", item->second.text.c_str());
+            }
+        }
+    }
     if(ImGui::Checkbox("プレビュー", &document.preview)) {
         if(!document.preview) {
             document.StopPreview(context.session);

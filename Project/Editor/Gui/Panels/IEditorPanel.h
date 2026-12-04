@@ -43,7 +43,6 @@ struct EditorContext {
     PropertyEditService& DetailsProperties() const;
     Level* DetailsLevel() const;
     Entity DetailsEntity() const;
-    bool studioPreviewActive = false; //< 二次ビューポートの表示はStudioを優先する
     PropertyEditService* runtimeProperties = nullptr; //< DetailsだけがPlay用Worldへ書き込む
 };
 /*-----------------------------------------------------------------------------------------

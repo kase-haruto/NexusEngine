@@ -941,6 +941,9 @@ namespace NexusEngine {
         }
 
         Result<void> EditorApplication::PrepareRender(const uint32_t width, const uint32_t height) {
+        if(workspace_) {
+            workspace_->Viewport().SetStudioPreviewRendering(false);
+        }
         if(workspace_ && graphicsSystem_) {
             auto& document=workspace_->RenderGraph();
             if(auto graph=document.TakePending()) {
@@ -1038,14 +1041,20 @@ namespace NexusEngine {
         auto extracted = extractor_.ExtractInto(*preview->GetScene(), aspect, renderScene_,
             (session_.IsPlaying() && !(workspace_ && workspace_->ViewportEditor().IsObservingPlay())) || session_.HasAnimationPreview());
 		bool studioExtracted = false;
+        bool studioSceneFailed = false;
         if(studioLevel) {
-            auto result = extractor_.ExtractInto(*studioLevel->GetScene(), 16.0f / 9, cameraPreviewScene_, true);
+            // Studioの視点は専用カメラで作るため、プレビュー対象の主カメラは抽出しない。
+            auto result = extractor_.ExtractInto(*studioLevel->GetScene(), 16.0f / 9, cameraPreviewScene_, false);
             if(result) {
                 workspace_->AnimationStudio().PreparePreviewCamera(*studioLevel, cameraPreviewScene_);
                 studioExtracted = cameraPreviewScene_.camera.has_value();
             } else {
-                workspace_->AnimationStudio().Report(result);
+                studioSceneFailed = true;
+                session_.Diagnostics().Set("animationStudio.preview.scene", result.error().GetMessageText(), true);
             }
+        }
+        if(!studioSceneFailed) {
+            session_.Diagnostics().Resolve("animationStudio.preview.scene");
         }
         if(extracted && modelLibrary_ && graphicsSystem_) {
             std::vector<ModelAssetLibrary::Request> requests;
@@ -1121,13 +1130,16 @@ namespace NexusEngine {
         }
 		const bool previewRequested = studioExtracted || (extracted && graphicsSystem_ && workspace_ && session_.GetCameraPreview().IsValid() && workspace_->Viewport().IsCameraPreviewVisible());
 		if(graphicsSystem_) { auto prepared = PrepareCameraPreview(previewRequested); if(!prepared) return prepared; }
+        // Studio用のモデル資源が揃うまでは共有ターゲットをSceneカメラに使える。
+        const bool studioReady = studioExtracted && graphicsSystem_ && cameraPreviewRenderer_ &&
+            !previewInitializationFailed_ && previewAssetRevision_ == uploadedAssetRevision_ &&
+            resolvedAssetRequestRevision_ == assetRequestRevision_;
         if(cameraPreviewRenderer_) {
-            cameraPreviewRenderer_->SetSkeletonPreview(studioExtracted && workspace_->AnimationStudio().previewBones);
+            cameraPreviewRenderer_->SetSkeletonPreview(studioReady && workspace_->AnimationStudio().previewBones);
         }
-		if(studioExtracted && graphicsSystem_) {
-            if(cameraPreviewRenderer_ && !previewInitializationFailed_) {
-                graphicsSystem_->SetCameraPreviewActive(true);
-            }
+        if(studioReady) {
+            workspace_->Viewport().SetStudioPreviewRendering(true);
+            graphicsSystem_->SetCameraPreviewActive(true);
         } else if(extracted && graphicsSystem_ && workspace_ && session_.GetCameraPreview().IsValid()) {
 			auto camera = session_.ResolveCameraPreview(16.0f / 9.0f);
 			if(!camera) session_.Diagnostics().Set("preview.camera", camera.error().GetMessageText(), true);
@@ -1154,7 +1166,7 @@ namespace NexusEngine {
 			}
 		} else {
 			session_.Diagnostics().Resolve("preview.camera");
-			if(!session_.GetCameraPreview().IsValid()) {
+			if(!previewRequested) {
 				previewInitializationFailed_ = false; session_.Diagnostics().Resolve("preview.renderer");
 			}
 		}

@@ -31,6 +31,7 @@ void ViewportSession::Detach() noexcept {
     width_ = height_ = 0; generation_ = 0;
     localTextures_ = nullptr; localTexture_ = {}; localResize_ = {};
     cameraPreviewTexture_ = {}; cameraPreviewVisible_ = false;
+    studioPreviewRendering_ = false;
 }
 bool ViewportSession::Resize(uint32_t width, uint32_t height) {
     if(localTextures_) {

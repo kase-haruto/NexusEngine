@@ -772,7 +772,7 @@ void EditorWorkspace::Draw(const InputFrame* editorInput) {
         session_,        session_.Selection(), properties_,   types_,         drawers_,          text_,
         commands_,       sceneEdits_,          &assetEditor_, sources_.get(), &collisionLayers_, assets_.get(),
         &curveDocument_, contentBrowser_.get(), &SourceCreation(), {}, editorInput, &viewport_,
-        animationStudio_.preview && !session_.IsPlaying(), session_.IsPlaying() ? &runtimeProperties_ : nullptr};
+        session_.IsPlaying() ? &runtimeProperties_ : nullptr};
     // Panelを閉じた後にProject履歴へUndoを送り続けないよう、実際のfocusを毎frame確認する。
     collisionLayers_.focused = false;
     viewport_.SetCameraPreviewVisible(false);
