@@ -1,5 +1,12 @@
+#include "Runtime/Scene/Components/SkeletalAnimationComponent.h"
+#include "Runtime/Scene/Components/KeyframeAnimationComponent.h"
 #include "AnimationStudioPanel.h"
 #include "Editor/Core/EditorSession.h"
+#include "Editor/Gui/Icons/EditorIcons.h"
+#include "Editor/Gui/Widgets/EditorIconButton.h"
+#include "Editor/Gui/Widgets/PropertyWidgets.h"
+#include "Editor/Services/ContentBrowserServices.h"
+#include "Editor/Runtime/ViewportSession.h"
 #include "Editor/Services/LocalizationService.h"
 #include "Editor/Services/PropertyEditService.h"
 #include "Runtime/Scene/Components/AnimatorComponent.h"
@@ -13,10 +20,27 @@
 
 namespace NexusEngine {
 namespace {
-bool TextField(const char* label, std::string& value) {
+/** \brief 編集中のControllerで動いている個体だけを診断表示に使う。 */
+const AnimationControllerPlayer* ControllerInputs(const EditorContext& context, const AnimationStudioDocument& document) {
+    auto* level = document.PreviewLevel() ? document.PreviewLevel() : context.session.GetPlayLevel();
+    if(!level) {
+        return nullptr;
+    }
+    const auto target = level->FindEntity(document.PreviewLevel() ? document.PreviewTarget() : context.session.GetSelection());
+    if(const auto* skeletal = target.GetComponent<SkeletalAnimationComponent>();
+        skeletal && !skeletal->directPlayback && SameAssetReference(document.root, skeletal->controllerAsset, document.reference)) {
+        return &skeletal->controller;
+    }
+    if(const auto* keyframe = target.GetComponent<KeyframeAnimationComponent>();
+        keyframe && !keyframe->directPlayback && SameAssetReference(document.root, keyframe->controllerAsset, document.reference)) {
+        return &keyframe->controller;
+    }
+    return nullptr;
+}
+bool TextField(const char* label, std::string& value, ImGuiInputTextFlags flags = 0) {
     std::array<char, 2048> buffer{};
     std::memcpy(buffer.data(), value.data(), (std::min)(value.size(), buffer.size()-1));
-    if(ImGui::InputText(label, buffer.data(), buffer.size())) {
+    if(ImGui::InputText(label, buffer.data(), buffer.size(), flags)) {
         value = buffer.data();
         return true;
     }
@@ -104,18 +128,48 @@ std::string_view AnimationStudioPanel::TitleKey() const noexcept {
 std::array<float, 2> AnimationStudioPanel::InitialSize() const noexcept {
     return {1200, 750};
 }
-bool AnimationStudioPanel::AssetField(const char* label, std::string& value, const char* extension) {
+bool AnimationStudioPanel::IsScrollable() const noexcept {
+    return false;
+}
+bool AnimationStudioPanel::AssetField(const EditorContext& context, const char* label, std::string& value, const char* extension) {
     ImGui::PushID(label);
-    bool changed = TextField(label, value);
+    bool changed = false;
+    const auto path = ResolveAssetReference(document_.root, value);
+    std::error_code failure;
+    const bool valid = path && std::filesystem::is_regular_file(*path, failure);
+    const auto filename = valid ? AssetCatalog::Utf8(path->filename()) : value.empty() ? "Select asset…" : "Missing Asset";
+    const float button = ImGui::GetFrameHeight();
+    const float actionWidth = ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.x * 2;
+    const float available = (std::min)(ImGui::GetContentRegionAvail().x, ImGui::CalcItemWidth());
+    const float gap = ImGui::GetStyle().ItemSpacing.x;
+    const bool showActions = available > button * 5;
+    if(ImGui::Button("##Reference", {(std::max)(1.0f, available - (showActions ? 2 * (actionWidth + gap) : 0)), button})) {
+        ImGui::OpenPopup("AssetPicker");
+    }
+    const auto min = ImGui::GetItemRectMin();
+    const auto max = ImGui::GetItemRectMax();
+    const auto icon = std::string_view(extension) == "model" ? "asset_model" :
+        std::string_view(extension) == ".curve" ? "asset_curve" : "asset_animation";
+    if(max.x - min.x > button) {
+        auto* draw = ImGui::GetWindowDrawList();
+        draw->PushClipRect(min, max, true);
+        UI::DrawEditorIcon(icon, {min.x + 3, min.y + 3}, button - 6);
+        const auto color = !value.empty() && !valid ? ImGuiCol_TextDisabled : ImGuiCol_Text;
+        draw->AddText({min.x + button, min.y + ImGui::GetStyle().FramePadding.y}, ImGui::GetColorU32(color), filename.c_str());
+        draw->PopClipRect();
+    }
+    if(ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s\n%s\n%s", label, valid ? AssetCatalog::Utf8(*path).c_str() : filename.c_str(), value.c_str());
+    }
     if(ImGui::BeginDragDropTarget()) {
         if(const auto* payload = ImGui::AcceptDragDropPayload("NEXUS_ASSET_PATH")) {
-            const auto path = std::filesystem::path(reinterpret_cast<const char8_t*>(payload->Data));
-            const auto relative = path.lexically_relative(document_.root);
-            const bool model = std::string_view(extension) == "model" && (path.extension() == ".gltf" || path.extension() == ".glb");
-            if(!relative.empty() && !relative.is_absolute() && *relative.begin() != ".." && (path.extension() == extension || model)) {
+            const auto dropped = std::filesystem::path(reinterpret_cast<const char8_t*>(payload->Data));
+            const auto relative = dropped.lexically_relative(document_.root);
+            const bool model = std::string_view(extension) == "model" && (dropped.extension() == ".gltf" || dropped.extension() == ".glb");
+            if(!relative.empty() && !relative.is_absolute() && *relative.begin() != ".." && (dropped.extension() == extension || model)) {
                 const auto text = relative.generic_u8string();
                 value.assign(reinterpret_cast<const char*>(text.data()), text.size());
-                const auto identity = EnsureAssetIdentity(document_.root, path);
+                const auto identity = EnsureAssetIdentity(document_.root, dropped);
                 if(identity) {
                     value = *identity;
                 }
@@ -124,13 +178,37 @@ bool AnimationStudioPanel::AssetField(const char* label, std::string& value, con
         }
         ImGui::EndDragDropTarget();
     }
-    ImGui::SameLine();
-    if(ImGui::Button("選択")) {
-        ImGui::OpenPopup("AssetPicker");
+    const auto reveal = [&] {
+        context.browser->revealAsset = *path;
+        if(context.browser->showBrowser) {
+            context.browser->showBrowser();
+        }
+    };
+    const bool canReveal = valid && context.browser;
+    if(ImGui::BeginPopupContextItem("AssetActions")) {
+        if(ImGui::MenuItem("Show in Content Browser", nullptr, false, canReveal)) {
+            reveal();
+        }
+        if(ImGui::MenuItem("Clear reference", nullptr, false, !value.empty())) {
+            value.clear();
+            changed = true;
+        }
+        ImGui::EndPopup();
+    }
+    if(showActions) {
+        ImGui::SameLine();
+        if(UI::IconButton("search", "Show in Content Browser", canReveal)) {
+            reveal();
+        }
+        ImGui::SameLine();
+        if(UI::IconButton("edit.delete", "Clear reference", !value.empty())) {
+            value.clear();
+            changed = true;
+        }
     }
     if(ImGui::BeginPopup("AssetPicker")) {
         for(const auto& asset : document_.Assets(extension)) {
-            if(ImGui::Selectable(asset.c_str(), value == asset)) {
+            if(ImGui::Selectable(asset.c_str(), valid && *path == document_.root / std::filesystem::path(reinterpret_cast<const char8_t*>(asset.c_str())))) {
                 value = asset;
                 const auto file = document_.root / std::filesystem::path(reinterpret_cast<const char8_t*>(asset.c_str()));
                 const auto identity = EnsureAssetIdentity(document_.root, file);
@@ -151,95 +229,157 @@ void AnimationStudioPanel::Draw(const EditorContext& context) {
     if(!ImGui::IsAnyItemActive()) {
         document.EndEdit();
     }
-    // ファイル切替は未保存draftを自動的に捨てない。
-    if(document.pendingOpen || pendingNew_ >= 0 || document.exitRequested) {
-        if(document.dirty) {
+    // ドラフトを切り替えても、アセットごとの編集履歴を保持する。
+    if(pendingNew_ >= 0 || document.pendingOpen) {
+        document.StopPreview(context.session);
+        if(pendingNew_ >= 0) {
+            mode_ = pendingNew_;
+            document.New(pendingNew_);
+            pendingNew_ = -1;
+        } else {
+            const auto opened = document.SwitchTo(*document.pendingOpen);
+            document.Report(opened);
+            if(opened) {
+                mode_ = static_cast<int>(document.value.index());
+                document.preview = document.pendingPreview;
+            }
+            document.pendingOpen.reset();
+            document.pendingPreview = false;
+        }
+    }
+    if(document.exitRequested) {
+        if(document.HasUnsaved()) {
             ImGui::OpenPopup("未保存のアニメーション");
         } else {
-            document.StopPreview(context.session);
-            if(pendingNew_ >= 0) {
-                document.New(pendingNew_);
-                pendingNew_ = -1;
-            } else if(document.pendingOpen) {
-                document.Report(document.Open(*document.pendingOpen));
-                document.pendingOpen.reset();
-            }
+            document.exitRequested = false;
+            document.exitReady = true;
         }
     }
     if(ImGui::BeginPopupModal("未保存のアニメーション", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("編集中のアセットを保存しますか？");
-        if(ImGui::Button("保存して続行")) {
-            auto result = document.Save();
+        ImGui::TextUnformatted("編集中のすべてのアニメーションを保存しますか？");
+        bool proceed = false;
+        if(ImGui::Button("すべて保存して終了")) {
+            const auto result = document.SaveAll();
             document.Report(result);
-            if(result) {
-                document.StopPreview(context.session);
-                if(document.exitRequested) {
-                    document.exitRequested = false;
-                    document.exitReady = true;
-                } else if(pendingNew_ >= 0) {
-                    document.New(pendingNew_);
-                    pendingNew_ = -1;
-                } else if(document.pendingOpen) {
-                    document.Report(document.Open(*document.pendingOpen));
-                }
-                document.pendingOpen.reset();
-                ImGui::CloseCurrentPopup();
-            }
+            proceed = result.has_value();
         }
         ImGui::SameLine();
-        if(ImGui::Button("破棄して続行")) {
-            document.StopPreview(context.session);
-            if(document.exitRequested) {
-                document.dirty = false;
-                document.exitRequested = false;
-                document.exitReady = true;
-            } else if(pendingNew_ >= 0) {
-                document.New(pendingNew_);
-                pendingNew_ = -1;
-            } else if(document.pendingOpen) {
-                document.Report(document.Open(*document.pendingOpen));
-            }
-            document.pendingOpen.reset();
-            ImGui::CloseCurrentPopup();
+        if(ImGui::Button("破棄して終了")) {
+            document.DiscardOnExit();
+            proceed = true;
         }
         ImGui::SameLine();
         if(ImGui::Button("キャンセル")) {
-            document.pendingOpen.reset();
-            pendingNew_ = -1;
             document.exitRequested = false;
             ImGui::CloseCurrentPopup();
         }
+        if(proceed) {
+            document.StopPreview(context.session);
+            document.exitRequested = false;
+            document.exitReady = true;
+            ImGui::CloseCurrentPopup();
+        } else if(document.error) {
+            ImGui::TextWrapped("%s", document.status.c_str());
+        }
         ImGui::EndPopup();
     }
-    if(ImGui::Button("新規")) {
-        ImGui::OpenPopup("NewAnimationAsset");
+    constexpr const char* modes[] = {"Clip", "Controller", "Timeline"};
+    constexpr const char* extensions[] = {".nxanim", ".nxcontroller", ".nxtimeline"};
+    for(int kind = 0; kind < 3; ++kind) {
+        if(kind > 0) {
+            ImGui::SameLine();
+        }
+        if(kind == mode_) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        }
+        const bool selected = kind == mode_;
+        if(ImGui::Button(modes[kind])) {
+            if(kind != mode_) {
+                document.StopPreview(context.session);
+                if(document.value.index() != static_cast<size_t>(kind)) {
+                    document.RestoreMode(static_cast<size_t>(kind));
+                }
+            }
+            mode_ = kind;
+        }
+        if(selected) {
+            ImGui::PopStyleColor();
+        }
     }
-    if(ImGui::BeginPopup("NewAnimationAsset")) {
-        const char* names[] = {"Animation Clip", "Animator Controller", "Timeline"};
-        for(int kind = 0; kind < 3; ++kind) {
-            if(ImGui::Selectable(names[kind])) {
-                pendingNew_ = kind;
+    if(UI::IconTextButton("file.new", context.text.Label("animation.studio.new", "NewAnimation").c_str())) {
+        pendingNew_ = mode_;
+    }
+    ImGui::SameLine();
+    if(UI::IconTextButton("file.open", context.text.Label("animation.studio.open", "OpenAnimation").c_str())) {
+        ImGui::OpenPopup("OpenAnimationAsset");
+    }
+    if(ImGui::BeginDragDropTarget()) {
+        if(const auto* payload = ImGui::AcceptDragDropPayload("NEXUS_ASSET_PATH")) {
+            const std::string dropped(static_cast<const char*>(payload->Data));
+            const auto path = ResolveAnimationPath(document.root, dropped);
+            if(path && path->extension() == extensions[mode_]) {
+                document.pendingOpen = *path;
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+    if(ImGui::BeginPopup("OpenAnimationAsset")) {
+        for(const auto& asset : document.OpenableAssets(extensions[mode_])) {
+            if(ImGui::Selectable(asset.c_str())) {
+                const auto path = ResolveAnimationPath(document.root, asset);
+                if(path) {
+                    document.pendingOpen = *path;
+                }
             }
         }
         ImGui::EndPopup();
     }
+    const bool activeMode = document.value.index() == static_cast<size_t>(mode_);
+    if(!activeMode) {
+        ImGui::TextUnformatted(context.text.Text("animation.studio.empty").c_str());
+        return;
+    }
     ImGui::SameLine();
-    if(ImGui::Button("保存")) {
+    if(UI::IconTextButton("file.save", context.text.Label("file.save", "SaveAnimation").c_str())) {
         document.Report(document.Save());
     }
     ImGui::SameLine();
-    if(ImGui::Button("再読込")) {
-        auto path = ResolveAnimationPath(document.root, document.reference);
-        if(path && std::filesystem::is_regular_file(*path)) {
-            document.pendingOpen = *path;
+    if(UI::IconTextButton("file.saveAs", context.text.Label("file.saveAs", "CopyAnimation").c_str())) {
+        const auto extension = document.reference.find_last_of('.');
+        saveAsPath_ = document.reference;
+        saveAsPath_.insert(extension == std::string::npos ? saveAsPath_.size() : extension, "_Copy");
+        ImGui::OpenPopup("SaveAnimationAs");
+    }
+    if(ImGui::BeginPopup("SaveAnimationAs")) {
+        TextField("Assets relative path", saveAsPath_);
+        if(ImGui::Button(context.text.Label("file.save", "ConfirmSaveAs").c_str())) {
+            const auto saved = document.SaveAs(saveAsPath_);
+            document.Report(saved);
+            if(saved) {
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        if(document.error) {
+            ImGui::TextWrapped("%s", document.status.c_str());
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::SameLine();
+    if(ImGui::Button(context.text.Label("animation.studio.validate", "ValidateAnimation").c_str())) {
+        const auto result = std::visit([](const auto& asset) {
+            return ValidateAnimationDocument(asset);
+        }, document.value);
+        document.Report(result);
+        if(result) {
+            document.status = "Validation passed.";
         }
     }
     ImGui::SameLine();
-    if(ImGui::Button("Undo")) {
+    if(UI::IconTextButton("back", context.text.Label("edit.undo", "UndoAnimation").c_str())) {
         document.Undo();
     }
     ImGui::SameLine();
-    if(ImGui::Button("Redo")) {
+    if(UI::IconTextButton("forward", context.text.Label("edit.redo", "RedoAnimation").c_str())) {
         document.Redo();
     }
     ImGui::SameLine();
@@ -263,64 +403,215 @@ void AnimationStudioPanel::Draw(const EditorContext& context) {
         }
         ImGui::EndPopup();
     }
-    ImGui::SetNextItemWidth(-1);
-    if(TextField("##AssetPath", document.reference)) {
-        document.dirty = true;
-        ++document.revision;
+    // 共有ツールバーの下にプレビューと編集領域を並べ、各列のスクロールを独立させる。
+    ImGui::Text("%s%s", document.reference.c_str(), document.dirty ? " *" : "");
+    ImGui::SameLine();
+    ImGui::Checkbox("Preview Pane", &previewPaneOpen_);
+    const float paneHeight = (std::max)(1.0f, ImGui::GetContentRegionAvail().y);
+    if(previewPaneOpen_) {
+        if(!ImGui::BeginTable("StudioLayout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp)) {
+            return;
+        }
+        ImGui::TableSetupColumn("Preview", ImGuiTableColumnFlags_WidthStretch, .30f);
+        ImGui::TableSetupColumn("Editor", ImGuiTableColumnFlags_WidthStretch, .70f);
+        ImGui::TableNextColumn();
+        if(ImGui::BeginChild("StudioPreview", {0, paneHeight}, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollWithMouse)) {
+            DrawPreview(context);
+        }
+        ImGui::EndChild();
+        ImGui::TableNextColumn();
     }
-    ImGui::TextUnformatted(document.dirty ? "未保存の変更あり" : "保存済み / Assetsからの相対パス");
+    if(ImGui::BeginChild("StudioEditor", {0, paneHeight}, ImGuiChildFlags_Borders)) {
+        const auto before = document.value;
+        bool changed = false;
+        if(auto* clip = std::get_if<AnimationClipDocument>(&document.value)) {
+            DrawClip(context, *clip, changed);
+        } else if(auto* controller = std::get_if<AnimatorDocument>(&document.value)) {
+            DrawController(context, *controller, changed);
+        } else {
+            DrawTimeline(context, std::get<TimelineDocument>(document.value), changed);
+        }
+        if(changed) {
+            document.Changed(before, ImGui::IsAnyItemActive());
+        }
+        if(document.focused && ImGui::GetIO().KeyCtrl && !ImGui::GetIO().WantTextInput) {
+            if(ImGui::IsKeyPressed(ImGuiKey_S, false)) {
+                document.Report(document.Save());
+            }
+            if(ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
+                document.Undo();
+            }
+            if(ImGui::IsKeyPressed(ImGuiKey_Y, false)) {
+                document.Redo();
+            }
+        }
+        if(!document.status.empty()) {
+            ImGui::TextWrapped("%s", document.status.c_str());
+        }
+        if(auto* level = document.PreviewLevel(); level && !level->Animations().Diagnostics().empty()) {
+            if(ImGui::CollapsingHeader("アニメーションの警告", ImGuiTreeNodeFlags_DefaultOpen)) {
+                for(const auto& message : level->Animations().Diagnostics()) {
+                    ImGui::TextWrapped("%s", message.c_str());
+                }
+            }
+        }
+    }
+    ImGui::EndChild();
+    if(previewPaneOpen_) {
+        ImGui::EndTable();
+    }
+}
+void AnimationStudioPanel::DrawPreview(const EditorContext& context) {
+    auto& document = document_;
+    ImGui::SeparatorText("Preview");
+    const bool visible = document.preview && !context.session.IsPlaying();
+    document.previewImageVisible = visible;
+    const auto image = visible && context.viewport ? context.viewport->CameraPreviewImage() : std::nullopt;
+    const float width = (std::max)(1.0f, ImGui::GetContentRegionAvail().x);
+    const ImVec2 imageSize{width, width * 9 / 16};
+    // この領域だけホイールを止める。カメラドラッグは押下した画像がボタンを離すまで所有する。
+    constexpr auto canvasFlags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+    if(ImGui::BeginChild("PreviewCanvas", imageSize, ImGuiChildFlags_None, canvasFlags)) {
+        ImGui::InvisibleButton("Camera", imageSize, ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+        ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelX);
+        ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+        const auto min = ImGui::GetItemRectMin();
+        const auto max = ImGui::GetItemRectMax();
+        auto* draw = ImGui::GetWindowDrawList();
+        if(image && image->IsValid()) {
+            draw->AddImage(static_cast<ImTextureID>(image->nativeId), min, max);
+            const auto& io = ImGui::GetIO();
+            if(ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
+                document.previewYaw += io.MouseDelta.x * .012f;
+                document.previewPitch = std::clamp(document.previewPitch + io.MouseDelta.y * .012f, -1.45f, 1.45f);
+            }
+            if(ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
+                const auto scale = document.previewDistance * .002f;
+                document.previewPan = document.previewPan + Vector3{-std::cos(document.previewYaw) * io.MouseDelta.x * scale,
+                    io.MouseDelta.y * scale, std::sin(document.previewYaw) * io.MouseDelta.x * scale};
+            }
+            if(ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+                document.previewDistance = std::clamp(document.previewDistance * std::pow(.85f, io.MouseWheel), .15f, 1000.0f);
+            }
+        } else {
+            draw->AddRectFilled(min, max, ImGui::GetColorU32(ImGuiCol_FrameBg));
+            const auto hint = visible ? context.text.Text("viewport.previewPending") : context.text.Text("animation.studio.previewHint");
+            draw->AddText({min.x + 8, min.y + 8}, ImGui::GetColorU32(ImGuiCol_TextDisabled), hint.c_str());
+        }
+    }
+    ImGui::EndChild();
     if(ImGui::Checkbox("プレビュー", &document.preview)) {
         if(!document.preview) {
             document.StopPreview(context.session);
         }
     }
     ImGui::SameLine();
-    if(ImGui::Button(document.playing ? "一時停止" : "再生")) {
+    const auto play = document.playing ? "play.pause" : "play.start";
+    if(UI::EditorIconButton(play, context.text.Label(play, "StudioTransport").c_str())) {
         document.preview = true;
         document.playing = !document.playing;
     }
     ImGui::SameLine();
-    if(ImGui::Button("停止・シーンへ戻る")) {
+    if(UI::EditorIconButton("play.stop", context.text.Label("play.stop", "StudioStop").c_str())) {
         document.time = 0;
         document.StopPreview(context.session);
     }
     if(document.value.index() != 1) {
+        const auto* clip = std::get_if<AnimationClipDocument>(&document.value);
+        const float duration = clip ? clip->duration : std::get<TimelineDocument>(document.value).duration;
+        ImGui::Checkbox("Loop", &document.previewLoop);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(140);
-        ImGui::DragFloat("時刻（秒）", &document.time, .01f, 0, 100000, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-    }
-    const auto before = document.value;
-    bool changed = false;
-    if(auto* clip = std::get_if<AnimationClipDocument>(&document.value)) {
-        DrawClip(context, *clip, changed);
-    } else if(auto* controller = std::get_if<AnimatorDocument>(&document.value)) {
-        DrawController(context, *controller, changed);
-    } else {
-        DrawTimeline(context, std::get<TimelineDocument>(document.value), changed);
-    }
-    if(changed) {
-        document.Changed(before, ImGui::IsAnyItemActive());
-    }
-    if(document.focused && ImGui::GetIO().KeyCtrl && !ImGui::GetIO().WantTextInput) {
-        if(ImGui::IsKeyPressed(ImGuiKey_S, false)) {
-            document.Report(document.Save());
+        if(ImGui::Button("-1f")) {
+            document.time = (std::max)(0.0f, document.time - 1.0f / 60.0f);
+            document.preview = true;
+            document.playing = false;
         }
-        if(ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
-            document.Undo();
+        ImGui::SetItemTooltip("1/60 秒");
+        ImGui::SameLine();
+        if(ImGui::Button("+1f")) {
+            document.time = (std::min)(duration, document.time + 1.0f / 60.0f);
+            document.preview = true;
+            document.playing = false;
         }
-        if(ImGui::IsKeyPressed(ImGuiKey_Y, false)) {
-            document.Redo();
+        ImGui::SetItemTooltip("1/60 秒");
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * .58f);
+        if(ImGui::SliderFloat("##PreviewTime", &document.time, 0.0f, duration, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+            document.preview = true;
+            document.playing = false;
         }
+        ImGui::SameLine();
+        ImGui::Text("/ %.3f s", duration);
     }
-    if(!document.status.empty()) {
-        ImGui::TextWrapped("%s", document.status.c_str());
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * .55f);
+    ImGui::SliderFloat("Speed", &document.previewSpeed, 0.1f, 3.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+    if(const auto* controller = std::get_if<AnimatorDocument>(&document.value)) {
+        DrawPreviewParameters(*controller);
     }
-    if(auto* level = context.session.GetPreviewLevel(); level && !level->Animations().Diagnostics().empty()) {
-        if(ImGui::CollapsingHeader("アニメーションの警告", ImGuiTreeNodeFlags_DefaultOpen)) {
-            for(const auto& message : level->Animations().Diagnostics()) {
-                ImGui::TextWrapped("%s", message.c_str());
+    if(visible && ImGui::CollapsingHeader("Preview Settings")) {
+        {
+            UI::PropertyTable table("PreviewAssetRows");
+            if(table.Row("Mesh", "空欄の場合はソース Mesh または球体を使用します")) {
+                AssetField(context, "Preview Mesh", document.previewMesh, "model");
+            }
+            if(table.Row("Speed Curve")) {
+                AssetField(context, "Preview Speed Curve", document.previewSpeedCurve, ".curve");
             }
         }
+        if(const auto* timeline = std::get_if<TimelineDocument>(&document.value)) {
+            const auto label = document.previewTimelineTarget.empty() ? "Root" : document.previewTimelineTarget.c_str();
+            if(ImGui::BeginCombo("Preview Track Target", label)) {
+                if(ImGui::Selectable("Root", document.previewTimelineTarget.empty())) {
+                    document.previewTimelineTarget.clear();
+                }
+                std::set<std::string> targets;
+                for(const auto& track : timeline->tracks) {
+                    if(!track.target.empty() && targets.insert(track.target).second &&
+                        ImGui::Selectable(track.target.c_str(), track.target == document.previewTimelineTarget)) {
+                        document.previewTimelineTarget = track.target;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        }
+        ImGui::Checkbox("Grid", &document.previewGrid);
+        ImGui::SameLine();
+        ImGui::Checkbox("Bones", &document.previewBones);
+        ImGui::SameLine();
+        if(ImGui::Button("Focus Model")) {
+            document.previewPan = {};
+            document.previewDistance = 4;
+        }
+    }
+}
+void AnimationStudioPanel::DrawPreviewParameters(const AnimatorDocument& controller) {
+    if(document_.preview && ImGui::CollapsingHeader("Preview Parameters", ImGuiTreeNodeFlags_DefaultOpen)) {
+        // プレビュー入力を保存値と Undo 履歴から分離する。
+        for(const auto& parameter : controller.parameters) {
+            ImGui::PushID(parameter.name.c_str());
+            auto entry = previewInputs_.try_emplace(parameter.name, parameter.value).first;
+            auto& value = entry->second;
+            bool edited = false;
+            if(parameter.type == "Trigger") {
+                edited = ImGui::Button(parameter.name.c_str());
+                value = 1;
+            } else if(parameter.type == "Bool") {
+                bool enabled = value != 0;
+                edited = ImGui::Checkbox(parameter.name.c_str(), &enabled);
+                value = enabled ? 1.0f : 0.0f;
+            } else if(parameter.type == "Int") {
+                int integer = static_cast<int>(std::clamp(value, -2147483648.0f, 2147483520.0f));
+                edited = ImGui::DragInt(parameter.name.c_str(), &integer);
+                value = static_cast<float>(integer);
+            } else {
+                edited = ImGui::DragFloat(parameter.name.c_str(), &value, .01f);
+            }
+            if(edited) {
+                document_.previewParameterChanges.insert_or_assign(parameter.name, value);
+            }
+            ImGui::PopID();
+        }
+    } else if(!document_.preview) {
+        previewInputs_.clear();
     }
 }
 void AnimationStudioPanel::DrawClip(const EditorContext& context, AnimationClipDocument& clip, bool& changed) {
@@ -340,11 +631,19 @@ void AnimationStudioPanel::DrawClip(const EditorContext& context, AnimationClipD
     }
     changed |= ImGui::Checkbox("ループ", &clip.loop);
     if(EffectiveAnimationClipKind(clip) == AnimationClipKind::Skeletal) {
-        changed |= TextField("Retarget Profile (.nxretarget)", clip.retargetProfile);
-        changed |= AssetField("Source Skeleton (authored keys)", clip.skeletonSource, "model");
+        UI::PropertyTable table("SkeletonRows");
+        if(table.Row("Retarget Profile")) {
+            changed |= AssetField(context, "Retarget Profile", clip.retargetProfile, ".nxretarget");
+        }
+        if(table.Row("Source Skeleton")) {
+            changed |= AssetField(context, "Source Skeleton", clip.skeletonSource, "model");
+        }
     }
     if(!clip.source.empty()) {
-        ImGui::TextWrapped("Source: %s / %s", clip.source.c_str(), clip.clip.c_str());
+        const auto source = ResolveAssetReference(document_.root, clip.source);
+        const auto label = source ? AssetCatalog::Utf8(source->filename()) : "Missing Asset";
+        ImGui::TextWrapped("Source: %s / %s", label.c_str(), clip.clip.c_str());
+        ImGui::SetItemTooltip("%s", clip.source.c_str());
         if(ImGui::Button("編集可能なキーへ展開")) {
             document_.Report(document_.MakeEditable());
         }
@@ -648,169 +947,482 @@ void AnimationStudioPanel::DrawCurve(const AnimationTrack& track, float duration
     }
 }
 void AnimationStudioPanel::DrawController(const EditorContext& context, AnimatorDocument& controller, bool& changed) {
-    ImGui::SeparatorText("Animator Controller");
-    if(context.session.HasAnimationPreview()) {
-        auto actor = context.session.GetPreviewLevel()->FindEntity(context.session.GetSelection());
-        if(const auto* animator = actor.GetComponent<AnimatorComponent>()) {
-            ImGui::Text("再生State: %s   %.2f s   %s", animator->state.c_str(), animator->stateTime, animator->nextState.c_str());
+    const auto available = ImGui::GetContentRegionAvail().x;
+    if(available < 640) {
+        if(ImGui::Button("Graph")) {
+            narrowDetailsActive_ = false;
+        }
+        ImGui::SameLine();
+        if(ImGui::Button("Details")) {
+            narrowDetailsActive_ = true;
+        }
+        if(narrowDetailsActive_) {
+            DrawControllerDetails(context, controller, changed);
+        } else {
+            ImGui::SeparatorText("State Machine");
+            DrawControllerGraph(context, controller, changed);
+        }
+        return;
+    }
+    if(ImGui::Checkbox("Details", &controllerDetailsOpen_)) {
+        parameterDetailsOpen_ = controllerDetailsOpen_;
+    }
+    const bool sideBySide = controllerDetailsOpen_;
+    const float height = (std::max)(1.0f, ImGui::GetContentRegionAvail().y);
+    if(sideBySide) {
+        if(!ImGui::BeginTable("ControllerLayout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp)) {
+            return;
+        }
+        ImGui::TableSetupColumn("Graph", ImGuiTableColumnFlags_WidthStretch, .67f);
+        ImGui::TableSetupColumn("Details", ImGuiTableColumnFlags_WidthStretch, .33f);
+        ImGui::TableNextColumn();
+    }
+    if(!sideBySide || ImGui::BeginChild("ControllerGraph", {0, height}, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar)) {
+        ImGui::SeparatorText("State Machine");
+        DrawControllerGraph(context, controller, changed);
+    }
+    if(sideBySide) {
+        ImGui::EndChild();
+    }
+    if(controllerDetailsOpen_) {
+        ImGui::TableNextColumn();
+        if(ImGui::BeginChild("ControllerDetails", {0, height}, ImGuiChildFlags_Borders)) {
+            DrawControllerDetails(context, controller, changed);
+        }
+        ImGui::EndChild();
+        ImGui::EndTable();
+    }
+}
+void AnimationStudioPanel::DrawControllerDetails(const EditorContext& context, AnimatorDocument& controller, bool& changed) {
+    ImGui::SeparatorText("Details");
+    if(parameterDetailsOpen_) {
+        parametersTab_ = true;
+        parameterDetailsOpen_ = false;
+    }
+    if(ImGui::Selectable("Selection", !parametersTab_, 0, {ImGui::CalcTextSize("Selection").x + 12, 0})) {
+        parametersTab_ = false;
+    }
+    ImGui::SameLine();
+    if(ImGui::Selectable("Parameters", parametersTab_)) {
+        parametersTab_ = true;
+    }
+    ImGui::Separator();
+    if(parametersTab_) {
+        if(ImGui::Button("+ Parameter")) {
+            std::string name;
+            size_t number = 1;
+            do {
+                name = "Parameter" + std::to_string(number++);
+            } while(std::ranges::any_of(controller.parameters, [&](const auto& parameter) { return parameter.name == name; }));
+            controller.parameters.push_back({std::move(name), "Float", 0});
+            changed = true;
+        }
+        for(size_t index = 0; index < controller.parameters.size(); ++index) {
+            auto& parameter = controller.parameters[index];
+            ImGui::PushID(static_cast<int>(index));
+            const bool expanded = ImGui::TreeNodeEx("Parameter", ImGuiTreeNodeFlags_DefaultOpen, "%s (%s)",
+                parameter.name.c_str(), parameter.type.c_str());
+            bool remove = false;
+            if(expanded) {
+                remove = DrawParameterDetails(context, controller, parameter, changed);
+                ImGui::TreePop();
+            }
+            ImGui::PopID();
+            if(remove) {
+                previewInputs_.erase(parameter.name);
+                document_.previewParameterChanges.erase(parameter.name);
+                controller.parameters.erase(controller.parameters.begin() + index);
+                changed = true;
+                break;
+            }
+        }
+        return;
+    }
+    const int edgeIndex = document_.selectedTransition;
+    if(edgeIndex >= 0 && edgeIndex < static_cast<int>(controller.transitions.size())) {
+        auto& edge = controller.transitions[edgeIndex];
+        ImGui::PushID(edgeIndex);
+        ImGui::TextDisabled("Transition");
+        ImGui::TextWrapped("%s → %s", edge.from.c_str(), edge.to.c_str());
+        {
+            UI::PropertyTable table("Endpoints");
+            if(table.Row("From", "Any State または遷移元の名前")) {
+                changed |= TextField("##From", edge.from);
+            }
+            if(table.Row("To")) {
+                changed |= TextField("##To", edge.to);
+            }
+        }
+        DrawTransitionSettings(edge, changed);
+        ImGui::Text("Priority %d / %zu", edgeIndex + 1, controller.transitions.size());
+        ImGui::BeginDisabled(edgeIndex == 0);
+        if(ImGui::SmallButton("↑##Priority")) {
+            std::swap(controller.transitions[edgeIndex], controller.transitions[edgeIndex - 1]);
+            --document_.selectedTransition;
+            clearGraphSelection_ = true;
+            changed = true;
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(edgeIndex + 1 == static_cast<int>(controller.transitions.size()));
+        if(ImGui::SmallButton("↓##Priority")) {
+            std::swap(controller.transitions[edgeIndex], controller.transitions[edgeIndex + 1]);
+            ++document_.selectedTransition;
+            clearGraphSelection_ = true;
+            changed = true;
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if(UI::IconButton("edit.delete", "Delete transition")) {
+            controller.transitions.erase(controller.transitions.begin() + edgeIndex);
+            clearGraphSelection_ = true;
+            document_.selectedTransition = -1;
+            controllerSelection_ = false;
+            changed = true;
+        }
+        ImGui::PopID();
+        return;
+    }
+    if(!controllerSelection_ || document_.selected < 0 || document_.selected >= static_cast<int>(controller.states.size())) {
+        ImGui::TextDisabled("Controller");
+        ImGui::TextWrapped("Entry: %s", controller.entry.c_str());
+        ImGui::Text("%zu states  /  %zu transitions", controller.states.size(), controller.transitions.size());
+        ImGui::TextWrapped("Select a state or transition in the graph.");
+        return;
+    }
+    auto& state = controller.states[document_.selected];
+    ImGui::PushID(document_.selected);
+    ImGui::TextDisabled("State · %s", state.blend.c_str());
+    ImGui::TextWrapped("%s", state.name.c_str());
+    if(ImGui::CollapsingHeader("General", ImGuiTreeNodeFlags_DefaultOpen)) {
+        UI::PropertyTable table("GeneralRows");
+        if(table.Row("Entry State")) {
+            if(state.name == controller.entry) {
+                ImGui::TextDisabled("Entry");
+            } else if(ImGui::Button("Set as Entry")) {
+                controller.entry = state.name;
+                changed = true;
+            }
         }
     }
-    if(ImGui::Button("State追加")) {
-        AnimatorState state;
-        state.name = "State" + std::to_string(controller.states.size());
-        state.position = {80 + static_cast<float>(controller.states.size()%4)*200, 70 + static_cast<float>(controller.states.size()/4)*100};
-        controller.states.push_back(state);
-        document_.selected = static_cast<int>(controller.states.size())-1;
+    if(ImGui::CollapsingHeader("Playback", ImGuiTreeNodeFlags_DefaultOpen)) {
+        UI::PropertyTable table("PlaybackRows");
+        if(table.Row("Speed")) {
+            changed |= ImGui::DragFloat("##Speed", &state.speed, .01f, 0, 100, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        }
+        if(table.Row("Loop")) {
+            changed |= ImGui::Checkbox("##Loop", &state.loop);
+        }
+    }
+    if(ImGui::CollapsingHeader("Motion / Blend", ImGuiTreeNodeFlags_DefaultOpen)) {
+        {
+            UI::PropertyTable table("MotionRows");
+            if(table.Row("Motion Type")) {
+                changed |= Choice("##MotionType", state.blend, {"Clip", "1D", "2D"});
+            }
+            if(state.blend == "Clip" && table.Row("Clip")) {
+                changed |= AssetField(context, "Clip", state.asset, ".nxanim");
+            }
+            if(state.blend != "Clip" && table.Row("Parameter X")) {
+                changed |= TextField("##ParameterX", state.parameterX);
+            }
+            if(state.blend == "2D" && table.Row("Parameter Y")) {
+                changed |= TextField("##ParameterY", state.parameterY);
+            }
+        }
+        if(state.blend != "Clip") {
+            DrawBlendEditor(context, controller, state, changed);
+        }
+    }
+    ImGui::PopID();
+}
+void AnimationStudioPanel::DrawTransitionSettings(AnimatorTransition& transition, bool& changed) {
+    {
+        UI::PropertyTable table("TransitionRows");
+        if(table.Row("Blend Duration", "遷移にかかる時間（秒）")) {
+            changed |= ImGui::DragFloat("##Duration", &transition.duration, .01f, 0, 100, "%.3f s", ImGuiSliderFlags_AlwaysClamp);
+        }
+        if(table.Row("Has Exit Time")) {
+            changed |= ImGui::Checkbox("##HasExitTime", &transition.hasExitTime);
+        }
+        if(transition.hasExitTime && table.Row("Exit Time", "クリップ長に対する割合")) {
+            changed |= ImGui::DragFloat("##ExitTime", &transition.exitTime, .01f, 0, 100, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+        }
+        if(table.Row("Start Offset")) {
+            changed |= ImGui::DragFloat("##Offset", &transition.offset, .01f, 0, 100000, "%.3f s", ImGuiSliderFlags_AlwaysClamp);
+        }
+    }
+    ImGui::SeparatorText("Conditions");
+    if(ImGui::Button("条件追加")) {
+        transition.conditions.push_back({});
         changed = true;
     }
-    ImGui::SameLine();
-    if(ImGui::Button("Parameter追加")) {
-        controller.parameters.push_back({"Parameter" + std::to_string(controller.parameters.size()), "Float", 0});
-        changed = true;
-    }
-    ImGui::SameLine();
-    if(ImGui::Button("Transition追加") && !controller.states.empty()) {
-        AnimatorTransition transition;
-        transition.from = controller.states.front().name;
-        transition.to = controller.states.back().name;
-        controller.transitions.push_back(transition);
-        document_.selectedTransition = static_cast<int>(controller.transitions.size())-1;
-        changed = true;
-    }
-    DrawControllerGraph(context, controller, changed);
-    for(size_t index = 0; index < controller.parameters.size(); ++index) {
-        ImGui::PushID(static_cast<int>(index));
-        auto& parameter = controller.parameters[index];
-        changed |= TextField("Parameter", parameter.name);
-        changed |= Choice("型", parameter.type, {"Float", "Int", "Bool", "Trigger"});
-        changed |= ImGui::DragFloat("値 / Preview", &parameter.value, .01f);
-        if(ImGui::SmallButton("Parameter削除")) {
-            controller.parameters.erase(controller.parameters.begin()+index);
+    for(size_t conditionIndex = 0; conditionIndex < transition.conditions.size(); ++conditionIndex) {
+        ImGui::PushID(static_cast<int>(conditionIndex));
+        auto& condition = transition.conditions[conditionIndex];
+        {
+            UI::PropertyTable table("ConditionRows");
+            if(table.Row("Parameter")) {
+                changed |= TextField("##Parameter", condition.parameter);
+            }
+            if(table.Row("Operator")) {
+                changed |= Choice("##Operator", condition.operation, {">", "<", "==", "!=", "True", "False"});
+            }
+            if(table.Row("Value")) {
+                changed |= ImGui::DragFloat("##Value", &condition.value, .01f);
+            }
+        }
+        if(UI::IconButton("edit.delete", "Remove condition")) {
+            transition.conditions.erase(transition.conditions.begin()+conditionIndex);
             changed = true;
             ImGui::PopID();
             break;
         }
         ImGui::PopID();
     }
-    if(!controller.states.empty()) {
-        document_.selected = std::clamp(document_.selected, 0, static_cast<int>(controller.states.size())-1);
-        auto& state = controller.states[document_.selected];
-        ImGui::SeparatorText("Selected State");
-        const auto oldName = state.name;
-        if(TextField("State名", state.name)) {
-            if(controller.entry == oldName) {
-                controller.entry = state.name;
-            }
-            for(auto& transition : controller.transitions) {
-                if(transition.from == oldName) {
-                    transition.from = state.name;
-                }
-                if(transition.to == oldName) {
-                    transition.to = state.name;
-                }
-            }
-            changed = true;
+}
+void AnimationStudioPanel::DrawBlendEditor(const EditorContext& context, const AnimatorDocument& controller,
+    AnimatorState& state, bool& changed) {
+    const bool twoAxes = state.blend == "2D";
+    AnimationControllerPlayer inputs;
+    const auto* live = ControllerInputs(context, document_);
+    const auto parameterValue = [&](const std::string& name) {
+        const auto definition = std::ranges::find(controller.parameters, name, &AnimatorParameter::name);
+        if(definition == controller.parameters.end()) {
+            return 0.0f;
         }
-        if(ImGui::Button("Entryに設定")) {
-            controller.entry = state.name;
-            changed = true;
-        }
-        changed |= Choice("Motion", state.blend, {"Clip", "1D", "2D"});
-        changed |= ImGui::DragFloat("再生速度", &state.speed, .01f, 0, 100, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-        changed |= ImGui::Checkbox("State loop", &state.loop);
-        if(state.blend == "Clip") {
-            changed |= AssetField("Clip", state.asset, ".nxanim");
-        } else {
-            changed |= TextField("Parameter X", state.parameterX);
-            if(state.blend == "2D") {
-                changed |= TextField("Parameter Y", state.parameterY);
-            }
-            if(ImGui::Button("Motion追加")) {
-                state.motions.push_back({});
-                changed = true;
-            }
-            for(size_t index = 0; index < state.motions.size(); ++index) {
-                ImGui::PushID(static_cast<int>(index));
-                auto& motion = state.motions[index];
-                changed |= AssetField("Motion Clip", motion.asset, ".nxanim");
-                changed |= ImGui::DragFloat("Threshold / X", &motion.x, .01f);
-                if(state.blend == "2D") {
-                    changed |= ImGui::DragFloat("Y", &motion.y, .01f);
-                }
-                changed |= ImGui::DragFloat("Speed", &motion.speed, .01f, 0, 100, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-                if(ImGui::SmallButton("Motion削除")) {
-                    state.motions.erase(state.motions.begin()+index);
-                    changed = true;
-                    ImGui::PopID();
-                    break;
-                }
-                ImGui::PopID();
-            }
-        }
-        if(controller.states.size() > 1 && ImGui::Button("State削除")) {
-            const auto removed = state.name;
-            controller.states.erase(controller.states.begin()+document_.selected);
-            std::erase_if(controller.transitions, [&](const auto& transition) { return transition.from == removed || transition.to == removed; });
-            if(controller.entry == removed) {
-                controller.entry = controller.states.front().name;
-            }
-            changed = true;
-        }
+        return live ? live->GetParameter(controller, name, definition->type).value_or(definition->value) : definition->value;
+    };
+    const float x = parameterValue(state.parameterX);
+    const float y = twoAxes ? parameterValue(state.parameterY) : 0;
+    inputs.SetFloat(state.parameterX, x);
+    if(twoAxes) {
+        inputs.SetFloat(state.parameterY, y);
     }
-    ImGui::SeparatorText("Transitions");
-    for(size_t index = 0; index < controller.transitions.size(); ++index) {
-        ImGui::PushID(static_cast<int>(index));
-        auto& transition = controller.transitions[index];
-        const auto name = transition.from + " -> " + transition.to;
-        if(ImGui::TreeNode(name.c_str())) {
-            document_.selectedTransition = static_cast<int>(index);
-            changed |= TextField("From（Any State可）", transition.from);
-            changed |= TextField("To", transition.to);
-            changed |= ImGui::DragFloat("遷移時間（秒）", &transition.duration, .01f, 0, 100, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-            changed |= ImGui::Checkbox("Has Exit Time", &transition.hasExitTime);
-            if(transition.hasExitTime) {
-                changed |= ImGui::DragFloat("Exit Time（クリップ長の割合）", &transition.exitTime, .01f, 0, 100, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-            }
-            changed |= ImGui::DragFloat("切替先の開始（秒）", &transition.offset, .01f, 0, 100000, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-            if(ImGui::Button("条件追加")) {
-                transition.conditions.push_back({});
-                changed = true;
-            }
-            for(size_t conditionIndex = 0; conditionIndex < transition.conditions.size(); ++conditionIndex) {
-                ImGui::PushID(static_cast<int>(conditionIndex));
-                auto& condition = transition.conditions[conditionIndex];
-                changed |= TextField("条件Parameter", condition.parameter);
-                changed |= Choice("比較", condition.operation, {">", "<", "==", "!=", "True", "False"});
-                changed |= ImGui::DragFloat("条件値", &condition.value, .01f);
-                if(ImGui::SmallButton("条件削除")) {
-                    transition.conditions.erase(transition.conditions.begin()+conditionIndex);
-                    changed = true;
-                    ImGui::PopID();
-                    break;
+    auto weights = inputs.Weights(state);
+    ImGui::Text("%s: %.3g", live ? "Live X" : "Default X", x);
+    if(twoAxes) {
+        ImGui::Text("Y: %.3g", y);
+    }
+    if(!state.motions.empty()) {
+        const ImVec2 size{(std::max)(1.0f, ImGui::GetContentRegionAvail().x), ImGui::GetFrameHeight() * (twoAxes ? 7 : 3)};
+        ImGui::InvisibleButton("BlendCanvas", size);
+        const auto start = ImGui::GetItemRectMin();
+        auto* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(start, {start.x + size.x, start.y + size.y}, ImGui::GetColorU32(ImGuiCol_FrameBg));
+        float lowX = (std::min)(0.0f, x), highX = (std::max)(1.0f, x);
+        float lowY = (std::min)(0.0f, y), highY = (std::max)(1.0f, y);
+        for(const auto& motion : state.motions) {
+            lowX = (std::min)(lowX, motion.x);
+            highX = (std::max)(highX, motion.x);
+            lowY = (std::min)(lowY, motion.y);
+            highY = (std::max)(highY, motion.y);
+        }
+        const float margin = (std::min)(12.0f, size.x * .20f);
+        const float width = (std::max)(1.0f, size.x - 2 * margin), height = size.y - 2 * margin;
+        const auto point = [&](float px, float py) {
+            return ImVec2{start.x + margin + (px - lowX) * width / (highX - lowX),
+                twoAxes ? start.y + size.y - margin - (py - lowY) * height / (highY - lowY) : start.y + size.y * .5f};
+        };
+        const auto axis = point(lowX, lowY);
+        draw->AddLine(axis, point(highX, lowY), ImGui::GetColorU32(ImGuiCol_Border));
+        if(twoAxes) {
+            draw->AddLine(axis, point(lowX, highY), ImGui::GetColorU32(ImGuiCol_Border));
+        }
+        const auto mouse = ImGui::GetMousePos();
+        if(ImGui::IsItemActivated()) {
+            draggedMotion_ = -1;
+            float closest = 144;
+            for(size_t index = 0; index < state.motions.size(); ++index) {
+                const auto& motion = state.motions[index];
+                const auto marker = point(motion.x, motion.y);
+                const float dx = mouse.x - marker.x, dy = mouse.y - marker.y;
+                const float distance = dx * dx + dy * dy;
+                if(distance < closest) {
+                    draggedMotion_ = static_cast<int>(index);
+                    closest = distance;
                 }
-                ImGui::PopID();
             }
-            if(ImGui::Button("Transition削除")) {
-                controller.transitions.erase(controller.transitions.begin()+index);
+        }
+        if(ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left) &&
+            draggedMotion_ >= 0 && draggedMotion_ < static_cast<int>(state.motions.size())) {
+            auto& motion = state.motions[draggedMotion_];
+            const float tx = std::clamp((mouse.x - start.x - margin) / width, 0.0f, 1.0f);
+            const float ty = std::clamp((start.y + size.y - margin - mouse.y) / height, 0.0f, 1.0f);
+            const float nextX = std::lerp(lowX, highX, tx), nextY = twoAxes ? std::lerp(lowY, highY, ty) : motion.y;
+            if(std::ranges::none_of(state.motions, [&](const auto& other) {
+                return &other != &motion && other.x == nextX && (!twoAxes || other.y == nextY);
+            })) {
+                changed |= motion.x != nextX || motion.y != nextY;
+                motion.x = nextX;
+                motion.y = nextY;
+                weights = inputs.Weights(state);
+            }
+        }
+        if(ImGui::IsItemDeactivated()) {
+            draggedMotion_ = -1;
+        }
+        draw->AddCircle(point(x, y), 8, ImGui::GetColorU32(ImGuiCol_Text), 0, 2);
+        for(size_t index = 0; index < state.motions.size(); ++index) {
+            const auto& motion = state.motions[index];
+            const auto marker = point(motion.x, motion.y);
+            draw->AddCircleFilled(marker, 4 + weights[index] * 4, ImGui::GetColorU32(ImGuiCol_SliderGrabActive));
+            const auto label = std::to_string(index + 1);
+            draw->AddText({marker.x + 5, marker.y - ImGui::GetFontSize()}, ImGui::GetColorU32(ImGuiCol_Text), label.c_str());
+        }
+        ImGui::SetItemTooltip("マーカーをドラッグして Threshold を変更。白い輪は Parameter 値。");
+    }
+    const int columns = twoAxes ? 6 : 5;
+    if(ImGui::BeginTable("MotionTable", columns, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInner)) {
+        ImGui::TableSetupColumn("Motion Clip", ImGuiTableColumnFlags_WidthStretch, 2);
+        ImGui::TableSetupColumn(twoAxes ? "X" : "Threshold");
+        if(twoAxes) {
+            ImGui::TableSetupColumn("Y");
+        }
+        ImGui::TableSetupColumn("Speed");
+        ImGui::TableSetupColumn("Weight");
+        ImGui::TableSetupColumn("##Actions", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
+        ImGui::TableHeadersRow();
+        for(size_t index = 0; index < state.motions.size(); ++index) {
+            auto& motion = state.motions[index];
+            ImGui::PushID(static_cast<int>(index));
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            changed |= AssetField(context, "Motion Clip", motion.asset, ".nxanim");
+            ImGui::TableNextColumn();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            changed |= ImGui::DragFloat("##X", &motion.x, .01f);
+            if(twoAxes) {
+                ImGui::TableNextColumn();
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                changed |= ImGui::DragFloat("##Y", &motion.y, .01f);
+            }
+            ImGui::TableNextColumn();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            changed |= ImGui::DragFloat("##Speed", &motion.speed, .01f, .001f, 100, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::TableNextColumn();
+            ImGui::Text("%.0f%%", weights[index] * 100);
+            ImGui::TableNextColumn();
+            const bool remove = UI::IconButton("edit.delete", "Remove motion");
+            ImGui::PopID();
+            if(remove) {
+                state.motions.erase(state.motions.begin() + index);
                 changed = true;
-                ImGui::TreePop();
-                ImGui::PopID();
                 break;
             }
-            ImGui::TreePop();
         }
-        ImGui::PopID();
+        ImGui::EndTable();
     }
+    if(ImGui::Button("+ Motion")) {
+        AnimatorMotion motion;
+        motion.asset = state.asset;
+        if(!state.motions.empty()) {
+            const auto highest = std::ranges::max_element(state.motions, {}, &AnimatorMotion::x);
+            motion.x = highest->x + 1;
+        }
+        state.motions.push_back(std::move(motion));
+        changed = true;
+    }
+}
+bool AnimationStudioPanel::DrawParameterDetails(const EditorContext& context, AnimatorDocument& controller, AnimatorParameter& parameter, bool& changed) {
+    {
+    UI::PropertyTable table("ParameterRows");
+    auto name = parameter.name;
+    if(table.Row("Name", "名前を入力して Enter で確定") &&
+        TextField("##Name", name, ImGuiInputTextFlags_EnterReturnsTrue) && name != parameter.name && !name.empty() &&
+        std::ranges::none_of(controller.parameters, [&](const auto& other) { return other.name == name; })) {
+        // 名前を確定した時点で参照元も同じUndo操作で更新する。
+        for(auto& state : controller.states) {
+            if(state.parameterX == parameter.name) {
+                state.parameterX = name;
+            }
+            if(state.parameterY == parameter.name) {
+                state.parameterY = name;
+            }
+        }
+        for(auto& transition : controller.transitions) {
+            for(auto& condition : transition.conditions) {
+                if(condition.parameter == parameter.name) {
+                    condition.parameter = name;
+                }
+            }
+        }
+        previewInputs_.erase(parameter.name);
+        document_.previewParameterChanges.erase(parameter.name);
+        parameter.name = std::move(name);
+        changed = true;
+    }
+    if(table.Row("Type") && Choice("##Type", parameter.type, {"Float", "Int", "Bool", "Trigger"})) {
+        if(parameter.type == "Bool") {
+            parameter.value = parameter.value != 0 ? 1.0f : 0.0f;
+        } else if(parameter.type == "Int") {
+            parameter.value = std::trunc(parameter.value);
+        } else if(parameter.type == "Trigger") {
+            parameter.value = 0;
+        }
+        previewInputs_.erase(parameter.name);
+        document_.previewParameterChanges.erase(parameter.name);
+        changed = true;
+    }
+    if(table.Row("Default", "コントローラーに保存する既定値")) {
+    if(parameter.type == "Bool") {
+        bool enabled = parameter.value != 0;
+        if(ImGui::Checkbox("##Default", &enabled)) {
+            parameter.value = enabled ? 1.0f : 0.0f;
+            changed = true;
+        }
+    } else if(parameter.type == "Int") {
+        int value = static_cast<int>(std::clamp(parameter.value, -2147483648.0f, 2147483520.0f));
+        if(ImGui::DragInt("##Default", &value, 1.0f, INT32_MIN, 2147483520)) {
+            parameter.value = static_cast<float>(value);
+            changed = true;
+        }
+    } else if(parameter.type == "Float") {
+        changed |= ImGui::DragFloat("##Default", &parameter.value, .01f);
+    } else {
+        ImGui::TextDisabled("—");
+    }
+    }
+    }
+    if(const auto* live = ControllerInputs(context, document_)) {
+        if(const auto value = live->GetParameter(controller, parameter.name, parameter.type)) {
+            ImGui::TextDisabled("%s: %.3g", document_.PreviewLevel() ? "Preview" : "Runtime", *value);
+        }
+    }
+    if(UI::IconButton("edit.copy", "Copy parameter name")) {
+        ImGui::SetClipboardText(parameter.name.c_str());
+    }
+    ImGui::SameLine();
+    const bool inUse = std::ranges::any_of(controller.states, [&](const auto& state) {
+        return (state.blend != "Clip" && state.parameterX == parameter.name) ||
+            (state.blend == "2D" && state.parameterY == parameter.name);
+    }) || std::ranges::any_of(controller.transitions, [&](const auto& transition) {
+        return std::ranges::any_of(transition.conditions, [&](const auto& condition) { return condition.parameter == parameter.name; });
+    });
+    ImGui::BeginDisabled(inUse);
+    const bool remove = UI::IconButton("edit.delete", "Remove parameter");
+    ImGui::EndDisabled();
+    if(inUse && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("遷移条件またはブレンドで使用中");
+    }
+    return remove;
 }
 void AnimationStudioPanel::DrawControllerGraph(const EditorContext& context, AnimatorDocument& controller, bool& changed) {
     // ID空間はCanvasごとに独立する。1/2はEntry/Any State、10以降は実StateとTransition。
     // 保存対象はDocumentの論理座標だけで、倍率とpanは表示状態として分離する。
     UI::NodeEditorSession session(nodeEditor_);
+    if(clearGraphSelection_) {
+        nodeEditor_.ClearSelection();
+        clearGraphSelection_ = false;
+    }
     if(graphReference_ != document_.reference) {
         graphReference_ = document_.reference;
         nodeEditor_.ClearSelection();
         nodeEditor_.SetPanning({180,0});
         nodeZoom_ = 1;
+        controllerSelection_ = false;
+        contextState_ = contextTransition_ = -1;
     }
     std::vector<std::string> names;
     for(const auto& state : controller.states) {
@@ -824,26 +1436,74 @@ void AnimationStudioPanel::DrawControllerGraph(const EditorContext& context, Ani
     ImGui::SameLine();
     const bool resetZoom = ImGui::Button("100%");
     ImGui::SameLine();
+    const bool zoomOut = ImGui::Button("-##GraphZoom");
+    ImGui::SameLine();
+    const bool zoomIn = ImGui::Button("+##GraphZoom");
+    ImGui::SameLine();
     ImGui::Text("%.0f%%", nodeZoom_*100);
-    ImGui::TextUnformatted("ピンからピンへドラッグで遷移を作成。中ボタンで移動、ホイールで拡縮、Deleteで削除。");
+    ImGui::SameLine();
+    if(ImGui::Button("Parameters")) {
+        controllerDetailsOpen_ = parameterDetailsOpen_ = true;
+        narrowDetailsActive_ = true;
+    }
+    ImGui::TextUnformatted("ピンで接続、中ドラッグで移動、ホイールでズーム。");
     std::string currentState;
-    if(context.session.HasAnimationPreview()) {
-        auto actor = context.session.GetPreviewLevel()->FindEntity(context.session.GetSelection());
-        if(const auto* animator = actor.GetComponent<AnimatorComponent>()) {
-            currentState = animator->state;
+    std::string nextState;
+    float blend = 0;
+    float progress = -1;
+    auto* level = document_.PreviewLevel() ? document_.PreviewLevel() : context.session.GetPlayLevel();
+    if(level) {
+        auto actor = level->FindEntity(document_.PreviewLevel() ? document_.PreviewTarget() : context.session.GetSelection());
+        const auto matchesAsset = [&](const std::string& reference) {
+            const auto assigned = ResolveAnimationPath(document_.root, reference);
+            const auto editing = ResolveAnimationPath(document_.root, document_.reference);
+            return assigned && editing && *assigned == *editing;
+        };
+        if(const auto* skeletal = actor.GetComponent<SkeletalAnimationComponent>()) {
+            if(!skeletal->directPlayback && matchesAsset(skeletal->controllerAsset)) {
+                currentState = skeletal->controller.State();
+                nextState = skeletal->controller.NextState();
+                blend = skeletal->controller.BlendWeight();
+            }
+        } else if(const auto* keyframe = actor.GetComponent<KeyframeAnimationComponent>()) {
+            if(!keyframe->directPlayback && matchesAsset(keyframe->controllerAsset)) {
+                currentState = keyframe->controller.State();
+                nextState = keyframe->controller.NextState();
+                blend = keyframe->controller.BlendWeight();
+            }
+        } else if(const auto* animator = actor.GetComponent<AnimatorComponent>()) {
+            if(matchesAsset(animator->controllerAsset)) {
+                currentState = animator->state;
+                nextState = animator->nextState;
+            }
+        }
+        if(const auto* player = ControllerInputs(context, document_); player && !player->Samples().empty()) {
+            const auto& sample = player->Samples().front();
+            const auto clip = level->Animations().PlaybackClip(sample.asset);
+            if(clip && (*clip)->duration > 0) {
+                progress = std::clamp(sample.time / (*clip)->duration, 0.0f, 1.0f);
+            }
         }
     }
-    ImGui::BeginChild("AnimatorCanvas", {0, 300}, ImGuiChildFlags_Borders,
-        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    const auto region = ImGui::GetContentRegionAvail();
+    const auto canvasHeight = (std::max)(230.0f, region.y - 8.0f);
+    // ImNodesの子から来るホイールをこのWindowで受け止め、親の設定欄へ渡さない。
+    // ImGuiのスクロール位置は毎フレーム原点へ戻し、倍率とpanはNodeEditorだけで管理する。
+    ImGui::SetNextWindowContentSize({(std::max)(1.0f, region.x) + 2.0f, canvasHeight + 2.0f});
+    ImGui::SetNextWindowScroll({0, 0});
+    // 折りたたみや狭いドックで描画領域がクリップされている間はImNodesを更新しない。
+    if(!ImGui::BeginChild("AnimatorCanvas", {0, canvasHeight}, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar)) {
+        ImGui::EndChild();
+        return;
+    }
     const float drawZoom = nodeZoom_;
-    std::array<float,2> origin{}, size{};
+    const auto origin = ImGui::GetCursorScreenPos();
+    std::array<float,2> size{};
     bool hovered = false;
     std::vector<UI::NodeEditor::Layout> layouts{{1,{-160,20}},{2,{-160,140}}};
     {
         UI::NodeEditorCanvas canvas(nodeEditor_, drawZoom);
-        const auto cursor = ImGui::GetCursorScreenPos();
         const auto available = ImGui::GetWindowSize();
-        origin = {cursor.x,cursor.y};
         size = {available.x,available.y};
         for(int special : {1,2}) {
             const auto position = special == 1 ? std::array<float,2>{-160,20} : std::array<float,2>{-160,140};
@@ -861,11 +1521,12 @@ void AnimationStudioPanel::DrawControllerGraph(const EditorContext& context, Ani
             nodeEditor_.PopTitleColor();
         }
         for(size_t index = 0; index < controller.states.size(); ++index) {
-            const auto& state = controller.states[index];
+            auto& state = controller.states[index];
             const int id = static_cast<int>(index)+10;
             layouts.push_back({id,state.position});
             nodeEditor_.SetNodePosition(id,{state.position[0]*drawZoom,state.position[1]*drawZoom});
             const uint32_t color = state.name == currentState ? IM_COL32(40,115,70,255) :
+                state.name == nextState ? IM_COL32(130,83,35,255) :
                 state.name == controller.entry ? IM_COL32(105,70,35,255) : IM_COL32(35,72,100,255);
             nodeEditor_.PushTitleColor(color);
             nodeEditor_.BeginNode(id);
@@ -877,8 +1538,43 @@ void AnimationStudioPanel::DrawControllerGraph(const EditorContext& context, Ani
             ImGui::TextUnformatted("State");
             nodeEditor_.EndInput();
             nodeEditor_.BeginStatic(id*3+2);
-            ImGui::Text("Motion: %s",state.blend.c_str());
-            ImGui::Dummy({150*drawZoom,0});
+            if(state.name == currentState) {
+                ImGui::TextUnformatted("Active");
+                if(progress >= 0) {
+                    ImGui::ProgressBar(progress, {110 * drawZoom, 0});
+                }
+            }
+            if(state.name == nextState) {
+                ImGui::ProgressBar(blend, {120 * drawZoom, 0});
+            }
+            if(drawZoom >= .65f) {
+                const auto oldName = state.name;
+                ImGui::SetNextItemWidth(160 * drawZoom);
+                if(TextField("##StateName", state.name)) {
+                    if(controller.entry == oldName) {
+                        controller.entry = state.name;
+                    }
+                    for(auto& transition : controller.transitions) {
+                        if(transition.from == oldName) {
+                            transition.from = state.name;
+                        }
+                        if(transition.to == oldName) {
+                            transition.to = state.name;
+                        }
+                    }
+                    changed = true;
+                }
+                ImGui::SetItemTooltip("State name");
+                if(state.blend == "Clip") {
+                    ImGui::SetNextItemWidth(160 * drawZoom);
+                    changed |= AssetField(context, "Clip", state.asset, ".nxanim");
+                } else {
+                    ImGui::TextUnformatted(state.blend.c_str());
+                }
+                ImGui::SetNextItemWidth(96 * drawZoom);
+                changed |= ImGui::DragFloat("Speed", &state.speed, .01f, 0, 100, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                changed |= ImGui::Checkbox("Loop", &state.loop);
+            }
             nodeEditor_.EndStatic();
             nodeEditor_.BeginOutput(id*3+1);
             ImGui::TextUnformatted("Transition");
@@ -900,7 +1596,8 @@ void AnimationStudioPanel::DrawControllerGraph(const EditorContext& context, Ani
             const int from = transition.from == "Any State" ? 2 : stateId(transition.from);
             const int to = stateId(transition.to);
             if(from >= 0 && to >= 10) {
-                nodeEditor_.Link(static_cast<int>(index)+10,from*3+1,to*3);
+                const bool active = transition.from == currentState && transition.to == nextState;
+                nodeEditor_.Link(static_cast<int>(index)+10,from*3+1,to*3,active ? IM_COL32(250,180,63,255) : 0, true);
             }
         }
         nodeEditor_.MiniMap();
@@ -933,12 +1630,67 @@ void AnimationStudioPanel::DrawControllerGraph(const EditorContext& context, Ani
         changed = true;
     }
     const auto nodes = nodeEditor_.SelectedNodes(), links = nodeEditor_.SelectedLinks();
+    if(hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && nodes.empty() && links.empty() && !ImGui::IsAnyItemActive()) {
+        controllerSelection_ = false;
+        document_.selectedTransition = -1;
+    }
     if(nodes.size() == 1 && nodes[0] >= 10 && nodes[0]-10 < static_cast<int>(controller.states.size())) {
+        if(!controllerSelection_ || document_.selected != nodes[0]-10) {
+            parametersTab_ = false;
+        }
+        controllerSelection_ = true;
         document_.selected = nodes[0]-10;
         document_.selectedTransition = -1;
     }
     if(links.size() == 1 && links[0] >= 10 && links[0]-10 < static_cast<int>(controller.transitions.size())) {
+        if(document_.selectedTransition != links[0]-10) {
+            parametersTab_ = false;
+        }
         document_.selectedTransition = links[0]-10;
+    }
+    int hoveredLink = 0;
+    if(hovered && nodeEditor_.HoveredLink(hoveredLink) && hoveredLink >= 10 &&
+        hoveredLink - 10 < static_cast<int>(controller.transitions.size())) {
+        const auto& transition = controller.transitions[hoveredLink - 10];
+        if(ImGui::BeginTooltip()) {
+            ImGui::Text("%s -> %s", transition.from.c_str(), transition.to.c_str());
+            for(const auto& condition : transition.conditions) {
+                ImGui::Text("%s %s %.3g", condition.parameter.c_str(), condition.operation.c_str(), condition.value);
+            }
+            ImGui::EndTooltip();
+        }
+        if(ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            document_.selectedTransition = hoveredLink - 10;
+            ImGui::OpenPopup("Transition Settings");
+        }
+    }
+    if(ImGui::BeginPopup("Transition Settings")) {
+        const int index = document_.selectedTransition;
+        if(index >= 0 && index < static_cast<int>(controller.transitions.size())) {
+            auto& transition = controller.transitions[index];
+            ImGui::Text("%s -> %s", transition.from.c_str(), transition.to.c_str());
+            DrawTransitionSettings(transition, changed);
+            // Runtimeは配列順に評価し、最初に成立した遷移を使う。
+            ImGui::Text("Priority: %d", index + 1);
+            ImGui::BeginDisabled(index == 0);
+            if(ImGui::Button("Raise priority")) {
+                std::swap(controller.transitions[index], controller.transitions[index - 1]);
+                --document_.selectedTransition;
+                nodeEditor_.ClearSelection();
+                changed = true;
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(index + 1 >= static_cast<int>(controller.transitions.size()));
+            if(ImGui::Button("Lower priority")) {
+                std::swap(controller.transitions[index], controller.transitions[index + 1]);
+                ++document_.selectedTransition;
+                nodeEditor_.ClearSelection();
+                changed = true;
+            }
+            ImGui::EndDisabled();
+        }
+        ImGui::EndPopup();
     }
     // ドラッグ結果を論理座標へ戻す。pan/zoom操作そのものではアセットをdirtyにしない。
     for(size_t index = 0; index < controller.states.size(); ++index) {
@@ -978,19 +1730,111 @@ void AnimationStudioPanel::DrawControllerGraph(const EditorContext& context, Ani
         }
         nodeEditor_.ClearSelection();
     }
+    if(hovered && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && !ImGui::IsAnyItemActive()) {
+        int node = 0, link = 0;
+        contextState_ = nodeEditor_.HoveredNode(node) && node >= 10 ? node - 10 : -1;
+        contextTransition_ = contextState_ < 0 && nodeEditor_.HoveredLink(link) && link >= 10 ? link - 10 : -1;
+        const auto mouse = ImGui::GetMousePos();
+        const auto pan = nodeEditor_.Panning();
+        contextGraphPosition_ = {(mouse.x - origin.x - pan[0]) / drawZoom, (mouse.y - origin.y - pan[1]) / drawZoom};
+        ImGui::OpenPopup("Controller Context");
+    }
+    bool openTransition = false;
+    if(ImGui::BeginPopup("Controller Context")) {
+        const auto addState = [&](AnimatorState state, const std::string& prefix) {
+            size_t suffix = 1;
+            do {
+                state.name = prefix + std::to_string(suffix++);
+            } while(std::ranges::any_of(controller.states, [&](const auto& candidate) { return candidate.name == state.name; }));
+            state.position = contextGraphPosition_;
+            controller.states.push_back(std::move(state));
+            controllerSelection_ = true;
+            parametersTab_ = false;
+            document_.selected = static_cast<int>(controller.states.size()) - 1;
+            document_.selectedTransition = -1;
+            nodeEditor_.ClearSelection();
+            changed = true;
+        };
+        if(contextState_ >= 0 && contextState_ < static_cast<int>(controller.states.size())) {
+            const auto state = controller.states[contextState_];
+            if(ImGui::MenuItem("State Details")) {
+                controllerDetailsOpen_ = true;
+                narrowDetailsActive_ = true;
+                controllerSelection_ = true;
+                parametersTab_ = false;
+                document_.selectedTransition = -1;
+                document_.selected = contextState_;
+                nodeEditor_.ClearSelection();
+            }
+            if(ImGui::MenuItem("Set as Entry")) {
+                controller.entry = state.name;
+                changed = true;
+            }
+            if(ImGui::MenuItem("Duplicate State", nullptr, false, controller.states.size() < 1024)) {
+                contextGraphPosition_ = {state.position[0] + 40, state.position[1] + 40};
+                addState(state, state.name + "_Copy");
+            }
+            if(ImGui::MenuItem("Delete State", nullptr, false, controller.states.size() > 1)) {
+                controller.states.erase(controller.states.begin() + contextState_);
+                std::erase_if(controller.transitions, [&](const auto& edge) { return edge.from == state.name || edge.to == state.name; });
+                if(controller.entry == state.name) {
+                    controller.entry = controller.states.front().name;
+                }
+                document_.selectedTransition = -1;
+                nodeEditor_.ClearSelection();
+                changed = true;
+            }
+        } else if(contextTransition_ >= 0 && contextTransition_ < static_cast<int>(controller.transitions.size())) {
+            if(ImGui::MenuItem("Edit Transition")) {
+                parametersTab_ = false;
+                document_.selectedTransition = contextTransition_;
+                nodeEditor_.ClearSelection();
+                openTransition = true;
+            }
+            if(ImGui::MenuItem("Delete Transition")) {
+                controller.transitions.erase(controller.transitions.begin() + contextTransition_);
+                document_.selectedTransition = -1;
+                nodeEditor_.ClearSelection();
+                changed = true;
+            }
+        } else {
+            if(ImGui::MenuItem("Add State", nullptr, false, controller.states.size() < 1024)) {
+                AnimatorState state;
+                if(!controller.states.empty()) {
+                    state.asset = controller.states.front().asset;
+                }
+                addState(std::move(state), "State");
+            }
+            if(ImGui::MenuItem("Parameters")) {
+                controllerDetailsOpen_ = parameterDetailsOpen_ = true;
+                narrowDetailsActive_ = true;
+            }
+            if(ImGui::MenuItem("Frame All")) {
+                frameAll = true;
+            }
+        }
+        ImGui::EndPopup();
+    }
+    if(openTransition) {
+        ImGui::OpenPopup("Transition Settings");
+    }
     if(frameAll) {
         nodeZoom_ = nodeEditor_.FrameAll(layouts,size,drawZoom);
     } else if(resetZoom) {
         nodeZoom_ = nodeEditor_.ZoomAt(drawZoom,1,{size[0]*.5f,size[1]*.5f});
+    } else if(zoomIn || zoomOut) {
+        const float targetZoom = zoomIn ? drawZoom * 1.15f : drawZoom / 1.15f;
+        nodeZoom_ = nodeEditor_.ZoomAt(drawZoom, targetZoom, {size[0]*.5f,size[1]*.5f});
     } else if(hovered && !ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(0) && !ImGui::IsMouseDown(1) &&
         !ImGui::IsMouseDown(2) && ImGui::GetIO().MouseWheel != 0) {
         const auto mouse = ImGui::GetMousePos();
-        nodeZoom_ = nodeEditor_.ZoomAt(drawZoom,drawZoom*std::pow(1.15f,std::clamp(ImGui::GetIO().MouseWheel,-20.0f,20.0f)),
-            {mouse.x-origin[0],mouse.y-origin[1]});
+        const auto wheel = std::clamp(ImGui::GetIO().MouseWheel, -20.0f, 20.0f);
+        nodeZoom_ = nodeEditor_.ZoomAt(drawZoom, drawZoom * std::pow(1.15f, wheel),
+            {mouse.x - origin.x, mouse.y - origin.y});
     }
     ImGui::EndChild();
 }
-void AnimationStudioPanel::DrawTimeline(const EditorContext&, TimelineDocument& timeline, bool& changed) {
+void AnimationStudioPanel::DrawTimeline(const EditorContext& context, TimelineDocument& timeline, bool& changed) {
     ImGui::SeparatorText("Timeline");
     changed |= ImGui::DragFloat("Timeline長さ（秒）", &timeline.duration, .1f, .1f, 100000, "%.2f", ImGuiSliderFlags_AlwaysClamp);
     changed |= ImGui::Checkbox("Timeline loop", &timeline.loop);
@@ -1093,7 +1937,7 @@ void AnimationStudioPanel::DrawTimeline(const EditorContext&, TimelineDocument& 
         document_.key = std::clamp(document_.key,0,static_cast<int>(track.clips.size())-1);
         auto& clip = track.clips[document_.key];
         if(track.type == "Animation") {
-            changed |= AssetField("アニメーション",clip.asset,".nxanim");
+            changed |= AssetField(context, "アニメーション",clip.asset,".nxanim");
         }
         changed |= ImGui::DragFloat("開始（秒）",&clip.start,.01f,0,timeline.duration,"%.3f",ImGuiSliderFlags_AlwaysClamp);
         changed |= ImGui::DragFloat("区間長（秒）",&clip.duration,.01f,.01f,timeline.duration,"%.3f",ImGuiSliderFlags_AlwaysClamp);

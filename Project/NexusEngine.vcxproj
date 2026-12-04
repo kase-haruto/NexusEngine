@@ -271,6 +271,7 @@ xcopy /E /I /Y "$(ProjectDir)Resources" "$(OutDir)Resources"</Command>
     <ClCompile Include="Runtime\Input\InputConfiguration.cpp" />
     <ClCompile Include="Runtime\Input\InputAssets.cpp" />
     <ClCompile Include="Runtime\Level\LevelSerializer.cpp" />
+    <ClCompile Include="Runtime\Level\Prefab.cpp" />
     <ClCompile Include="Runtime\Rendering\RenderSceneExtractor.cpp" />
     <ClCompile Include="Editor\ImGui\ImGuiRenderer.cpp" />
     <ClCompile Include="Editor\ImGui\ImGuiStyle.cpp" />

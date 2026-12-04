@@ -23,6 +23,10 @@ const EditorIconDefinition definitions[] = {
                                             {"edit.cut", "edit.cut.png", "", ""},
                                             {"edit.paste", "edit.paste.png", "", ""},
                                             {"window.reset", "window.reset.png", "", ""},
+                                            {"runtime.play", "runtime.play.png", "", "asset_animation"},
+                                            {"runtime.pause", "runtime.pause.png", "", "dirty"},
+                                            {"runtime.changes", "runtime.changes.png", "", "view_list"},
+                                            {"runtime.reset", "runtime.reset.png", "", "window.reset"},
                                             {"workspace.General", "workspace.General.png", "", ""},
                                             {"workspace.Lighting", "workspace.Lighting.png", "", ""},
                                             {"workspace.Animation", "workspace.Animation.png", "", ""},
@@ -72,6 +76,8 @@ const EditorIconDefinition definitions[] = {
                                             {"asset_prefab", "asset_prefab.png", "", ""},
                                             {"asset_animation", "asset_animation.png", "", ""},
                                             {"asset_curve", "asset_curve.png", "", ""},
+                                            {"asset_input_action", "asset_input_action.png", "", "settings"},
+                                            {"asset_input_context", "asset_input_context.png", "", "settings"},
                                             {"asset_audio", "asset_audio.png", "", ""},
                                             {"asset_shader", "asset_shader.png", "", ""},
                                             {"source_cpp", "source_cpp.png", "", "component.Script"},
@@ -154,7 +160,10 @@ const char *Symbol(std::string_view id) {
     if (id == "source_csharp") {
         return "C#";
     }
-    if (id == "asset_animation") {
+    if(id == "runtime.pause") {
+        return "||";
+    }
+    if (id == "asset_animation" || id == "runtime.play") {
         return ">";
     }
     if (id == "asset_audio") {

@@ -15,6 +15,8 @@ GitHub Releases公開 → 無料Cloudflareサイト更新 → 公開URLからの
 
 初回にはVisual StudioのC++ v145、Windows SDK、Node.js、Mono同梱ファイル、
 有効なGitHub / Cloudflare CLI認証が必要です。`Project/Website` で `npm.cmd ci` を実行しておきます。
+Mono x64を別の場所に用意した場合は、ユーザー環境変数 `NEXUS_MONO_ROOT` にそのルートを設定します。
+SDK生成時はプロセス、ユーザー、システムの設定を順に参照し、設定がなければソースSDK内の同梱Runtimeを探します。
 公開先・方針は `release-policy.json` を参照します。R2や課金サービスは追加しません。
 
 **ローカルのビルド・検証・ZIP生成まで** にチェックすると公開工程を実行しません。
@@ -25,7 +27,7 @@ GUI操作を伴うGPU検証や変更固有の動作確認は自動検査に含�
 ## コマンドから使う
 
 ```powershell
-pwsh -NoProfile -File Project/Tools/Project/Publish-EngineRelease.ps1 `
+& .\Publish-Release.cmd `
   -Version 1.5.5 -ChangesFile Project/Docs/Release-1.5.5.md
 ```
 

@@ -3,6 +3,7 @@
 // c++
 #include <filesystem>
 #include <memory>
+#include <map>
 #include <string>
 #include <optional>
 #include "Graphics/Lighting/DDGISettings.h"
@@ -23,6 +24,8 @@
 
 namespace NexusEngine {
     struct CollisionLayerSettings;
+    struct PrefabReference;
+    struct PrefabPlacement;
 	struct LevelLightingSettings {
 		std::array<float,3> skyIrradiance{1.5f,1.8f,2.4f};
 		DDGISettings probes;
@@ -65,12 +68,18 @@ namespace NexusEngine {
 
 		/** \brief 永続IDを持つEntityを生成する \return Unloaded時は無効Entity */
 		[[nodiscard]] Entity CreateEntity(std::string name = "Entity");
+        /** \brief Prefabを解決し、階層を一括生成してルートを返す。 */
+        [[nodiscard]] Result<Entity> Instantiate(const PrefabReference& reference, const PrefabPlacement& placement);
+        /** \brief Prefab rootの現在値を複製し、新しい関連付けと内部参照を割り当てる。 */
+        [[nodiscard]] Result<Entity> DuplicatePrefab(Entity root);
 		/** \brief このLevelに属するEntityを破棄する */
 		bool DestroyEntity(Entity entity);
 		/** \brief 保存IDを現在WorldのHandleへ解決する。Editor用cold path、O(Entity数) */
 		[[nodiscard]] Entity FindEntity(PersistentId id);
 		/** \brief 完成済みWorldへ交換する。古いWorldを返し、呼出側が寿命を管理する */
 		std::unique_ptr<Scene> ExchangeScene(std::unique_ptr<Scene> scene) noexcept;
+        /** \brief 物理時間を進めず、現在のComponent設定をsolverへ反映する。 */
+        [[nodiscard]] Result<void> SynchronizePhysics();
 		/** \brief 現Worldの最近傍衝突を値で取得する。無衝突時のEntityIdは無効。所有threadで呼ぶ */
 		[[nodiscard]] Result<PhysicsWorld::Hit> Raycast(const std::array<float,3>& origin,
 			const std::array<float,3>& direction, float distance, uint32_t layerMask = UINT32_MAX, bool includeTriggers = true, EntityId exclude = {});
@@ -117,6 +126,9 @@ namespace NexusEngine {
         void SetFrameInput(const InputFrame& input) noexcept;
         const NexusInputActionsFrameV1& InputActions() const noexcept;
         const NexusEnhancedInputFrameV1& EnhancedInputActions() const noexcept;
+        const NexusEnhancedInputFrameV2& EnhancedInputActions3D() const noexcept;
+        /** @brief 次の入力frameに診断収集を要求する。 */
+        const InputDebugFrame* RequestInputDebugFrame();
         bool AddInputContext(std::string_view context, int32_t priority) noexcept;
         bool RemoveInputContext(std::string_view context) noexcept;
         void ClearInputContexts() noexcept;
@@ -142,6 +154,13 @@ namespace NexusEngine {
 		std::optional<LevelLightingSettings> lighting_;
         std::vector<ScreenEffect> screenEffects_;
 
+        struct CachedPrefab {
+            std::filesystem::path file; //< 解決済みAssetパス
+            std::filesystem::file_time_type modified; //< 検証済み内容の更新時刻
+            uintmax_t size = 0; //< アーカイブのサイズ
+            std::unique_ptr<Level> definition; //< 所有threadだけが使う未実行のPrefab定義
+        };
+        std::map<std::string, CachedPrefab> prefabCache_; //< Levelに閉じた有界の読込cache
 		std::string			   name_;						  //< Editorと診断に使うLevel名
 		std::unique_ptr<Scene> scene_;						  //< EntityとComponentを所有するECS World
         std::filesystem::path resourceRoot_; //< Applicationが選択したProject Root。Levelファイルへ保存しない

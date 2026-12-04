@@ -24,9 +24,16 @@ void EditorWorkspace::InitializeContentServices(const std::filesystem::path &roo
     service.showInspector = [this] {
         panels_.Open("Details");
     };
+    service.openPrefab = [this](const std::filesystem::path& path) {
+        pendingPrefab_ = path;
+    };
+    service.showBrowser = [this] {
+        panels_.Open("ContentBrowser");
+    };
     const auto config = project ? project->Config() : root / "Config";
     for(const bool action : {true, false}) {
-        service.assetCreators.push_back({action ? "input.createAction" : "input.createContext", "settings",
+        service.assetCreators["input.category"].push_back({action ? "input.createAction" : "input.createContext",
+            action ? "asset_input_action" : "asset_input_context",
             [this, action](const std::filesystem::path& directory) -> Result<void> {
                 if(session_.IsPlaying()) {
                     return std::unexpected(Error(ErrorCategory::Resource, 280, "Stop Play before creating Input Assets."));
@@ -63,6 +70,16 @@ void EditorWorkspace::InitializeContentServices(const std::filesystem::path &roo
                 return ResolveProjectPath(assets_->Root(), directory).has_value();
             }});
     }
+    service.assetCreators["asset.prefab"].push_back({"prefab.create", "asset_prefab",
+        [this](const std::filesystem::path& folder) -> Result<void> {
+            auto result = sceneEdits_.CreatePrefab(assets_->Root(), folder);
+            if(result) {
+                assets_->Refresh();
+            }
+            return result;
+        }, [this](const auto& folder) {
+            return !session_.IsPlaying() && ResolveProjectPath(assets_->Root(), folder).has_value();
+        }});
     service.library.Initialize(&settings_, AssetCatalog::Utf8(assets_->Root()), config);
     service.AddRoot("Content", "browser.assets", "content", *assets_);
     service.AddRoot("Source", "browser.source", "source", *sources_, false, true);

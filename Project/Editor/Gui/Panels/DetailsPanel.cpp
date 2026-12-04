@@ -16,6 +16,10 @@
 #include "Editor/Services/SourceFileActions.h"
 #include "Editor/Services/EditorCommandRegistry.h"
 #include "Runtime/Scene/Components/ScriptComponent.h"
+#include "Runtime/Scene/Components/PrefabInstanceComponent.h"
+#include "Platform/FileSystem/AssetIdentity.h"
+#include "Editor/Services/ContentBrowserServices.h"
+#include "Editor/Services/AssetCatalog.h"
 
 namespace NexusEngine {
 namespace {
@@ -36,16 +40,73 @@ void DetailsPanel::Draw(const EditorContext& inputContext) {
     // FilterはこのInspectorだけに適用し、他Panelの同じReflection描画へ漏らさない。
     auto context = inputContext;
     context.propertyFilter = propertySearch_;
-    if (UI::DrawContentAssetInspector(context)) {
+    const auto mode = context.session.IsPaused() ? "runtimeEdit.pause" :
+        context.runtimeProperties ? "runtimeEdit.play" : "runtimeEdit.edit";
+    if(context.runtimeProperties) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_PlotHistogram));
+        UI::EditorInlineIcon(context.session.IsPaused() ? "runtime.pause" : "runtime.play");
+    }
+    ImGui::TextUnformatted(context.text.Text(mode).c_str());
+    if(context.runtimeProperties) {
+        ImGui::PopStyleColor();
+    }
+    if(context.runtimeProperties && !context.runtimeProperties->RuntimeChanges().empty()) {
+        ImGui::SameLine();
+        ImGui::Text("%zu", context.runtimeProperties->RuntimeChanges().size());
+        ImGui::SameLine();
+        if(UI::IconButton("runtime.changes", context.text.Text("runtimeEdit.title").c_str())) {
+            context.commands.Execute("runtimeEdit.open");
+        }
+    }
+    ImGui::BeginDisabled(context.runtimeProperties != nullptr);
+    const bool assetSelected = UI::DrawContentAssetInspector(context);
+    ImGui::EndDisabled();
+    if(assetSelected) {
         return;
     }
-    auto* level = context.session.GetLevel();
+    auto* level = context.DetailsLevel();
     auto id = context.selection.Primary();
     auto entity = level ? level->FindEntity(id) : Entity{};
     if(!entity.IsAlive()) {
         componentBrowser_.Draw(context);
         categories_.Draw(context);
         return;
+    }
+    if(const auto* link = entity.GetComponent<PrefabInstanceComponent>(); link && context.content) {
+        const auto& assets = context.content->Root();
+        const auto revision = context.content->Revision();
+        if(prefabAsset_ != link->assetId || prefabRoot_ != assets || prefabRevision_ != revision) {
+            prefabAsset_ = link->assetId;
+            prefabRoot_ = assets;
+            prefabRevision_ = revision;
+            const auto path = ResolveAssetIdentity(assets, link->assetId);
+            prefabFile_ = path && path->extension() == ".nxprefab" ? *path : std::filesystem::path{};
+        }
+        UI::EditorInlineIcon("asset_prefab");
+        const auto name = prefabFile_.empty() ? context.text.Text("prefab.missing") : AssetCatalog::Utf8(prefabFile_.stem());
+        ImGui::TextUnformatted(name.c_str());
+        if(ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", link->assetId.c_str());
+        }
+        const bool canLocate = !prefabFile_.empty() && context.browser;
+        if(UI::IconButton("open", context.text.Label("prefab.open", "DetailsOpenPrefab").c_str(),
+            canLocate && !context.session.IsPlaying() && context.browser->openPrefab)) {
+            context.browser->openPrefab(prefabFile_);
+        }
+        ImGui::SameLine();
+        if(UI::IconButton("asset_prefab", context.text.Label("prefab.selectAsset", "DetailsSelectPrefab").c_str(), canLocate)) {
+            context.browser->revealAsset = prefabFile_;
+            if(context.browser->showBrowser) {
+                context.browser->showBrowser();
+            }
+        }
+        ImGui::SameLine();
+        if(UI::IconButton("edit.delete", context.text.Label("prefab.unpack", "DetailsUnpackPrefab").c_str(),
+            !context.session.IsPlaying())) {
+            context.sceneEdits.UnpackPrefab(id);
+            return;
+        }
+        ImGui::Separator();
     }
     const auto componentActions = [&] {
         for (const auto& [typeId, type] : context.types.Types()) {

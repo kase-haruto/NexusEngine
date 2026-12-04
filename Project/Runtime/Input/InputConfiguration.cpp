@@ -54,11 +54,20 @@ bool InputConfigurationRuntime::RemoveContext(std::string_view context) noexcept
 void InputConfigurationRuntime::ClearContexts() noexcept {
     enhanced_->ClearContexts();
 }
+const NexusEnhancedInputFrameV2& InputConfigurationRuntime::EnhancedFrame3D() const noexcept {
+    return enhanced_->EnhancedFrame3D();
+}
 const NexusEnhancedInputFrameV1& InputConfigurationRuntime::EnhancedFrame() const noexcept {
     return enhanced_->EnhancedFrame();
 }
 const NexusInputActionsFrameV1& InputConfigurationRuntime::Frame() const noexcept {
     return enhanced_->Frame();
+}
+////////////////////////////
+// パネルから診断を開いた時だけ、評価器に次のframeの収集を要求する
+////////////////////////////
+const InputDebugFrame* InputConfigurationRuntime::RequestDebugFrame() {
+    return enhanced_->RequestDebugFrame();
 }
 const InputConfiguration& InputConfigurationRuntime::Map() const noexcept {
     return map_;

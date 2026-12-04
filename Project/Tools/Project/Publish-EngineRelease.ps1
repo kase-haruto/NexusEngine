@@ -122,7 +122,7 @@ try {
     if ($PrepareOnly) { Write-Output "Prepared and verified locally: $packages"; return }
     Invoke-ReleaseStep 'Publish GitHub assets, website and verify public downloads' $policy.paths.websitePublisher.Replace('.cmd','.ps1') @('-SiteOrigin',$origin,'-ReleaseRoot',$releaseRoot,'-PublishVersion',$Version)
     # Check that the site actually advertises the requested version, not only an old deployment.
-    $live = Invoke-RestMethod -Uri "$origin/releases.json" -TimeoutSec 30
+    $live = Invoke-RestMethod -Uri "$origin/releases.json?verify=$([guid]::NewGuid().ToString('N'))" -TimeoutSec 30
     $liveEntry = @($live.releases | Where-Object { $_.id -eq $entry.id -and $_.version -eq $Version -and $_.configuration -eq 'Release' })
     if ($liveEntry.Count -ne 1 -or $liveEntry[0].sha256 -ne $entry.sha256 -or $liveEntry[0].bytes -ne $entry.bytes) { throw 'The live catalog does not match the new package.' }
     [IO.File]::WriteAllText($verification, $report + "`nPublished and public downloads verified: $origin`n", [Text.UTF8Encoding]::new($false))

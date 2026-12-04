@@ -1,4 +1,9 @@
 #include "SceneEditService.h"
+#include "Runtime/Level/Prefab.h"
+#include "Platform/FileSystem/AtomicFile.h"
+#include "Platform/FileSystem/AssetIdentity.h"
+#include "Runtime/Scene/Components/PrefabInstanceComponent.h"
+#include "Foundation/Logging/Logger.h"
 #include "Runtime/Scene/TransformSystem.h"
 #include "Runtime/Scene/Components/HierarchyComponent.h"
 #include "Runtime/Scene/Components/CameraComponent.h"
@@ -234,6 +239,144 @@ bool SceneEditService::DetachScript(const TypeDescriptor& type, PersistentId ins
         return changed;
     });
 }
+Result<void> SceneEditService::CreatePrefab(const std::filesystem::path& assets,
+    const std::filesystem::path& folder, PersistentId root) {
+    auto* level = session_.GetLevel();
+    if(session_.IsPlaying() || (root.IsValid() && !level)) {
+        return std::unexpected(Error(ErrorCategory::Scene, 50, "Prefab creation requires edit mode."));
+    }
+    properties_.Commit();
+    Level empty("Prefab");
+    if(!root.IsValid()) {
+        if(auto loaded = empty.LoadEmpty(); !loaded) {
+            return loaded;
+        }
+    }
+    Entity entity = root.IsValid() ? level->FindEntity(root) : empty.CreateEntity("Prefab");
+    if(!entity.IsAlive()) {
+        return std::unexpected(Error(ErrorCategory::Scene, 50, "Prefab root was not found."));
+    }
+    for(size_t index = 1; index < 10000; ++index) {
+        const auto file = folder / ("Prefab" + std::to_string(index) + ".nxprefab");
+        const auto relative = file.lexically_relative(assets).generic_u8string();
+        auto checked = ResolveFileWithinRoot(assets, std::string(relative.begin(), relative.end()));
+        if(!checked) {
+            return std::unexpected(checked.error());
+        }
+        std::error_code error;
+        if(std::filesystem::exists(*checked, error)) {
+            continue;
+        }
+        if(auto saved = PrefabSerializer::Save(*checked, root.IsValid() ? *level : empty, entity); !saved) {
+            return saved;
+        }
+        auto reference = EnsureAssetIdentity(assets, *checked);
+        if(!reference) {
+            return std::unexpected(reference.error());
+        }
+        if(root.IsValid() && !Execute("prefab.create", [&](Level& editing) {
+            // 保存時のlocal IDは元Entityの永続ID。元データを維持したまま対応情報を付与する。
+            auto target = editing.FindEntity(root);
+            std::vector<Entity> members{target};
+            std::unordered_map<uint32_t, std::vector<Entity>> children;
+            editing.GetScene()->ForEach<HierarchyComponent>([&](Entity child, const HierarchyComponent& hierarchy) {
+                if(editing.GetScene()->IsAlive(hierarchy.parent)) {
+                    children[hierarchy.parent.index].push_back(child);
+                }
+            });
+            for(size_t index = 0; index < members.size(); ++index) {
+                auto member = members[index];
+                const auto local = member.GetComponent<PersistentIdComponent>()->value;
+                auto* link = member.GetComponent<PrefabInstanceComponent>();
+                if(link && link->instance != root) {
+                    return false;
+                }
+                if(link) {
+                    *link = {*reference, root, local};
+                } else if(!member.AddComponent<PrefabInstanceComponent>(PrefabInstanceComponent{*reference, root, local})) {
+                    return false;
+                }
+                if(const auto found = children.find(member.GetId().index); found != children.end()) {
+                    members.insert(members.end(), found->second.begin(), found->second.end());
+                }
+            }
+            return true;
+        })) {
+            return std::unexpected(Error(ErrorCategory::Scene, 50, "Prefab was saved, but the source could not be linked."));
+        }
+        return {};
+    }
+    return std::unexpected(Error(ErrorCategory::FileSystem, 50, "Cannot allocate a Prefab filename."));
+}
+
+bool SceneEditService::DuplicatePrefab(PersistentId root) {
+    return Execute("prefab.duplicate", [this, root](Level& level) {
+        auto entity = level.DuplicatePrefab(level.FindEntity(root));
+        if(!entity) {
+            NEXUS_LOG_WARNING("Prefab", entity.error().GetMessageText());
+            return false;
+        }
+        session_.Selection().Select(entity->GetComponent<PersistentIdComponent>()->value);
+        return true;
+    });
+}
+
+bool SceneEditService::UnpackPrefab(PersistentId selected) {
+    return Execute("prefab.unpack", [selected](Level& level) {
+        auto entity = level.FindEntity(selected);
+        const auto* link = entity.GetComponent<PrefabInstanceComponent>();
+        if(!link) {
+            return false;
+        }
+        // Componentを列挙中には外さず、同一インスタンスのEntityだけを後で更新する。
+        const auto instance = link->instance;
+        const auto asset = link->assetId;
+        std::vector<Entity> members;
+        level.GetScene()->ForEach<PrefabInstanceComponent>([&](Entity member, const PrefabInstanceComponent& data) {
+            if(data.instance == instance && data.assetId == asset) {
+                members.push_back(member);
+            }
+        });
+        for(auto member : members) {
+            if(!member.RemoveComponent<PrefabInstanceComponent>()) {
+                return false;
+            }
+        }
+        return true;
+    });
+}
+
+bool SceneEditService::PlacePrefabs(std::span<const std::string> references, PersistentId parent, bool viewport) {
+    if(session_.IsEditingPrefab() || references.empty() || references.size() > 256) {
+        return false;
+    }
+    return Execute("prefab.place", [this, references, parent, viewport](Level& level) {
+        const auto target = level.FindEntity(parent);
+        if(parent.IsValid() && !target.IsAlive()) {
+            return false;
+        }
+        std::vector<PersistentId> selected;
+        for(const auto& reference : references) {
+            PrefabPlacement placement;
+            placement.parent = target;
+            if(viewport) {
+                // モデルと同じ配置間隔で並べ、回転・scaleはPrefabから受け継ぐ。
+                const auto index = selected.size();
+                placement.translation = Vector3{static_cast<float>(index % 8) * 2, 0,
+                    static_cast<float>(index / 8) * 2};
+            }
+            auto placed = level.Instantiate(PrefabReference{reference}, placement);
+            if(!placed) {
+                NEXUS_LOG_WARNING("Prefab", placed.error().GetMessageText());
+                return false;
+            }
+            selected.push_back(placed->GetComponent<PersistentIdComponent>()->value);
+        }
+        session_.Selection().Replace(selected);
+        return true;
+    });
+}
+
 bool SceneEditService::CreateModels(std::span<const std::pair<std::string, std::string>> models) {
     if (models.empty() || models.size() > 256) {
         return false;

@@ -12,6 +12,8 @@ SDK 形式の Mono/net48 プロジェクトは 1.8.1 と同じく C# 拡張の R
 
 VS Code の Output で **C#** を選び、プロジェクトの読み込み状態を確認する。`activated in limited mode due to workspace trust not being granted` が出ている間は、プロジェクト解析が制限される。自分のゲームで内容を確認できる場合は、VS Code の **Workspaces: Manage Workspace Trust** から現在のワークスペースを信頼して再読み込みする。エンジンが以前に生成した OmniSharp 用フォルダー設定は再生成時に移行する。
 
+C# スニペットは .vscode/Nexus.CSharp.code-snippets に生成される。
+
 ゲームルートを直接開く場合は、生成時に用意される `.vscode/settings.json` が C# 専用 Solution を指定する。既存の設定がある場合は `Nexus.CSharp.code-workspace` を開く。Mono の `net48` は Microsoft C# 拡張で読み込む。CoreCLR は `net10.0` を使用する。[C# Dev Kit FAQ](https://code.visualstudio.com/docs/csharp/cs-dev-kit-faq)
 
 既存ゲームはランチャーで v1.8.2 への移行を適用すると、開発用 DLL とプロジェクト参照が同期される。DLL の欠落を修復する場合は、ゲームが参照する v1.8.2 のマニフェストを指定して同じ処理を実行できる。
@@ -21,6 +23,21 @@ VS Code の Output で **C#** を選び、プロジェクトの読み込み状�
   -ProjectFile '<ゲーム>/Game.nxproject' `
   -EngineManifest '<Engine>/NexusEngine.nxengine'
 ```
+
+## C# スニペット
+
+C# ファイルで次の入力候補を選ぶと宣言を挿入できる。挿入後は Tab で入力欄を移動する。公開プロパティは `using Nexus.Managed;` を使う。
+
+| 入力 | 挿入する宣言 |
+|---|---|
+| `nxprop` | 自動実装プロパティ |
+| `nxpropi` | 初期値付きの自動実装プロパティ |
+| `nxexpose` | プロパティ名を保存IDと表示名に使う公開プロパティ |
+| `nxexposeid` | 指定した保存IDを表示名にも使う公開プロパティ |
+| `nxexposelabel` | 保存IDと表示名を個別に指定する公開プロパティ |
+| `nxserialize` | 初期値付きの保存対象 private フィールド |
+| `nxrange` | Details でスライダーとして編集する公開プロパティ |
+| `nxupdate` | `ScriptBehaviour.OnUpdate` のオーバーライド |
 
 ## コンパイル失敗箇所
 

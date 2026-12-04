@@ -139,7 +139,7 @@ public static unsafe partial class EntryPoints
 #endif
     public static int Tick(ulong sessionId, ScriptBinding* bindings, uint count, float deltaTime, uint initializeOnly)
     {
-        if ((count != 0 && bindings == null) || count > int.MaxValue || float.IsNaN(deltaTime) || float.IsInfinity(deltaTime) || deltaTime < 0 || initializeOnly > 2) return InvalidArgument;
+        if ((count != 0 && bindings == null) || count > int.MaxValue || float.IsNaN(deltaTime) || float.IsInfinity(deltaTime) || deltaTime < 0 || initializeOnly > 3) return InvalidArgument;
         Session? session = null;
         try
         {
@@ -150,7 +150,12 @@ public static unsafe partial class EntryPoints
                 if (session.Busy || session.Suspended || session.CleanupFailed || session.Gameplay == null || (session.ReloadCommitting && initializeOnly != 1)) return Failed;
                 session.Busy = true;
             }
-            try { return session.Gameplay.Tick(new Span<ScriptBinding>(bindings, checked((int)count)), deltaTime, initializeOnly == 1, initializeOnly == 2) ? Ok : Failed; }
+            try
+            {
+                if (initializeOnly == 3)
+                    return session.Gameplay.RefreshProperties() ? Ok : Failed;
+                return session.Gameplay.Tick(new Span<ScriptBinding>(bindings, checked((int)count)), deltaTime, initializeOnly == 1, initializeOnly == 2) ? Ok : Failed;
+            }
             finally { session.Busy = false; }
         }
         catch (Exception exception) { Report(session, exception); return Failed; }

@@ -1,5 +1,5 @@
 #include "NodeEditor.h"
-#include "ThirdParty/imnodes/imnodes.h"
+#include "ThirdParty/imnodes/imnodes_internal.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -11,6 +11,7 @@ struct NodeEditor::Impl {
     ImNodesContext* previous = nullptr;
     ImGuiStyle gui;
     ImNodesStyle nodes;
+    std::vector<int> arrows; //< Canvasの描画中に登録された有向Link
     bool session = false, canvas = false;
 };
 NodeEditor::NodeEditor() : impl_(std::make_unique<Impl>()) {
@@ -52,9 +53,14 @@ void NodeEditor::BeginCanvas(float zoom) {
     impl_->gui = ImGui::GetStyle();
     impl_->nodes = ImNodes::GetStyle();
     ImGui::GetStyle().ScaleAllSizes(zoom);
-    ImGui::PushFont(nullptr, impl_->gui.FontSizeBase * zoom);
+    ImGui::PushFont(nullptr, impl_->gui.FontSizeBase * (std::max)(.65f, zoom));
     auto& style = ImNodes::GetStyle();
     style.GridSpacing *= zoom;
+    for(auto index : {ImNodesCol_GridLine, ImNodesCol_GridLinePrimary}) {
+        auto color = ImGui::ColorConvertU32ToFloat4(style.Colors[index]);
+        color.w *= .55f;
+        style.Colors[index] = ImGui::ColorConvertFloat4ToU32(color);
+    }
     style.NodeCornerRounding *= zoom;
     style.NodePadding = {style.NodePadding.x*zoom, style.NodePadding.y*zoom};
     style.NodeBorderThickness *= zoom;
@@ -71,10 +77,44 @@ void NodeEditor::BeginCanvas(float zoom) {
     ImNodes::PushAttributeFlag(ImNodesAttributeFlags_EnableLinkDetachWithDragClick);
     ImGui::PushID(impl_->context);
     ImNodes::BeginNodeEditor();
+    impl_->arrows.clear();
     impl_->canvas = true;
 }
 void NodeEditor::EndCanvas() {
     ImNodes::EndNodeEditor();
+    // EndNodeEditorで確定したピン座標を使うため、ノードの移動にも矢印が追従する。
+    auto& editor = *impl_->context->EditorCtx;
+    auto* draw = impl_->context->CanvasDrawList;
+    if(draw && !impl_->arrows.empty()) {
+        const auto bounds = impl_->context->CanvasRectScreenSpace;
+        draw->PushClipRect(bounds.Min, bounds.Max, true);
+        for(int id : impl_->arrows) {
+            const auto index = editor.Links.IdMap.GetInt(static_cast<ImGuiID>(id), -1);
+            if(index < 0) {
+                continue;
+            }
+            const auto& edge = editor.Links.Pool[index];
+            const auto start = editor.Pins.Pool[edge.StartPinIdx].Pos;
+            const auto end = editor.Pins.Pool[edge.EndPinIdx].Pos;
+            const float separation = std::hypot(end.x - start.x, end.y - start.y);
+            if(separation < 12) {
+                continue;
+            }
+            const float bend = separation * .25f;
+            const ImVec2 a{start.x + bend, start.y}, b{end.x - bend, end.y};
+            const ImVec2 center{(start.x + 3 * a.x + 3 * b.x + end.x) / 8, (start.y + 3 * a.y + 3 * b.y + end.y) / 8};
+            const ImVec2 tangent{end.x + b.x - a.x - start.x, end.y + b.y - a.y - start.y};
+            const float length = std::hypot(tangent.x, tangent.y);
+            if(length < .001f) {
+                continue;
+            }
+            const ImVec2 forward{tangent.x * 6 / length, tangent.y * 6 / length};
+            const ImVec2 normal{-forward.y * .55f, forward.x * .55f};
+            draw->AddTriangleFilled(center + forward, center - forward + normal, center - forward - normal,
+                edge.ColorStyle.Base);
+        }
+        draw->PopClipRect();
+    }
     ImGui::PopID();
     ImNodes::PopAttributeFlag();
     ImGui::PopFont();
@@ -121,8 +161,17 @@ void NodeEditor::PopTitleColor() {
 void NodeEditor::SetDraggable(int id, bool enabled) {
     ImNodes::SetNodeDraggable(id, enabled);
 }
-void NodeEditor::Link(int id, int output, int input) {
+void NodeEditor::Link(int id, int output, int input, uint32_t color, bool directed) {
+    if(color != 0) {
+        ImNodes::PushColorStyle(ImNodesCol_Link, color);
+    }
     ImNodes::Link(id, output, input);
+    if(directed) {
+        impl_->arrows.push_back(id);
+    }
+    if(color != 0) {
+        ImNodes::PopColorStyle();
+    }
 }
 bool NodeEditor::LinkCreated(int& output, int& input) const {
     return ImNodes::IsLinkCreated(&output, &input);

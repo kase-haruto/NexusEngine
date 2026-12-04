@@ -132,6 +132,22 @@ void Invalidate(const std::filesystem::path& root) {
 bool IsAssetIdentity(const std::string& reference) {
     return reference.starts_with("asset://");
 }
+////////////////////////////
+// 実行時は既存のsidecarからだけUUIDを取得し、配置済みアセットを変更しない
+////////////////////////////
+std::string ReadAssetIdentity(const std::filesystem::path& root, const std::filesystem::path& file) {
+    const auto meta = ResolveFileWithinRoot(root, Utf8(file.lexically_relative(root)) + ".nxmeta");
+    if(!meta || !std::filesystem::is_regular_file(*meta)) {
+        return {};
+    }
+    const auto json = ReadIdentityJson(*meta, 65536);
+    if(!json || !json->contains("id") || !json->at("id").is_string()) {
+        return {};
+    }
+    const auto id = json->at("id").get<std::string>();
+    return ValidId(id) ? "asset://" + id : std::string{};
+}
+
 Result<std::string> EnsureAssetIdentity(const std::filesystem::path& root, const std::filesystem::path& file) {
     const auto base = std::filesystem::weakly_canonical(root);
     const auto absolute = file.is_absolute() ? file : base / file;

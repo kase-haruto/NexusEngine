@@ -8,6 +8,31 @@
 #include "Foundation/Math/Quaternion.h"
 
 namespace NexusEngine::UI {
+PropertyTable::PropertyTable(const char* id) {
+    open_ = ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV);
+    if(open_) {
+        ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthStretch, .38f);
+        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, .62f);
+    }
+}
+PropertyTable::~PropertyTable() {
+    if(open_) {
+        ImGui::EndTable();
+    }
+}
+bool PropertyTable::Row(std::string_view label, const char* tooltip) const {
+    if(!open_) {
+        return false;
+    }
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label.data(), label.data() + label.size());
+    ImGui::SetItemTooltip("%s", tooltip ? tooltip : std::string(label).c_str());
+    const bool visible = ImGui::TableSetColumnIndex(1);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    return visible;
+}
 namespace {
 // 色・余白を各入力で再定義せず、Editor全体へ適用済みのStyleを継承する。
 class PropertyScope final {
@@ -106,6 +131,16 @@ ItemResult PropertyInt(const ItemOptions& options, int& value, float speed) {
 }
 ItemResult PropertyFloat(const ItemOptions& options, float& value, float speed) {
     return DrawProperty(options, [&](const char* label) { return ImGui::DragFloat(label, &value, speed); });
+}
+ItemResult PropertyRange(const ItemOptions& options, int& value, int min, int max) {
+    return DrawProperty(options, [&](const char* label) {
+        return ImGui::SliderInt(label, &value, min, max, "%d", ImGuiSliderFlags_AlwaysClamp);
+    });
+}
+ItemResult PropertyRange(const ItemOptions& options, float& value, float min, float max) {
+    return DrawProperty(options, [&](const char* label) {
+        return ImGui::SliderFloat(label, &value, min, max, "%.3f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoRoundToFormat);
+    });
 }
 ItemResult PropertyText(const ItemOptions& options, std::string& value, size_t maxBytes) {
     if(value.size() >= static_cast<size_t>(INT_MAX - 1) || maxBytes >= static_cast<size_t>(INT_MAX - 1)) return {};

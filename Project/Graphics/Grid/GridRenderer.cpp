@@ -28,7 +28,8 @@ namespace NexusEngine {
         struct Data { Matrix4x4 viewProjection, inverseViewProjection; std::array<float, 4> cameraSpacing, plane, color; };
         static_assert(sizeof(Data) == 176);
         const Data data {viewProjection, *inverse, {camera[0], camera[1], camera[2], settings.spacing},
-            {settings.height, settings.fadeDistance, 0, 0}, settings.color};
+            {settings.height, settings.fadeDistance, settings.previewFloor ? 1.0f : 0.0f,
+                settings.showFloorLines ? 1.0f : 0.0f}, settings.color};
         auto result = constants_.Write(context.GetFrameIndex(), {reinterpret_cast<const uint8_t*>(&data), sizeof(data)});
         if(!result) return result;
         context.RestoreMainRenderTargets(); context.SetGraphicsPipeline(pipeline_);

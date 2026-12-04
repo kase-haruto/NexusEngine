@@ -84,14 +84,22 @@ Assert ($result.releases[1].sha256 -eq 'old') 'Old entry changed.'
 Assert ((Get-Content (Join-Path $sandbox 'steps.txt')).Count -eq 3) 'Required build/tests did not run.'
 $before = [IO.File]::ReadAllText((Join-Path $sandbox 'Generated/EngineReleases/releases.local.json'))
 Put 'fail-step.txt' 'fail'
-& $shell -NoProfile -File $runner -Version 1.5.11 -ChangesFile (Join-Path $sandbox 'notes.md') -PrepareOnly 2>&1 | Out-String | Write-Host
+& {
+    # Windows PowerShell 5.1 can treat redirected native stderr as a terminating error.
+    $ErrorActionPreference = 'Continue'
+    & $shell -NoProfile -File $runner -Version 1.5.11 -ChangesFile (Join-Path $sandbox 'notes.md') -PrepareOnly 2>&1 | Out-String | Write-Host
+}
 Assert ($LASTEXITCODE -ne 0) 'Failed child step was ignored.'
 Assert (-not (Test-Path (Join-Path $sandbox 'Generated/EngineReleases/v1.5.11'))) 'SDK created after failed CLI build.'
 Assert ([IO.File]::ReadAllText((Join-Path $sandbox 'Generated/EngineReleases/releases.local.json')) -eq $before) 'Catalog changed after failed build.'
 # Holding the same lock must reject a second invocation before any build.
 $handle = [IO.File]::Open((Join-Path $sandbox 'Generated/EngineReleases/.release.lock'), 'Open', 'ReadWrite', 'None')
 try {
-    & $shell -NoProfile -File $runner -Version 1.5.12 -ChangesFile (Join-Path $sandbox 'notes.md') -PrepareOnly 2>&1 | Out-String | Write-Host
+    & {
+        # Windows PowerShell 5.1 can treat redirected native stderr as a terminating error.
+        $ErrorActionPreference = 'Continue'
+        & $shell -NoProfile -File $runner -Version 1.5.12 -ChangesFile (Join-Path $sandbox 'notes.md') -PrepareOnly 2>&1 | Out-String | Write-Host
+    }
     Assert ($LASTEXITCODE -ne 0) 'Concurrent release lock was ignored.'
 } finally { $handle.Dispose() }
 Write-Host "Passed $checks checks. Fixtures: $sandbox"

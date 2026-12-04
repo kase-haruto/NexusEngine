@@ -6,6 +6,18 @@
 #include <string>
 
 namespace NexusEngine::UI {
+/** 2列のDetailsを構成し、入力側に利用可能な幅を渡す。 */
+class PropertyTable final {
+public:
+    explicit PropertyTable(const char* id);
+    ~PropertyTable();
+    PropertyTable(const PropertyTable&) = delete;
+    PropertyTable& operator=(const PropertyTable&) = delete;
+    /** \brief ラベルとツールチップを表示し、入力列へ移動する。 */
+    bool Row(std::string_view label, const char* tooltip = nullptr) const;
+private:
+    bool open_ = false; //< ImGuiがTableの描画を受け入れた場合だけ終了する
+};
 /*-----------------------------------------------------------------------------------------
  * PropertyWidgets
  * - 安定ID、共通Style、編集区間を持つ再利用可能なProperty入力部品
@@ -21,6 +33,8 @@ ItemResult PropertyBool(const ItemOptions& options, bool& value);
 ItemResult PropertyInt(const ItemOptions& options, int& value, float speed = 1.0f);
 /** \brief 浮動小数点を編集する。値の意味上の検証は呼出側が担当する */
 ItemResult PropertyFloat(const ItemOptions& options, float& value, float speed = 0.01f);
+ItemResult PropertyRange(const ItemOptions& options, int& value, int min, int max);
+ItemResult PropertyRange(const ItemOptions& options, float& value, float min, float max);
 /** \brief UTF-8文字列を上限内で編集する。上限を超える既存値は読み取り専用で保持する */
 ItemResult PropertyText(const ItemOptions& options, std::string& value, size_t maxBytes = 1024);
 /** \brief 2〜4成分のVectorを編集する。Component固有の型は受け取らない */

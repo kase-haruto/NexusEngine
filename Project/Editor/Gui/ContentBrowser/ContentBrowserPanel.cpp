@@ -372,6 +372,15 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
 }
 void ContentBrowserPanel::Draw(const EditorContext &context) {
     SyncRoots();
+    if(id_ == "ContentBrowser" && services_->revealAsset) {
+        const auto file = std::move(*services_->revealAsset);
+        services_->revealAsset.reset();
+        const auto root = services_->RootFor(file);
+        if(root && Navigate(*root, file.parent_path(), true)) {
+            state_.search.clear();
+            state_.selection = {file};
+        }
+    }
     services_->Poll();
     DrawToolbar(context);
     DrawSourceBuild(context);

@@ -1,4 +1,5 @@
 #include "LevelDocument.h"
+#include "Prefab.h"
 
 namespace NexusEngine {
 Result<void> LevelDocument::Create(std::optional<std::string> name) {
@@ -9,7 +10,7 @@ Result<void> LevelDocument::Create(std::optional<std::string> name) {
 }
 Result<void> LevelDocument::Open(const std::filesystem::path& path) {
     auto level = std::make_unique<Level>("Level", reflection_);
-    auto result = level->Load(path);
+    auto result = path.extension() == ".nxprefab" ? PrefabSerializer::Load(path, *level) : level->Load(path);
     if(!result) return result;
     level_ = std::move(level); filePath_ = path; return {};
 }
@@ -20,7 +21,12 @@ Result<void> LevelDocument::Save() {
 }
 Result<void> LevelDocument::SaveAs(const std::filesystem::path& path) {
     if(!level_ || path.empty()) return std::unexpected(Error(ErrorCategory::Scene, 91, "No level or empty save path."));
-    auto result = level_->Save(path);
+    const bool prefab = path.extension() == ".nxprefab";
+    const bool sourcePrefab = filePath_ && filePath_->extension() == ".nxprefab";
+    if(prefab != sourcePrefab) {
+        return std::unexpected(Error(ErrorCategory::Scene, 91, "Save As requires the current document type."));
+    }
+    auto result = prefab ? PrefabSerializer::SaveDocument(path, *level_, filePath_ == path) : level_->Save(path);
     if(result) filePath_ = path;
     return result;
 }

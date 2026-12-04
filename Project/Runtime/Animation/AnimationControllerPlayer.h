@@ -21,22 +21,28 @@ public:
     Result<void> Update(const AnimatorDocument& document, double deltaTime, bool playing, double speed,
         const FloatCurve* curve, double curveDuration, const ClipResolver& resolve);
     void Stop();
+    /** \brief 定義済みのステートを先頭から選び、進行中の遷移を解除する。 */
+    Result<void> PlayState(const AnimatorDocument& document, const std::string& name);
     void Seek(double elapsed);
     Result<void> SetParameters(const std::string& json);
     void SetFloat(const std::string& name, float value);
     void SetBool(const std::string& name, bool value);
     void SetTrigger(const std::string& name);
+    Result<void> SetParameter(const AnimatorDocument& document, const std::string& name, std::string_view type, float value);
+    Result<float> GetParameter(const AnimatorDocument& document, const std::string& name, std::string_view type) const;
+    float BlendWeight() const noexcept;
     std::string Parameters();
     const std::vector<AnimationPoseSample>& Samples() const;
     const std::vector<ControllerEventRange>& EventRanges() const;
     const std::vector<ControllerEventRange>& MotionRanges() const;
     const std::string& State() const;
     const std::string& NextState() const;
+    /** \brief Runtimeと同じ補間で現在の入力に対するMotionの重みを返す。 */
+    std::vector<float> Weights(const AnimatorState& state) const;
     double Elapsed() const;
 private:
     Result<std::vector<AnimationPoseSample>> Motion(const AnimatorState& state, double elapsed, double speed,
         const FloatCurve* curve, double curveDuration, const ClipResolver& resolve) const;
-    std::vector<float> Weights(const AnimatorState& state) const;
     float Parameter(const std::string& name) const;
     std::vector<std::pair<std::string, float>> parameters_; //< ECS storageのnoexcept move要件を維持する
     std::string state_, next_, lastParameters_;

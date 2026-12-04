@@ -37,6 +37,24 @@ public:
     bool CopyComponent(const PropertyHandle& component);
     bool CanPasteComponent(const PropertyHandle& component) const;
     bool PasteComponent(std::span<const PropertyHandle> components);
+    struct RuntimeChange {
+        PropertyHandle handle;
+        std::optional<PropertyValue> original;
+        PropertyValue initial, accepted;
+        std::string entityName;
+        uint64_t schema;
+        bool selected = true;
+    };
+    void BindRuntime(Level* level, PropertyEditService& editor, bool writable);
+    void ClearRuntimeChanges();
+    void SetRuntimeRefresh(std::function<Result<void>()> refresh);
+    std::vector<RuntimeChange>& RuntimeChanges();
+    const RuntimeChange* FindRuntimeChange(const PropertyHandle& handle) const;
+    bool ResetRuntimeChange(const PropertyHandle& handle);
+    const char* RuntimeEditBlock(const PropertyHandle& handle) const;
+    bool RuntimeRejected(const PropertyHandle& handle) const;
+    const char* RuntimeApplyBlock(const RuntimeChange& change) const;
+    bool ApplyRuntimeChanges();
     void Commit();
     /** \brief 操作開始時の値へ戻す。失敗時は未確定状態を保持する */
     bool Cancel();
@@ -57,6 +75,15 @@ private:
      * \param observed 成功した最終値のcopy。Previewの正規化値を再読取なしで確定する場合だけ指定する
      */
     bool ApplyEdits(const std::vector<Edit>& edits, bool before, std::vector<PropertyValue>* observed = nullptr);
+    void TrackRuntimeEdits();
+    bool RefreshRuntime(const std::vector<Edit>& edits);
+    std::function<Result<void>()> runtimeRefresh_; //< Runtime所有threadの反映確認
+    bool runtimeWorldChanged_ = false;
+    Scene* runtimeScene_ = nullptr; //< 同じLevel内でのScene交換も検出する比較用ID
+    std::optional<PropertyHandle> rejectedRuntimeEdit_;
+    PropertyEditService* editor_ = nullptr; //< Play用サービスから編集用サービスへの借用
+    bool runtimeWritable_ = false;
+    std::vector<RuntimeChange> runtimeChanges_; //< Handleごとに確認済みの最新値を一つ保持
     const TypeRegistry& registry_; //< Workspace所有
     Level* level_ = nullptr; //< Session所有。Worldのポインタをcacheしない
     EditorHistory history_; //< 構造編集と共有する履歴

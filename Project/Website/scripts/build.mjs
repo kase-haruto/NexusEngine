@@ -107,7 +107,7 @@ async function build() {
   await mkdir(resolve(root, 'dist/data'), { recursive: true });
   await cp(resolve(root, 'public'), resolve(root, 'dist'), { recursive: true });
   const docsRoot = resolve(repository, 'Project/Docs');
-  const aliases = { 'HybridProjectREADME.md': 'project', 'GameApiReference.md': 'api', 'MonoRuntimeREADME.md': 'mono', 'GamepadInputREADME.md': 'gamepad', 'CSharpScriptingGuide.md': 'csharp-scripting' };
+  const aliases = { 'HybridProjectREADME.md': 'project', 'GameApiReference.md': 'api', 'MonoRuntimeREADME.md': 'mono', 'GamepadInputREADME.md': 'gamepad', 'CSharpScriptingGuide.md': 'csharp-scripting', 'AnimationStudioWorkflow.md': 'animation-studio' };
   await mkdir(resolve(root, 'dist/docs'), { recursive: true });
   for (const name of await readdir(docsRoot)) {
     if (!name.endsWith('.md')) continue;

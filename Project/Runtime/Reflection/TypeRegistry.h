@@ -10,7 +10,7 @@
 namespace NexusEngine {
 struct EnumValue { int value = 0; friend bool operator==(EnumValue, EnumValue) = default; };
 using PropertyValue = std::variant<bool, int, float, std::string, std::array<float, 2>, std::array<float, 3>, std::array<float, 4>, EnumValue>;
-enum class PropertyKind { Bool, Int, Float, String, Vector2, Vector3, Vector4, Enum, Rotation, Color, MeshAsset, TextureAsset, MeshNode, ColliderShape, CollisionLayer, LayerMask, EntityReference, ComponentReference };
+enum class PropertyKind { Bool, Int, Float, String, Vector2, Vector3, Vector4, Enum, Rotation, Color, MeshAsset, TextureAsset, MeshNode, ColliderShape, CollisionLayer, LayerMask, EntityReference, ComponentReference, InputActionReference, InputMappingContextReference, PrefabReference };
 /*-----------------------------------------------------------------------------------------
  * PropertyDescriptor / TypeRegistry
  * - Runtime Componentの型と値アクセスを登録するUI非依存Reflection
@@ -27,6 +27,12 @@ struct PropertyDescriptor {
     std::function<std::optional<PropertyValue>(Entity,PersistentId)> getInstance; //< 同型複数instanceを永続IDで解決する任意accessor
     std::function<bool(Entity,PersistentId,const PropertyValue&)> setInstance; //< 対象instanceだけを検証付きで更新する
     bool animatable = false; //< 新keyframe bindingでの明示許可。安定IDと型検査も別途必須
+    bool runtimeReadOnly = false; //< 実行中に安全に変更できない値の明示指定
+    bool hiddenInInspector = false; //< 保存用accessorを維持したままDetailsから隠す
+    bool readOnlyInInspector = false; //< Detailsだけ変更を禁止する
+    std::string inspectorTooltip, inspectorHeader; //< Details専用の表示文字列
+    float inspectorSpace = 0.f; //< 行の直前に追加する余白
+    std::optional<std::array<double, 2>> inspectorRange; //< 数値スライダーの両端
 };
 /* 表示用の値ヒントだけを保持する。Runtimeは翻訳・画像解決・ImGuiを参照しない。 */
 struct ComponentEditorMetadata {

@@ -93,9 +93,26 @@ void RegisterEnvironmentType(TypeRegistry& registry, const char* id, const char*
 }
 void RegisterSceneTypes(TypeRegistry& registry) {
     // 物理値の保存形式(int)を維持したまま、Detailsで形状名・layer・maskを選べるようにする。
-    auto collider = Type<ColliderComponent>("Collider", "Collider (Box / Sphere / Capsule / Mesh)");
+    auto collider = Type<ColliderComponent>("Collider", "component.collider");
+    collider.editor.keywords = {"Box", "Sphere", "Capsule", "Mesh", "Convex", "ColliderComponent"};
     collider.add = [](Entity entity) {
-        return entity.AddComponent<ColliderComponent>() != nullptr;
+        auto* shape = entity.AddComponent<ColliderComponent>();
+        if(!shape) {
+            return false;
+        }
+        // 旧データの形状を明示的なColliderに移し、追加操作で接触範囲やレイヤーを変えない。
+        if(const auto* body = entity.GetComponent<RigidBodyComponent>()) {
+            shape->shape = body->shape;
+            shape->halfExtent = body->halfExtent;
+            shape->radius = body->radius;
+            shape->halfHeight = body->halfHeight;
+            shape->friction = body->friction;
+            shape->restitution = body->restitution;
+            shape->sensor = body->sensor;
+            shape->collisionLayer = body->collisionLayer;
+            shape->collisionMask = body->collisionMask;
+        }
+        return true;
     };
     auto colliderShape = Property<ColliderComponent, int>("shape", "Shape", PropertyKind::ColliderShape,
         [](const auto& component) {
@@ -118,7 +135,7 @@ void RegisterSceneTypes(TypeRegistry& registry) {
         }
         return setColliderShape(entity, value);
     };
-    colliderShape.enumValues = {{0,"Box Collider"},{1,"Sphere Collider"},{2,"Capsule Collider"},{3,"Mesh Collider (Static / Kinematic)"},{4,"Convex Mesh Collider"}};
+    colliderShape.enumValues = {{0,"physics.shape.box"},{1,"physics.shape.sphere"},{2,"physics.shape.capsule"},{3,"physics.shape.mesh"},{4,"physics.shape.convex"}};
     collider.properties.push_back(std::move(colliderShape));
     collider.properties.push_back(Property<ColliderComponent, std::string>("meshAsset", "Collision Mesh", PropertyKind::MeshAsset,
         [](const auto& component) {
@@ -188,7 +205,7 @@ void RegisterSceneTypes(TypeRegistry& registry) {
             body.motion = value;
             return true;
         });
-    motion.enumValues = {{0, "Static"}, {1, "Dynamic"}, {2, "Kinematic"}};
+    motion.enumValues = {{0, "physics.motion.static"}, {1, "physics.motion.dynamic"}, {2, "physics.motion.kinematic"}};
     const auto setMotion = motion.set;
     motion.set = [setMotion](Entity entity, const PropertyValue& value) {
         const auto* mode = std::get_if<int>(&value);
@@ -199,6 +216,25 @@ void RegisterSceneTypes(TypeRegistry& registry) {
         return setMotion(entity, value);
     };
     rigid.properties.push_back(std::move(motion));
+    // 固定軸の保存値はビットマスク。Detailsからは有効な組合せだけを選べる。
+    for(const auto& [id, member] : {std::pair{"positionConstraints", &RigidBodyComponent::positionConstraints},
+        std::pair{"rotationConstraints", &RigidBodyComponent::rotationConstraints}}) {
+        auto constraint = Property<RigidBodyComponent, int>(id, id, PropertyKind::ColliderShape,
+            [member](const auto& body) {
+                return body.*member;
+            }, [member](auto& body, int value) {
+                auto next = body;
+                next.*member = value;
+                if(!next.IsValid()) {
+                    return false;
+                }
+                body.*member = value;
+                return true;
+            });
+        constraint.enumValues = {{0, "physics.constraints.none"}, {1, "X"}, {2, "Y"}, {3, "X + Y"},
+            {4, "Z"}, {5, "X + Z"}, {6, "Y + Z"}, {7, "X + Y + Z"}};
+        rigid.properties.push_back(std::move(constraint));
+    }
     registry.Register(std::move(rigid));
     RegisterEnvironmentType<SkyAtmosphereComponent>(registry, "SkyAtmosphere", "component.skyAtmosphere");
     RegisterEnvironmentType<SkyLightComponent>(registry, "SkyLight", "component.skyLight");

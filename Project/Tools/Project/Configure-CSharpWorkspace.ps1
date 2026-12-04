@@ -102,6 +102,51 @@ foreach($id in $ids) {
 }
 $solution += "`tEndGlobalSection`r`nEndGlobal`r`n"
 Write-Changed (Join-Path $root '.vscode/NexusScripts.sln') $solution
+$snippets = @'
+{
+  "Nexus auto-property": {
+    "scope": "csharp",
+    "prefix": "nxprop",
+    "body": "public ${1:int} ${2:Value} { get; set; }$0"
+  },
+  "Nexus initialized auto-property": {
+    "scope": "csharp",
+    "prefix": "nxpropi",
+    "body": "public ${1:float} ${2:Speed} { get; set; } = ${3:1f};$0"
+  },
+  "Nexus exposed property": {
+    "scope": "csharp",
+    "prefix": "nxexpose",
+    "body": ["[Expose]", "public ${1:float} ${2:Speed} { get; set; } = ${3:1f};$0"]
+  },
+  "Nexus exposed property with a stable ID": {
+    "scope": "csharp",
+    "prefix": "nxexposeid",
+    "body": ["[Expose(\"${1:speed}\")]", "public ${2:float} ${3:Speed} { get; set; } = ${4:1f};$0"]
+  },
+  "Nexus exposed property with a custom label": {
+    "scope": "csharp",
+    "prefix": "nxexposelabel",
+    "body": ["[Expose(\"${1:speed}\", \"${2:Movement speed}\")]", "public ${3:float} ${4:Speed} { get; set; } = ${5:1f};$0"]
+  },
+  "Nexus ScriptBehaviour OnUpdate": {
+    "scope": "csharp",
+    "prefix": "nxupdate",
+    "body": ["protected override void OnUpdate(float ${1:deltaTime})", "{", "\t$0", "}"]
+  },
+  "Nexus serialized field": {
+    "scope": "csharp",
+    "prefix": "nxserialize",
+    "body": ["[SerializeField]", "private ${1:float} ${2:_speed} = ${3:1f};$0"]
+  },
+  "Nexus exposed numeric slider": {
+    "scope": "csharp",
+    "prefix": "nxrange",
+    "body": ["[Expose, Range(${1:0f}, ${2:10f})]", "public ${3:float} ${4:Speed} { get; set; } = ${5:1f};$0"]
+  }
+}
+'@
+Write-Changed (Join-Path $root '.vscode/Nexus.CSharp.code-snippets') $snippets
 $props = '<Project><PropertyGroup Condition="&apos;$(MSBuildProjectExtension)&apos;==&apos;.csproj&apos;"><DebugType>portable</DebugType><DebugSymbols>true</DebugSymbols><Optimize Condition="&apos;$(Configuration)&apos;!=&apos;Release&apos;">false</Optimize><AssemblySearchPath_UseCandidateAssemblyFiles>false</AssemblySearchPath_UseCandidateAssemblyFiles><BaseIntermediateOutputPath Condition="&apos;$(NexusManagedIntermediateRoot)&apos;==&apos;&apos;">$(MSBuildThisFileDirectory)Intermediate/Managed/$(MSBuildProjectName)/</BaseIntermediateOutputPath><NexusManagedApiPath Condition="&apos;$(NexusManagedApiPath)&apos;==&apos;&apos;">$(MSBuildThisFileDirectory)SDK/Managed/Nexus.Managed.dll</NexusManagedApiPath></PropertyGroup></Project>'
 Write-Changed (Join-Path $root 'Nexus.CSharp.props') $props
 $propsPath = Join-Path $root 'Directory.Build.props'

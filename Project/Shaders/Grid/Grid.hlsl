@@ -2,7 +2,7 @@ cbuffer Grid : register(b0) {
     row_major float4x4 viewProjection;
     row_major float4x4 inverseViewProjection;
     float4 cameraSpacing;
-    float4 plane; // height, fade distance
+    float4 plane; // height, fade distance, preview floor enabled, floor lines enabled
     float4 color;
 };
 struct Vertex {
@@ -49,7 +49,20 @@ Pixel PSMain(Vertex v) {
     float distanceFade = 1 - smoothstep(plane.y * 0.7, plane.y, length(world - cameraSpacing.xyz));
     if(t < 0 || projected.w <= 0 || depth < 0 || depth > 1 || abs(ray.y) < 1e-7) discard;
     Pixel output;
-    output.color = float4(rgb, max(coverage * color.a, axis * 0.9) * grazingFade * distanceFade);
+    if(plane.z > 0.5) {
+        // Mip相当の減衰をかけたワールド座標のタイル模様。通常のシーン用グリッドから独立させる。
+        float2 tile = world.xz / cameraSpacing.w;
+        float tileDetail = 1 - smoothstep(0.12, 0.6, max(pixelWidth.x, pixelWidth.y) / cameraSpacing.w);
+        float checker = abs(frac((floor(tile.x) + floor(tile.y)) * 0.5)) * 2;
+        float3 floorColor = lerp(float3(0.085, 0.094, 0.108), float3(0.16, 0.174, 0.195),
+            lerp(0.5, checker, tileDetail));
+        float minor = GridLines(world.xz, cameraSpacing.w, pixelWidth) * tileDetail * 0.45;
+        float major = GridLines(world.xz, cameraSpacing.w * 10, pixelWidth) * 0.85;
+        output.color = float4(lerp(floorColor, color.rgb, max(minor, major) * color.a * plane.w),
+            distanceFade * grazingFade);
+    } else {
+        output.color = float4(rgb, max(coverage * color.a, axis * 0.9) * grazingFade * distanceFade);
+    }
     output.depth = depth;
     return output;
 }

@@ -10,6 +10,13 @@
 #include "Foundation/Logging/Logger.h"
 
 namespace NexusEngine {
+Result<void> CSharpRuntime::RefreshProperties() {
+    if(scripts_) {
+        return scripts_->RefreshProperties();
+    }
+    return std::unexpected(Error(ErrorCategory::Framework, 233, "Managed properties require a Gameplay session."));
+}
+
 CSharpRuntime::~CSharpRuntime() { Stop(); }
 
 Result<void> CSharpRuntime::Start(const CSharpRuntimeSettings& settings, uint64_t world, Level& level) {

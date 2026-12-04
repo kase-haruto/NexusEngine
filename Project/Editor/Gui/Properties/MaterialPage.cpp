@@ -17,12 +17,12 @@ void UseSource(const EditorContext& context, int slot, const ModelMaterialAssetD
         {id,"PrimitiveRender","materialOcclusion"}, {id,"PrimitiveRender","materialEnabled"}};
     const std::vector<PropertyValue> values{slot, source.baseColorFactor, source.metallicFactor, source.roughnessFactor,
         source.normalScale, source.emissiveFactor, source.occlusionStrength, true};
-    if(context.properties.PreviewValues(handles, values)) context.properties.Commit(); else context.properties.Cancel();
+    if(context.DetailsProperties().PreviewValues(handles, values)) context.DetailsProperties().Commit(); else context.DetailsProperties().Cancel();
 }
 }
 bool MaterialPage::IsAvailable(const EditorContext& context) {
     const auto* type = context.types.Find("PrimitiveRender");
-    return type && type->contains(context.session.GetSelectedEntity());
+    return type && type->contains(context.DetailsEntity());
 }
 ////////////////////////////////////////////////////////////////////////////////////////////
 // 各アクセスは永続IDから解決する。UndoによるWorld交換を跨ぐComponent参照を保持しない。
@@ -30,7 +30,7 @@ bool MaterialPage::IsAvailable(const EditorContext& context) {
 void MaterialPage::Draw(const EditorContext& context) {
     if(!IsAvailable(context)) return;
     const auto id = context.selection.Primary();
-    const auto read = [&](const char* property) { return context.properties.Read({id, "PrimitiveRender", property}); };
+    const auto read = [&](const char* property) { return context.DetailsProperties().Read({id, "PrimitiveRender", property}); };
     auto meshValue = read("meshAsset"), slotValue = read("materialSlot"), enabledValue = read("materialEnabled"), nodeValue = read("nodeIndex");
     if(!meshValue || !slotValue || !enabledValue || !nodeValue) return;
     const auto& mesh = std::get<std::string>(*meshValue);
@@ -51,7 +51,6 @@ void MaterialPage::Draw(const EditorContext& context) {
     const bool validSlot = !slots.empty();
     ImGui::TextWrapped("%s", context.text.Text("material.instanceHelp").c_str());
     if(context.selection.All().size() > 1) ImGui::TextWrapped("%s", context.text.Text("material.primaryOnly").c_str());
-    ImGui::BeginDisabled(context.session.IsPlaying());
     if(ImGui::CollapsingHeader(context.text.Label("material.slots", "Slots").c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
         const auto current = validSlot ? source->materials[slot].name + " [" + std::to_string(slot) + "]" : context.text.Text("asset.missing");
         ImGui::SetNextItemWidth(-1);
@@ -88,6 +87,5 @@ void MaterialPage::Draw(const EditorContext& context) {
         DrawReflectedProperty(context, "PrimitiveRender", "uvOffset", true);
         ImGui::TextWrapped("%s", context.text.Text("material.uvHelp").c_str());
     }
-    ImGui::EndDisabled();
 }
 }

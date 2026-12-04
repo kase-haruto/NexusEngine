@@ -30,7 +30,7 @@ public:
     /** \brief V5でEngine常駐のNative System dispatchを渡す。Game DLLのpointerは渡さない */
     [[nodiscard]] Result<void> StartBoundGameplay(DotNetHost& host, const std::filesystem::path& assembly, const NexusManagedGameplayContextV5& context);
     /** \brief 一回のInteropで既存ECSの関連付け全体を同期・更新する。bufferをManagedへ保持させない */
-    [[nodiscard]] Result<void> Tick(std::span<NexusScriptBindingV1> bindings, float deltaTime, bool initializeOnly, bool fixedOnly = false);
+    [[nodiscard]] Result<void> Tick(std::span<NexusScriptBindingV1> bindings, float deltaTime, bool initializeOnly, bool fixedOnly = false, bool propertiesOnly = false);
     /** \brief frame境界でReload段階を実行する。失敗時もWorldを破棄せず停止状態を上位へ伝える */
     [[nodiscard]] Result<void> Reload(uint32_t operation, const std::filesystem::path& assembly = {});
     [[nodiscard]] bool IsSuspended() const noexcept { return suspended_; }

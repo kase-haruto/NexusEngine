@@ -18,6 +18,7 @@ public:
     ScriptSystem(Level& level, NativeManagedBridge& bridge, uint64_t world);
     /** \brief OnCreate / OnEnableを初期Transform確定前に実行し、OnUpdate(0)は呼ばない */
     [[nodiscard]] Result<void> Initialize();
+    [[nodiscard]] Result<void> RefreshProperties();
     /** \brief Managed参照が解放される前に無効化する。残ったSchedulerから呼ばれても何もしない */
     void Detach() noexcept;
     /** \brief Reload transactionのScene交換後に借用を更新する \param resetInstances 新世代にはtrue、旧世代を維持するPrepare取消ではfalse */

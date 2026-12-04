@@ -27,6 +27,7 @@ internal sealed unsafe class ScriptRuntime
         internal ulong Id, Attachment;
         internal EntityHandle Owner;
         internal string Type = "";
+        internal string? PublishedProperties; //< 最後にNativeへ公開した値。外部編集の検出にだけ使う
         internal ScriptBehaviour? Behaviour;
         internal ScriptTypeMetadata? Metadata;
         internal bool Created, Active, Faulted, Removed;
@@ -87,6 +88,45 @@ internal sealed unsafe class ScriptRuntime
         }
         else if (!item.Active && enabled) { item.Active = true; Invoke(item, () => item.Behaviour!.Enable()); }
     }
+    /// <summary>適用済みsetterの値を直ちに取得する。ゲーム時間とlifecycleは進めない。</summary>
+    internal bool RefreshProperties()
+    {
+        if (stopping || cleanupFailed || !world.HasPropertyApi)
+            return false;
+        var success = true;
+        foreach (var item in instances.Values.ToArray())
+        {
+            if (item.Removed || item.PublishedProperties == null || !Current(item, out _))
+                continue;
+            var incoming = world.ReadProperties(item.Owner, item.Attachment);
+            if (incoming == item.PublishedProperties)
+                continue;
+            if (item.Faulted)
+            {
+                success = false;
+                continue;
+            }
+            try
+            {
+                var previous = item.PublishedProperties;
+                // 失敗後のNative rollbackも差分として取り込めるよう、要求値を基準にする。
+                item.PublishedProperties = incoming;
+                item.Metadata!.RestoreChanged(item.Behaviour!, incoming, previous);
+                if (!Current(item, out _))
+                    return false;
+                var accepted = item.Metadata.Capture(item.Behaviour!, incoming);
+                if (accepted != incoming)
+                    world.WriteProperties(item.Owner, item.Attachment, accepted);
+                item.PublishedProperties = accepted;
+            }
+            catch (Exception exception)
+            {
+                Report(item, exception);
+                success = false;
+            }
+        }
+        return success;
+    }
     /// <summary>Nativeの反復終了後に一括同期する。callbackによる自己破棄・型置換もHandleで再検証する。</summary>
     internal bool Tick(Span<ScriptBinding> bindings, float deltaTime, bool initializeOnly, bool fixedOnly = false)
     {
@@ -123,7 +163,11 @@ internal sealed unsafe class ScriptRuntime
                         throw new InvalidOperationException("Script type must be a concrete ScriptBehaviour with public parameterless constructor.");
                     item.Behaviour = (ScriptBehaviour)Activator.CreateInstance(type)!;
                     // 保存値はOnCreateより前に復元する。setterからWorldを操作できないようBindにも先行する。
-                    if (world.HasPropertyApi) item.Metadata.Restore(item.Behaviour, world.ReadProperties(item.Owner, item.Attachment));
+                    if (world.HasPropertyApi)
+                    {
+                        item.PublishedProperties = world.ReadProperties(item.Owner, item.Attachment);
+                        item.Metadata.Restore(item.Behaviour, item.PublishedProperties);
+                    }
                     item.Behaviour.Bind(world, item.Owner, item.Attachment); item.Created = true;
                     Invoke(item, item.Behaviour.Create);
                 }
@@ -147,6 +191,7 @@ internal sealed unsafe class ScriptRuntime
                     var previous = world.ReadProperties(item.Owner, item.Attachment);
                     var snapshot = item.Metadata.Capture(item.Behaviour!, previous);
                     if (snapshot != previous) world.WriteProperties(item.Owner, item.Attachment, snapshot);
+                    item.PublishedProperties = snapshot;
                 });
             if (initializeOnly && item.Faulted) initialFailure = true;
         }

@@ -53,7 +53,7 @@ namespace NexusEngine {
         /** \brief ImGui NewFrame前にStyle・font・scaleの変更を反映する */
         void PrepareFrame();
         /** \brief 共通Menu、DockSpace、登録Panelを描画する */
-        void Draw();
+        void Draw(const InputFrame* editorInput = nullptr);
         /** \brief Context破棄前に設定と配置を保存する */
         void Shutdown();
         /** 編集値と表示状態だけを保存し、旧レイアウトのクロージャは持ち越さない。 */
@@ -113,6 +113,9 @@ namespace NexusEngine {
           void RegisterToolbar();
           void DrawFileDialog();
           void DrawUnsavedDialog();
+          void RequestPlayStop();
+          void DrawRuntimeChanges(const EditorContext& context);
+          void FinishPlayStop();
           void ReportDocumentError();
           void OpenLevel(const std::filesystem::path &path);
           void RememberLevel(const std::filesystem::path &path);
@@ -123,6 +126,11 @@ namespace NexusEngine {
           PropertyDrawerRegistry drawers_;      //< UI型別描画
           PropertyCategoryRegistry categories_; //< Panelより長寿命の専門ページ登録情報
           AssetPropertyWidget assetEditor_;     //< Asset PickerとプレビューUI
+          PropertyEditService runtimeProperties_;
+          bool showRuntimeChanges_ = false, confirmPlayStop_ = false, resumePlayOnCancel_ = false;
+          bool exitAfterPlay_ = false;
+          size_t runtimeEpoch_ = 0;
+          std::string runtimeChangeSearch_;
           PropertyEditService properties_;      //< 操作履歴
           SceneEditService sceneEdits_;         //< 原子的な構造編集
           EditorDocumentService documents_;     //< 保存・切替・終了の進行
@@ -138,6 +146,8 @@ namespace NexusEngine {
           AnimationRigDocument rigDocument_; //< Rig/Layer draftと共通履歴
           bool rigExitRequested_ = false, rigExitApproved_ = false;
           std::optional<std::filesystem::path> pendingCurve_;           //< 内容を破棄せずpanelへ開く要求を渡す
+          std::optional<std::filesystem::path> pendingPrefab_; //< Panel描画を終えてから開くPrefab
+          std::optional<std::filesystem::path> returnFromPrefab_; //< Prefabを閉じて再度開くLevelのパス
           std::optional<std::filesystem::path> pendingInputAsset_; //< Panel描画後に開き、Browser走査中のdocument交換を避ける。
           bool curveExitRequested_ = false, curveExitApproved_ = false; //< hidden panelの未保存も確認する
           bool componentPreview_ = false;                               //< Crossfade専用previewも複製Worldを使用する

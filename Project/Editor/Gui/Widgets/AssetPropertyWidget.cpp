@@ -3,6 +3,7 @@
 #include "SearchBar.h"
 #include "Editor/Gui/Icons/EditorIcons.h"
 #include "Graphics/Model/ModelAssetReference.h"
+#include "Platform/FileSystem/AssetIdentity.h"
 #include <cstring>
 #include <algorithm>
 
@@ -17,6 +18,12 @@ void AssetPropertyWidget::Configure(std::filesystem::path root, Validate validat
 }
 void AssetPropertyWidget::ConfigureExternalRefresh(std::function<void()> refresh) {
     externalRefresh_ = std::move(refresh);
+}
+////////////////////////////
+// 選択欄からの編集要求はWorkspaceの遅延オープンに接続する
+////////////////////////////
+void AssetPropertyWidget::ConfigureInputOpen(std::function<void(const std::filesystem::path&)> open) {
+    openInput_ = std::move(open);
 }
 void AssetPropertyWidget::RefreshPreviews(bool reloadAssets) {
     if (!reloadAssets && externalRefresh_) {
@@ -70,13 +77,31 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
         }
     } else if(auto* path = std::get_if<std::string>(&value)) {
         const bool texture = property.kind == PropertyKind::TextureAsset;
+        const bool action = property.kind == PropertyKind::InputActionReference;
+        const bool inputAsset = action || property.kind == PropertyKind::InputMappingContextReference;
+        const bool prefab = property.kind == PropertyKind::PrefabReference;
+        const bool stableAsset = inputAsset || prefab;
+        const auto extension = prefab ? ".nxprefab" : (action ? ".inputaction" : ".inputcontext");
+        const auto icon = prefab ? "asset_prefab" : inputAsset ? (action ? "asset_input_action" : "asset_input_context") : (texture ? "asset_texture" : "asset_model");
         const auto assign = [&](const std::filesystem::path& dropped) {
-            auto result = validate_(dropped, texture);
+            if(stableAsset && dropped.extension() != extension) {
+                error_ = text.Text("asset.missing");
+                return;
+            }
+            auto result = stableAsset ? EnsureAssetIdentity(catalog_->Root(), dropped) : validate_(dropped, texture);
             if(!result) { error_ = result.error().GetMessageText(); return; }
             changed = *path != *result; *path = std::move(*result); error_.clear();
         };
-        const auto label = path->empty() ? text.Text(texture ? "asset.default" : "asset.none") :
+        auto label = path->empty() ? text.Text(texture ? "asset.default" : "asset.none") :
             (!texture && *path == kStartupModelAssetReference ? text.Text("asset.startup") : *path);
+        std::filesystem::path inputPath;
+        if(stableAsset && !path->empty()) {
+            const auto resolved = ResolveAssetReference(catalog_->Root(), *path);
+            if(resolved && resolved->extension() == extension) {
+                inputPath = *resolved;
+            }
+            label = !inputPath.empty() ? AssetCatalog::Utf8(inputPath.stem()) : text.Text("asset.missing") + ": " + *path;
+        }
         const auto acceptDrop = [&] {
         if(ImGui::BeginDragDropTarget()) {
             if(const auto* payload = ImGui::AcceptDragDropPayload("NEXUS_ASSET_PATH")) {
@@ -101,16 +126,18 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
         // 大きなpreviewを毎Propertyの下へ積まず、割当欄と並ぶ小さなAsset cardにする。
         ImGui::BeginGroup();
         const float thumbnail = ImGui::GetFrameHeight() * 1.8f;
-        const auto image = path->empty() ? ImTextureRef{} : PreviewImage(*path, texture, texture ? -1 : node);
+        const auto image = (stableAsset || path->empty()) ? ImTextureRef{} : PreviewImage(*path, texture, texture ? -1 : node);
         if (image._TexData || image._TexID != ImTextureID_Invalid) {
             ImGui::Image(image, {thumbnail, thumbnail});
         } else {
-            UI::EditorIcon(texture ? "asset_texture" : "asset_model", thumbnail);
+            UI::EditorIcon(icon, thumbnail);
         }
         acceptDrop();
         if (!path->empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
             ImGui::BeginTooltip();
-            DrawPreview(*path, texture, texture ? -1 : node, thumbnail * 3);
+            if(!stableAsset) {
+                DrawPreview(*path, texture, texture ? -1 : node, thumbnail * 3);
+            }
             ImGui::TextUnformatted(label.c_str());
             ImGui::EndTooltip();
         }
@@ -129,8 +156,13 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
             path->clear();
             error_.clear();
         }
+        if(inputAsset && !inputPath.empty() && !path->empty() && openInput_) {
+            if(UI::IconTextButton("file.open", text.Label("input.openAsset", "OpenInputAsset").c_str())) {
+                openInput_(inputPath);
+            }
+        }
         if(ImGui::BeginPopup("asset-picker")) {
-            ImGui::TextUnformatted(text.Text(texture ? "asset.chooseTexture" : "asset.chooseMesh").c_str());
+            ImGui::TextUnformatted(text.Text(prefab ? "asset.prefab" : inputAsset ? (action ? "input.createAction" : "input.createContext") : (texture ? "asset.chooseTexture" : "asset.chooseMesh")).c_str());
             if(ImGui::Button(text.Text("asset.up").c_str())) catalog_->Navigate(catalog_->Current().parent_path());
             ImGui::SameLine(); ImGui::TextUnformatted(AssetCatalog::Utf8(catalog_->Current().filename()).c_str());
             UI::SearchBar("filter", search_, text.Text("search").c_str());
@@ -141,9 +173,12 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
             ImGui::BeginChild("choices", {350, 280});
             std::optional<std::filesystem::path> navigate;
             for(const auto& entry : *catalog_->Snapshot(catalog_->Current())) {
-                if(!entry.directory && entry.typeKey != (texture ? "asset.texture" : "asset.model")) continue;
+                if(!entry.directory && (stableAsset ? entry.path.extension() != extension :
+                    entry.typeKey != (texture ? "asset.texture" : "asset.model"))) {
+                    continue;
+                }
                 if(!search_.empty() && entry.name.find(search_) == std::string::npos) continue;
-                UI::EditorIcon(entry.directory ? "folder" : texture ? "asset_texture" : "asset_model");
+                UI::EditorIcon(entry.directory ? "folder" : icon);
                 ImGui::SameLine();
                 if(ImGui::Selectable(entry.name.c_str())) {
                     if(entry.directory) navigate = entry.path;

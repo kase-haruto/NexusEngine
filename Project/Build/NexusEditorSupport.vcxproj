@@ -49,6 +49,7 @@
     <ClCompile Include="..\Editor\Core\EditorReinstancing.cpp" />
     <ClCompile Include="..\Editor\Core\EditorSession.cpp" />
     <ClCompile Include="..\Editor\Core\EditorWorkspace.cpp" />
+    <ClCompile Include="..\Editor\Gui\Panels\RuntimeChangesView.cpp" />
     <ClCompile Include="..\Editor\Core\EditorWorkspaceReinstancing.cpp" />
     <ClCompile Include="..\Editor\Gui\Core\GuiContext.cpp" />
     <ClCompile Include="..\Editor\Gui\DockingLayout.cpp" />

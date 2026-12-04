@@ -1,6 +1,7 @@
 #include "ProjectDevelopmentCommands.h"
 #include "Editor/Services/SourceFileActions.h"
 #include "Editor/Core/EditorWorkspace.h"
+#include "Foundation/Logging/Logger.h"
 #include "Runtime/Project/ProjectService.h"
 #include "Runtime/Project/ProjectJson.h"
 #include "Platform/FileSystem/AtomicFile.h"
@@ -40,9 +41,6 @@ struct ProjectDevelopmentJob {
         // ビルド診断は長い複数行を含むため、Content Browserに重なる前景通知へ渡さない。
         workspace.Report(std::unexpected(error), !building);
         status = building ? "Build failed. See Output Log." : error.GetMessageText();
-        if(building && sourceCreation) {
-            sourceCreation->SetBuildState(SourceCreationService::BuildState::Failed);
-        }
     }
     /** \brief 完了を所有Threadで回収する。futureの例外も既存Consoleへ値として通知する */
     void Poll(EditorWorkspace& workspace) {
@@ -64,8 +62,9 @@ struct ProjectDevelopmentJob {
                 }
                 if(result) {
                     status = "Completed. Build and restart after changing Modules.";
-                    if(building && sourceCreation) {
-                        sourceCreation->SetBuildState(SourceCreationService::BuildState::Succeeded);
+                    if (building) {
+                        // 完了と詳細ログを Output Log に残し、編集中のパネルのフォーカスを維持する。
+                        NEXUS_LOG_SUCCESS("ProjectBuild", "Build succeeded. Log: " + ProjectJson::Utf8(log));
                     }
                 } else {
                     ReportFailure(workspace, result.error());
@@ -86,9 +85,6 @@ struct ProjectDevelopmentJob {
     void Start(EditorWorkspace& workspace, std::string action, std::vector<std::wstring> arguments = {}, std::vector<std::wstring> setup = {}) {
         if(future.valid() || workspace.Session().IsPlaying() || workspace.Commands().IsChecked("project.runStandalone") || workspace.IsProjectOperationActive()) return;
         building = action == "Build" || action == "Rebuild" || action == "RebuildScripts";
-        if(building && sourceCreation) {
-            sourceCreation->SetBuildState(SourceCreationService::BuildState::Building);
-        }
         try {
             auto id = CreateUuid();
             if(!id) {
@@ -180,8 +176,13 @@ public:
             ImGui::TextWrapped("%s (%s) %s", item.id.c_str(), item.language == ProjectModuleLanguage::Cpp ? "C++" : "C#", item.path.c_str());
             for(const auto& dependency : item.dependencies) ImGui::TextDisabled("  requires %s", dependency.c_str());
         }
-        ImGui::Separator(); ImGui::TextWrapped("%s", job_->status.c_str());
-        if(!job_->log.empty()) ImGui::TextWrapped("Log: %s", ProjectJson::Utf8(job_->log).c_str());
+        ImGui::Separator();
+        if (!job_->building) {
+            ImGui::TextWrapped("%s", job_->status.c_str());
+            if (!job_->log.empty()) {
+                ImGui::TextWrapped("Log: %s", ProjectJson::Utf8(job_->log).c_str());
+            }
+        }
         const bool disabled = context.session.IsPlaying() || context.commands.IsChecked("project.runStandalone") || workspace_.IsProjectOperationActive(); ImGui::BeginDisabled(disabled);
         int profile = job_->options.profile == ProjectBuildProfile::NativeLivePatch ? 1 : 0;
         if(ImGui::Combo("Build profile", &profile, "Standard\0Native Live++\0")) job_->options.profile = profile ? ProjectBuildProfile::NativeLivePatch : ProjectBuildProfile::Standard;
@@ -261,10 +262,12 @@ void RegisterProjectDevelopmentCommands(EditorWorkspace& workspace, std::shared_
         [job, &workspace] { job->Start(workspace, "Build"); },
         [&workspace] { return workspace.SourceCreation().CanCreate(); }
     });
-    workspace.Commands().Register("project.build", {
+    EditorCommandRegistry::Command build{
         [&workspace] { workspace.Commands().Execute("project.buildGeneratedScript"); },
         [&workspace] { return workspace.Commands().CanExecute("project.buildGeneratedScript"); }
-    });
+    };
+    build.isChecked = [job] { return job->building && job->future.valid(); };
+    workspace.Commands().Register("project.build", std::move(build));
     workspace.Menu().RegisterTool({"Project Modules / Build / Package", "project.development"});
     workspace.AddFramePoller([job, &workspace] { job->Poll(workspace); });
     workspace.Toolbar().RegisterSection({"project.operations", 215, 7, [job](const auto&, const auto&) { if(job->future.valid()) ImGui::TextUnformatted("Project operation..."); }});

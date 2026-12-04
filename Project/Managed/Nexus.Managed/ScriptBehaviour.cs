@@ -11,6 +11,9 @@ public abstract class ScriptBehaviour
     private ulong attachment; //< 自身の関連付け。Entityの主Scriptを誤って有効化しない
     private readonly CancellationTokenSource lifetime = new(); //< 世代終了をworkerへ通知する。OnDestroyで完了を待つ
     private readonly List<IDisposable> resources = []; //< event購読・callback登録等の明示的な解除対象
+    private readonly List<InputSubscription> inputSubscriptions = [];
+    private readonly List<AnimationSubscription> animationSubscriptions = [];
+    private ulong animationRevision;
     private bool stopping; //< cleanupから新たな購読を増やして旧世代をrootさせない
     private readonly int thread = Environment.CurrentManagedThreadId; //< resource登録もlifecycleと同じ所有threadへ限定する
     /// <summary>停止・Reload時にcancelされる。Task / Threadの終了はOnDestroyで確認する。</summary>
@@ -51,6 +54,8 @@ public abstract class ScriptBehaviour
     internal void BeginStop() { stopping = true; lifetime.Cancel(); }
     internal void Unbind()
     {
+        ClearInputSubscriptions();
+        ClearAnimationSubscriptions();
         entity = null; attachment = 0; List<Exception>? failures = null;
         // 一つの解除失敗で残りのdelegate / event参照を残さない。
         for (var index = resources.Count - 1; index >= 0; --index)
@@ -60,8 +65,134 @@ public abstract class ScriptBehaviour
     }
     internal void Create() => OnCreate();
     internal void Enable() => OnEnable();
-    internal void Update(float deltaTime) => OnUpdate(deltaTime);
+    /// <summary>OnEnable で登録すると、有効な更新ごとに一致する入力イベントを通知する。</summary>
+    protected IDisposable BindInputAction(InputActionReference action, InputTriggerEvent events, Action<InputActions> callback)
+    {
+        if (stopping || thread != Environment.CurrentManagedThreadId)
+            throw new InvalidOperationException("Input subscriptions require an active script owner thread.");
+        if (action.Asset.Length == 0 || events == 0 || ((uint)events & ~31u) != 0)
+            throw new ArgumentException("An action asset and valid trigger events are required.");
+        if (callback == null) throw new ArgumentNullException(nameof(callback));
+        var subscription = new InputSubscription(action, events, callback);
+        inputSubscriptions.Add(subscription);
+        return subscription;
+    }
+    /// <summary>この Entity のアニメーション通知を購読する。OnEnable で登録する。</summary>
+    /// <param name="callback">次回のスクリプト更新時に、マーカーの名前を受け取る。</param>
+    /// <returns>購読を個別に解除するハンドル。無効化・破棄・リロード時にも自動解除される。</returns>
+    protected IDisposable BindAnimationNotify(Action<string> callback)
+    {
+        if(stopping || thread != Environment.CurrentManagedThreadId)
+            throw new InvalidOperationException("Animation subscriptions require an active script owner thread.");
+        if(callback == null) throw new ArgumentNullException(nameof(callback));
+        animationSubscriptions.RemoveAll(subscription => subscription.Callback == null);
+        if(animationSubscriptions.Count == 0)
+            animationRevision = BitConverter.ToUInt64(
+                World.ComponentCall(11, Entity.Handle, "SkeletalAnimation", "NotifyRevision"), 0);
+        var subscription = new AnimationSubscription(callback);
+        animationSubscriptions.Add(subscription);
+        return subscription;
+    }
+    private void DispatchAnimationNotifies()
+    {
+        animationSubscriptions.RemoveAll(subscription => subscription.Callback == null);
+        if(animationSubscriptions.Count == 0) return;
+
+        uint offset = 0;
+        ulong revision = 0;
+        List<string>? names = null;
+        do
+        {
+            var response = World.ComponentCall(11, Entity.Handle, "SkeletalAnimation", "Notifies", offset: offset);
+            if(response.Length < 16) throw new InvalidOperationException("Invalid animation notification response.");
+            var pageRevision = BitConverter.ToUInt64(response, 0);
+            if(pageRevision == animationRevision) return;
+            if(offset != 0 && pageRevision != revision)
+                throw new InvalidOperationException("Animation notification snapshot changed during reading.");
+            revision = pageRevision;
+            var next = BitConverter.ToUInt32(response, 8);
+            var count = BitConverter.ToUInt32(response, 12);
+            int cursor = 16;
+            for(uint index = 0; index < count; ++index)
+            {
+                if(response.Length - cursor < 4) throw new InvalidOperationException("Invalid animation notification length.");
+                var size = checked((int)BitConverter.ToUInt32(response, cursor));
+                cursor += 4;
+                if(size == 0 || size > response.Length - cursor)
+                    throw new InvalidOperationException("Invalid animation notification name.");
+                (names ??= []).Add(GameWorld.ComponentEncoding.GetString(response, cursor, size));
+                cursor += size;
+            }
+            if(cursor != response.Length || (next != uint.MaxValue && next <= offset))
+                throw new InvalidOperationException("Invalid animation notification pagination.");
+            offset = next;
+        } while(offset != uint.MaxValue);
+
+        // Callbackによる購読追加・解除で現在の配信が変わらないよう、購読順を固定する。
+        animationRevision = revision;
+        if(names == null) return;
+        var subscriptions = animationSubscriptions.ToArray();
+        foreach(var name in names)
+        {
+            foreach(var subscription in subscriptions)
+            {
+                if(stopping || !Entity.IsAlive) return;
+                subscription.Callback?.Invoke(name);
+            }
+        }
+    }
+    internal void Update(float deltaTime)
+    {
+        inputSubscriptions.RemoveAll(subscription => subscription.Callback == null);
+        if (inputSubscriptions.Count != 0)
+        {
+            // 同じScriptで複数のActionを購読しても一度だけsnapshotを読む。
+            var actions = World.ReadActions();
+            var count = inputSubscriptions.Count;
+            for (var index = 0; index < count && index < inputSubscriptions.Count; ++index)
+            {
+                var subscription = inputSubscriptions[index];
+                if (actions.HasEvent(subscription.Action, subscription.Events))
+                    subscription.Callback?.Invoke(actions);
+            }
+        }
+        if(animationSubscriptions.Count != 0)
+        {
+            DispatchAnimationNotifies();
+            if(stopping || !Entity.IsAlive) return;
+        }
+        OnUpdate(deltaTime);
+    }
     internal void FixedUpdate(float deltaTime) => OnFixedUpdate(deltaTime);
-    internal void Disable() => OnDisable();
+    internal void Disable()
+    {
+        try { OnDisable(); }
+        finally { ClearInputSubscriptions(); ClearAnimationSubscriptions(); }
+    }
     internal void Destroy() => OnDestroy();
+
+    private void ClearInputSubscriptions()
+    {
+        foreach (var subscription in inputSubscriptions)
+            subscription.Dispose();
+        inputSubscriptions.Clear();
+    }
+    private sealed class InputSubscription(InputActionReference action, InputTriggerEvent events, Action<InputActions> callback) : IDisposable
+    {
+        public InputActionReference Action { get; } = action;
+        public InputTriggerEvent Events { get; } = events;
+        public Action<InputActions>? Callback { get; private set; } = callback;
+        public void Dispose() => Callback = null;
+    }
+    private void ClearAnimationSubscriptions()
+    {
+        foreach(var subscription in animationSubscriptions)
+            subscription.Dispose();
+        animationSubscriptions.Clear();
+    }
+    private sealed class AnimationSubscription(Action<string> callback) : IDisposable
+    {
+        public Action<string>? Callback { get; private set; } = callback;
+        public void Dispose() => Callback = null;
+    }
 }

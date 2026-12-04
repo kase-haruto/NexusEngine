@@ -13,6 +13,9 @@
 #include "Graphics/Renderer/RenderScene.h"
 
 namespace NexusEngine {
+    struct GridSettings;
+    /** \brief エディタの各3Dプレビューで共通利用する床とメートル目盛り。 */
+    GridSettings MakeEditorPreviewFloor(bool showLines = true) noexcept;
 
 	/*-----------------------------------------------------------------------------------------
 	 * EditorSession
@@ -60,11 +63,15 @@ namespace NexusEngine {
 		void MarkSaved() noexcept { dirty_ = false; }
 		size_t Generation() const noexcept { return generation_; }
 		[[nodiscard]] Entity		 GetSelectedEntity();
+        /** \brief 現在の編集文書が単独のPrefabかを返す。 */
+        [[nodiscard]] bool IsEditingPrefab() const;
 		[[nodiscard]] LevelDocument* GetLevelDocument() const noexcept { return levelDocument_.get(); }
 		[[nodiscard]] Level*		 GetLevel() noexcept { return levelDocument_ ? levelDocument_->GetLevel() : nullptr; }
 		/** \brief 描画・更新用World。再生中は編集Worldの複製を返す */
 		Level* GetPreviewLevel() noexcept { return IsPlaying() ? playRuntime_.GetLevel() : animationPreview_ ? animationPreview_.get() : GetLevel(); }
         Result<void> BeginAnimationPreview();
+        /** \brief 空のプレビューLevelを構築する。呼出側が専用インスタンスを所有する。 */
+        Result<std::unique_ptr<Level>> CreateInstancePreview(const std::filesystem::path& assets) const;
         void EndAnimationPreview() noexcept;
         bool HasAnimationPreview() const noexcept;
 		Level* GetPlayLevel() noexcept { return playRuntime_.GetLevel(); }
@@ -100,6 +107,7 @@ namespace NexusEngine {
 		void TogglePause() noexcept { playRuntime_.TogglePause(); }
 		bool IsPlaying() const noexcept { return playRuntime_.IsRunning(); }
 		bool IsPaused() const noexcept { return playRuntime_.IsPaused(); }
+        [[nodiscard]] Result<void> RefreshScriptProperties();
         bool IsCSharpSuspended() const noexcept { return playRuntime_.IsCSharpSuspended(); }
         /** \brief RuntimeからManaged Reload結果の値だけを取得する */
         ManagedReloadState CSharpReloadState() const noexcept { return playRuntime_.CSharpReloadState(); }

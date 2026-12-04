@@ -55,6 +55,8 @@ Phase 1の共通Project基盤に続き、[Phase 2：Game API / Native Module](Pr
 [Phase 7：Hybrid C++ / C#](Project/Docs/HybridGameplayREADME.md)では同一WorldでNativeとManagedを併用し、明示的なPublic APIと値Eventを接続しました。
 上記の各Phase文書には当時の静的確認記録が含まれます。最新の実行済み範囲と未確認項目は実行検証記録を参照してください。
 
+入力アセットの作成、Mapping Contextの優先順位、C++／C# API、旧InputMapの変換と移行は[Enhanced Input](Project/Docs/EnhancedInput.md)を参照してください。
+
 ## ブランチ作成規則
 
 ブランチ名は、変更内容を表す接頭辞と作業内容を組み合わせて作成します。

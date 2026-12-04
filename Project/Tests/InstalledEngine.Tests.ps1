@@ -8,11 +8,11 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $workspace = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $tool = Join-Path $workspace "Generated/Modules/x64/$Configuration/NexusProjectTool/NexusProjectTool.exe"
-$root = Join-Path $workspace ('Generated/InstalledValidation/Tests/' + [guid]::NewGuid().ToString())
+$root = Join-Path $workspace ('Generated/IV/' + [guid]::NewGuid().ToString('N').Substring(0,12))
 [IO.Directory]::CreateDirectory($root) | Out-Null
 $sourceFile = [IO.Path]::GetFullPath($EngineManifest)
 $sourceRoot = [IO.Path]::GetDirectoryName($sourceFile)
-$clone = Join-Path $root 'Installed Clone'
+$clone = Join-Path $root 'Clone'
 # 破損検証は専用コピーだけで行い、登録済みの安定版は一切変更しない。
 foreach($entry in Get-ChildItem -LiteralPath $sourceRoot -Recurse -Force) {
     if($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Installed test source contains a link.' }

@@ -35,6 +35,9 @@
 #include "Editor/Gui/Properties/MaterialPage.h"
 #include "Editor/Gui/Properties/MaterialSlots.h"
 #include "Runtime/Level/LevelSerializer.h"
+#include "Runtime/Scene/Components/PrefabInstanceComponent.h"
+#include "Platform/FileSystem/AssetIdentity.h"
+#include "Platform/FileSystem/AtomicFile.h"
 #include "Editor/ImGui/ImGuiStyle.h"
 #include "ThirdParty/imgui/imgui_internal.h"
 #include "Runtime/Scene/Components/HierarchyComponent.h"
@@ -60,6 +63,102 @@ struct Fixture {
     EditorDocumentService documents{session, properties};
     Fixture() { assert(session.Create()); RegisterSceneTypes(types); properties.Reset(session.GetLevel()); }
 };
+void PrefabEditorTransactions() {
+    Fixture fixture;
+    const auto uuid = CreateUuid();
+    assert(uuid);
+    const auto project = std::filesystem::temp_directory_path() / ("NexusPrefabEditor-" + *uuid);
+    const auto assets = project / "Assets";
+    std::filesystem::create_directories(assets);
+    assert(fixture.session.SetResourceRoot(project));
+    assert(fixture.edits.Create("Entity", "Root"));
+    const auto root = fixture.session.GetSelection();
+    assert(fixture.edits.Create("Entity", "Child"));
+    const auto child = fixture.session.GetSelection();
+    assert(fixture.edits.Reparent(child, root));
+    assert(fixture.edits.CreatePrefab(assets, assets, root));
+    const auto file = assets / "Prefab1.nxprefab";
+    const std::array ids{ReadAssetIdentity(assets, file)};
+    assert(!ids.front().empty());
+    auto* level = fixture.session.GetLevel();
+    assert(level->FindEntity(root).HasComponent<PrefabInstanceComponent>());
+    assert(fixture.properties.Undo());
+    assert(!level->FindEntity(root).HasComponent<PrefabInstanceComponent>());
+    assert(fixture.properties.Redo());
+    assert(fixture.edits.PlacePrefabs(ids));
+    assert(level->GetScene()->GetEntityCount() == 4);
+    assert(fixture.properties.Undo());
+    assert(level->GetScene()->GetEntityCount() == 2);
+    assert(fixture.properties.Redo());
+    const auto placed = fixture.session.GetSelection();
+    assert(fixture.edits.UnpackPrefab(placed));
+    assert(!level->FindEntity(placed).HasComponent<PrefabInstanceComponent>());
+    assert(fixture.properties.Undo());
+    assert(level->FindEntity(placed).HasComponent<PrefabInstanceComponent>());
+
+    assert(fixture.documents.Save(project / "Main.level"));
+    fixture.documents.Request(EditorDocumentService::Action::Open, file);
+    assert(fixture.session.IsEditingPrefab() && !fixture.session.StartPlay());
+    assert(fixture.session.GetLevel()->GetScene()->GetEntityCount() == 2);
+    assert(fixture.edits.Create("Entity", "New Root"));
+    assert(!fixture.documents.Save());
+    assert(fixture.properties.Undo());
+    assert(fixture.documents.Save());
+    fixture.documents.Request(EditorDocumentService::Action::Open, project / "Main.level");
+    assert(!fixture.session.IsEditingPrefab());
+    assert(fixture.session.GetLevel()->GetScene()->GetEntityCount() == 4);
+    std::filesystem::remove_all(project);
+}
+
+void RuntimePropertyEditing() {
+    Fixture fixture;
+    assert(fixture.edits.Create("Sky"));
+    const auto id = fixture.session.GetSelection();
+    const PropertyHandle name{id, "Name", "name"};
+    const PropertyHandle intensity{id, "SkyRenderer", "intensity"};
+    const auto original = fixture.properties.Read(name);
+    fixture.properties.MarkSaved();
+    assert(fixture.session.StartPlay());
+    auto* level = fixture.session.GetPlayLevel();
+    PropertyEditService runtime(fixture.types);
+    runtime.BindRuntime(level, fixture.properties, true);
+    assert(runtime.Preview(name, std::string("First")));
+    assert(runtime.Preview(name, std::string("Second")));
+    assert(runtime.RuntimeChanges().size() == 1);
+    assert(fixture.properties.Read(name) == original);
+    assert(!fixture.properties.IsDirty());
+
+    fixture.session.TogglePause();
+    assert(fixture.session.IsPaused());
+    assert(runtime.Preview(intensity, 0.75f));
+    // 通常のゲーム更新が同じ値を上書きしても、採用されるのは最後のユーザー入力だけ。
+    level->FindEntity(id).GetComponent<SkyRendererComponent>()->intensity = 0.25f;
+    assert(!runtime.Preview(intensity, -1.0f));
+    assert(runtime.RuntimeChanges().size() == 2);
+    assert(runtime.ResetRuntimeChange(name));
+    assert(runtime.RuntimeChanges().size() == 1);
+    assert(runtime.Preview(name, std::string("Final")));
+    const auto spawned = level->CreateEntity("Spawned during Play");
+    const PropertyHandle spawnedName{Id(spawned), "Name", "name"};
+    assert(runtime.Preview(spawnedName, std::string("Runtime only")));
+    const auto* transient = runtime.FindRuntimeChange(spawnedName);
+    assert(transient && runtime.RuntimeApplyBlock(*transient));
+    assert(runtime.ApplyRuntimeChanges());
+    fixture.session.StopPlay();
+    runtime.ClearRuntimeChanges();
+
+    assert(!fixture.session.GetLevel()->FindEntity(spawnedName.entity).IsAlive());
+    assert(fixture.properties.IsDirty());
+    assert(fixture.properties.Read(name) == std::optional<PropertyValue>{std::string("Final")});
+    assert(fixture.properties.Read(intensity) == std::optional<PropertyValue>{0.75f});
+    assert(fixture.properties.Undo());
+    assert(fixture.properties.Read(name) == original);
+    assert(fixture.properties.Read(intensity) == std::optional<PropertyValue>{1.0f});
+    assert(!fixture.properties.IsDirty());
+    assert(fixture.properties.Redo());
+    assert(fixture.properties.Read(intensity) == std::optional<PropertyValue>{0.75f});
+    std::cout << "PASS: Play and Pause property isolation, reset, last accepted value and grouped Undo/Redo.\n";
+}
 void SkyEntityEditing() {
     Fixture f;
     assert(f.edits.Create("Sky"));
@@ -1363,6 +1462,7 @@ void ExecutionModeRouting() {
     std::cout << "PASS: one Run/Stop command pair routes by menu mode, blocks mode changes while active, preserves F5/Shift+F5 and restores selection.\n";
 }
 void RunGameRuntimeTests();
+void RunPhysicsSystemTests();
 void RunReflectedComponentTests();
 namespace NexusEngine::Tests { void RunAnimationStudioTests(); void RunNodeEditorTests(); void RunCurveDocumentTests(); }
 #include "ContentBrowserTests.inl"
@@ -1370,10 +1470,26 @@ namespace NexusEngine::Tests { void RunAnimationStudioTests(); void RunNodeEdito
 #include "PropertyWidgetTests.inl"
 #include "ViewportInteractionTests.inl"
 namespace NexusEngine::Tests { void RunContentBrowserExtendedTests(); }
+void RunPrefabWorldCommandTest();
 int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    if(argc == 2 && std::string_view(argv[1]) == "--prefab") {
+        PrefabEditorTransactions();
+        RunPrefabWorldCommandTest();
+        return 0;
+    }
+    if(argc == 2 && std::string_view(argv[1]) == "--runtime-details") {
+        RuntimePropertyEditing();
+        return 0;
+    }
+    if(argc == 2 && std::string_view(argv[1]) == "--physics") {
+        RunPhysicsSystemTests();
+        CollisionSettingsEditingTests();
+        std::cout << "PASS: Physics system and collision settings.\n";
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--viewport-interactions") {
         ViewportPickingAndValidation();
         ViewportInteractionTests();
@@ -1418,6 +1534,7 @@ int main(int argc, char** argv) {
     EditorToolbarSettingsTests();
     AxisWidgetInteraction();
     ComponentAndAssetEditing();
+    RuntimePropertyEditing();
     SkyEntityEditing(); AnimationPlayerEditing();
     FixedAtmosphereEditing();
     FogComponentEditing();

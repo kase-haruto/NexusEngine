@@ -4,6 +4,9 @@
 
 namespace NexusEngine {
 class EditorSession;
+class Level;
+class Entity;
+struct InputFrame;
 class SelectionService;
 class PropertyEditService;
 class TypeRegistry;
@@ -17,6 +20,7 @@ class CollisionLayerEditor;
 class CurveEditDocument;
 class ContentBrowserServices;
 class SourceCreationService;
+class ViewportSession;
 struct EditorContext {
     EditorSession& session; //< 既存編集documentの非所有参照
     SelectionService& selection; //< 全Panel共通の選択
@@ -34,6 +38,13 @@ struct EditorContext {
     ContentBrowserServices *browser = nullptr; //< Asset選択・文書保存・依存情報の共有窓口
     SourceCreationService* sourceCreation = nullptr;
     std::string_view propertyFilter; //< Inspector内だけの表示filter。RuntimeのMetadataは変更しない
+    const InputFrame* editorInput = nullptr; //< パネル描画中だけ有効な、Windowから採取した入力。
+    const ViewportSession* viewport = nullptr; //< 描画済みプレビュー画像の借用窓口
+    PropertyEditService& DetailsProperties() const;
+    Level* DetailsLevel() const;
+    Entity DetailsEntity() const;
+    bool studioPreviewActive = false; //< 二次ビューポートの表示はStudioを優先する
+    PropertyEditService* runtimeProperties = nullptr; //< DetailsだけがPlay用Worldへ書き込む
 };
 /*-----------------------------------------------------------------------------------------
  * IEditorPanel

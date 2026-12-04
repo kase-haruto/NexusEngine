@@ -16,13 +16,19 @@ bool SkeletalAnimationComponent::IsValid() const {
         std::isfinite(blendElapsed) && blendElapsed >= 0 && blendElapsed <= 1e12f &&
         std::isfinite(transitionElapsed) && transitionElapsed >= 0 && transitionElapsed <= 1e12f;
 }
+bool SkeletalAnimationComponent::IsPaused() const noexcept {
+    return paused && !playing;
+}
 void SkeletalAnimationComponent::Play() {
+    paused = false;
     playing = true;
 }
 void SkeletalAnimationComponent::Pause() {
+    paused = paused || playing;
     playing = false;
 }
 void SkeletalAnimationComponent::Stop() {
+    paused = false;
     playing = false;
     elapsed = blendElapsed = transitionElapsed = 0;
     transitioning = false;
@@ -36,6 +42,80 @@ void SkeletalAnimationComponent::Stop() {
         layer.elapsed = 0;
         layer.clock.Stop();
     }
+}
+void SkeletalAnimationComponent::Resume() {
+    Play();
+}
+void SkeletalAnimationComponent::Restart() {
+    Stop();
+    Play();
+}
+void SkeletalAnimationComponent::PlayClip(const std::string& asset) {
+    if(asset.empty()) {
+        return;
+    }
+    // Controller のアセット参照と個体パラメータは復帰時にも使用する。
+    blendClipAsset.clear();
+    blendWeight = 0;
+    clipAsset = asset;
+    activeClip.clear();
+    directPlayback = true;
+    Restart();
+}
+void SkeletalAnimationComponent::CrossFadeClip(const std::string& asset, float seconds, float speed, bool shouldLoop) {
+    if(asset.empty() || !std::isfinite(seconds) || seconds < 0 || !std::isfinite(speed) || std::abs(speed) > 1e6f) {
+        return;
+    }
+    if(clipAsset.empty() && samples.empty()) {
+        playbackSpeed = speed;
+        loop = shouldLoop;
+        PlayClip(asset);
+        return;
+    }
+    // Controller の最終評価姿勢を遷移中の入力として保持する。
+    const bool leavingController = !directPlayback && !controllerAsset.empty();
+    if(leavingController && !samples.empty()) {
+        clipAsset = samples.front().asset;
+    }
+    CrossFade(asset, seconds, speed, shouldLoop);
+    if(leavingController) {
+        frozenSource = samples;
+    }
+    directPlayback = true;
+}
+Result<void> SkeletalAnimationComponent::PlayState(const AnimatorDocument& document, const std::string& name) {
+    if(controllerAsset.empty()) {
+        return std::unexpected(Error(ErrorCategory::Scene, 397, "No animation controller assigned."));
+    }
+    auto selected = controller.PlayState(document, name);
+    if(!selected) {
+        return selected;
+    }
+    // 評価器に現在の割り当てを伝え、次の更新でEntryに戻されないようにする。
+    directPlayback = false;
+    activeController = controllerAsset;
+    elapsed = 0;
+    transitioning = false;
+    blendClipAsset.clear();
+    frozenSource.clear();
+    blendWeight = 0;
+    Play();
+    return {};
+}
+void SkeletalAnimationComponent::UseController() {
+    directPlayback = false;
+    Restart();
+}
+Result<void> SkeletalAnimationComponent::SeekNormalized(float position, float duration) {
+    if((!directPlayback && !controllerAsset.empty()) || timelineDriven || !speedCurveAsset.empty() || transitioning || !blendClipAsset.empty()) {
+        return std::unexpected(Error(ErrorCategory::Scene, 397, "Normalized seek requires a constant-speed direct clip."));
+    }
+    const auto normalized = NormalizedAnimationElapsed(position, duration, playbackSpeed);
+    if(!normalized) {
+        return std::unexpected(normalized.error());
+    }
+    Seek(*normalized);
+    return {};
 }
 void SkeletalAnimationComponent::Seek(float seconds) {
     if(!std::isfinite(seconds) || seconds < 0 || seconds > 1e12f) {
@@ -75,6 +155,6 @@ void SkeletalAnimationComponent::CrossFade(const std::string& target, float seco
     crossfadeDuration = seconds;
     blendWeight = seconds == 0 ? 1.0f : 0.0f;
     transitioning = true;
-    playing = true;
+    Play();
 }
 }

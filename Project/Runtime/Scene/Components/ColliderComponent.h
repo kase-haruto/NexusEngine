@@ -1,7 +1,7 @@
 #pragma once
 #include "RigidBodyComponent.h"
 #include <string>
-NEXUS_REFLECT_COMPONENT(ColliderComponent, "Collider", "component.collider", enabled, meshAsset, shape, halfExtent, radius, halfHeight, friction, restitution, sensor, collisionLayer, collisionMask)
+NEXUS_REFLECT_COMPONENT(ColliderComponent, "Collider", "component.collider", enabled, meshAsset, shape, halfExtent, radius, halfHeight, friction, restitution, sensor, collisionLayer, collisionMask, center, localRotation)
 NEXUS_COMPONENT_EDITOR(ColliderComponent, "Physics", "componentBrowser.description.collider", "component.Physics")
 namespace NexusEngine {
 /*-----------------------------------------------------------------------------------------
@@ -11,6 +11,8 @@ namespace NexusEngine {
  * - Jolt Shape pointerは保存しない。旧RigidBodyの形状fieldは既存データのfallbackとして残す
  *---------------------------------------------------------------------------------------*/
 struct ColliderComponent {
+    std::array<float, 3> center{}; //< Entityローカルの形状中心（m）
+    std::array<float, 3> localRotation{}; //< 形状のローカルEuler回転（度）
     bool enabled=true; //< falseなら同じEntityのphysics bodyを解除する
     std::string meshAsset; //< 既存ModelAssetLibraryの参照。空のMesh/Convexは編集中の未設定状態
     int shape=0; //< 0=Box、1=Sphere、2=Capsule、3=Triangle Mesh、4=Convex Hull
@@ -31,6 +33,13 @@ struct ColliderComponent {
         // 形状を先に選び、後からAssetを割り当てる編集を許可する。実行時の未設定検出はPhysicsWorldが行う。
         if(shape < 0 || shape > 4 || meshAsset.size() > 4096) {
             return false;
+        }
+        for(const auto* vector : {&center, &localRotation}) {
+            for(float axis : *vector) {
+                if(!std::isfinite(axis) || std::abs(axis) > 100000) {
+                    return false;
+                }
+            }
         }
         for(unsigned char value:meshAsset) if(value<32) return false;
         RigidBodyComponent value; ApplyTo(value); if(shape>=3) value.shape=0;

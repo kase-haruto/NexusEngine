@@ -2,7 +2,11 @@
 #include "Runtime/Level/Level.h"
 #include "Runtime/Reflection/TypeRegistry.h"
 #include "Runtime/Scene/Components/GameComponentData.h"
+#include "Runtime/Scene/Components/KeyframeAnimationComponent.h"
+#include "Runtime/Scene/Components/SkeletalAnimationComponent.h"
+#include "Runtime/Scene/Components/TimelinePlayerComponent.h"
 #include <Windows.h>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -19,7 +23,7 @@ bool ValidText(std::string_view text, bool value = false) {
     return text.empty() || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0) > 0;
 }
 /** \brief 未使用fieldも検査し、別kindを同じbyte配置で解釈する曖昧な入力を拒否する */
-bool ValidValue(const NexusComponentValueV1& value, std::string_view text) {
+bool ValidValue(const NexusComponentValueV1& value, std::string_view text, bool animationBlend = false) {
     if(value.reserved || value.stringLength != text.size()) return false;
     uint32_t numbers = 0;
     switch(value.kind) {
@@ -32,7 +36,8 @@ bool ValidValue(const NexusComponentValueV1& value, std::string_view text) {
         case NEXUS_COMPONENT_STRING: if(!ValidText(text, true)) return false; break;
         default: return false;
     }
-    if(value.kind != NEXUS_COMPONENT_STRING && !text.empty()) return false;
+    if(value.kind != NEXUS_COMPONENT_STRING && !text.empty() &&
+        !(animationBlend && value.kind == NEXUS_COMPONENT_FLOAT && ValidText(text))) return false;
     if(value.kind != NEXUS_COMPONENT_BOOL && value.kind != NEXUS_COMPONENT_INT && value.kind != NEXUS_COMPONENT_ENUM && value.integer) return false;
     for(uint32_t index = 0; index < 4; ++index)
         if(!std::isfinite(value.number[index]) || (index >= numbers && value.number[index] != 0)) return false;
@@ -46,6 +51,9 @@ uint32_t Kind(PropertyKind kind) {
         case PropertyKind::Float: return NEXUS_COMPONENT_FLOAT;
         case PropertyKind::EntityReference:
     case PropertyKind::ComponentReference:
+    case PropertyKind::InputActionReference:
+    case PropertyKind::PrefabReference:
+    case PropertyKind::InputMappingContextReference:
     case PropertyKind::String: case PropertyKind::MeshAsset: case PropertyKind::TextureAsset: return NEXUS_COMPONENT_STRING;
         case PropertyKind::Vector2: return NEXUS_COMPONENT_VECTOR2;
         case PropertyKind::Vector3: return NEXUS_COMPONENT_VECTOR3;
@@ -142,6 +150,261 @@ NexusGameStatus InvokeGameTransformBatch(Level& level, uint64_t world, NexusEnti
         return NEXUS_GAME_OK;
     } catch(...) { *length = 0; return NEXUS_GAME_FAILED; }
 }
+/** 読み取り時も共有 Controller 定義で型を検査し、個体の上書き値を優先する。 */
+template<class Component>
+static NexusGameStatus ReadAnimation(Level& level, Component* component, std::string_view operation,
+    uint8_t* response, uint32_t capacity, uint32_t* length) {
+    if(!component) {
+        return NEXUS_GAME_INVALID_HANDLE;
+    }
+    const auto separator = operation.find(':');
+    if(separator != std::string_view::npos) {
+        const auto type = operation.substr(0, separator);
+        const std::string name(operation.substr(separator + 1));
+        const auto definition = level.Animations().Controller(component->controllerAsset);
+        if(!definition || !component->controller.SetParameters(component->controllerParameters)) {
+            return NEXUS_GAME_INVALID_ARGUMENT;
+        }
+        const auto result = component->controller.GetParameter(**definition, name, type);
+        if(!result) {
+            return NEXUS_GAME_INVALID_ARGUMENT;
+        }
+        return Copy(&*result, sizeof(float), response, capacity, length);
+    }
+    const bool controlled = !component->directPlayback && component->runtimeDriven;
+    if(operation == "CurrentState" || operation == "NextState") {
+        if(!controlled) {
+            return NEXUS_GAME_OK;
+        }
+        const auto& name = operation == "CurrentState" ? component->controller.State() : component->controller.NextState();
+        if(name.empty()) {
+            return NEXUS_GAME_OK;
+        }
+        return Copy(name.data(), static_cast<uint32_t>(name.size()), response, capacity, length);
+    }
+    if(operation == "IsFinished") {
+        const uint32_t finished = !controlled && component->playback.IsCompleted() ? 1u : 0u;
+        return Copy(&finished, sizeof(finished), response, capacity, length);
+    }
+    if(operation == "IsPaused") {
+        const uint32_t paused = component->IsPaused() ? 1u : 0u;
+        return Copy(&paused, sizeof(paused), response, capacity, length);
+    }
+    if(operation == "CurrentTime") {
+        const float time = controlled ? static_cast<float>(component->controller.Elapsed()) :
+            static_cast<float>(component->playback.Time());
+        return Copy(&time, sizeof(time), response, capacity, length);
+    }
+    if(operation == "BlendWeight" || operation == "IsTransitioning") {
+        float weight = controlled ? component->controller.BlendWeight() : 0.0f;
+        bool transitioning = controlled && !component->controller.NextState().empty();
+        if constexpr (std::is_same_v<Component, SkeletalAnimationComponent>) {
+            if(!controlled) {
+                weight = component->blendWeight;
+                transitioning = component->transitioning;
+            }
+        }
+        if(operation == "BlendWeight") {
+            return Copy(&weight, sizeof(weight), response, capacity, length);
+        }
+        const uint32_t active = transitioning ? 1u : 0u;
+        return Copy(&active, sizeof(active), response, capacity, length);
+    }
+    if(operation == "CurrentClip" || operation == "Duration" || operation == "NormalizedTime") {
+        // Controllerの複数入力からは最も重みの大きい入力を読み取る。
+        const std::string* asset = controlled ? nullptr : &component->clipAsset;
+        float sampleTime = static_cast<float>(component->playback.Time());
+        float weight = 0.0f;
+        if(controlled) {
+            for(const auto& sample : component->controller.Samples()) {
+                if(sample.weight > weight) {
+                    weight = sample.weight;
+                    asset = &sample.asset;
+                    sampleTime = sample.time;
+                }
+            }
+        }
+        if(operation == "CurrentClip") {
+            if(!asset || asset->empty()) {
+                return NEXUS_GAME_OK;
+            }
+            return Copy(asset->data(), static_cast<uint32_t>(asset->size()), response, capacity, length);
+        }
+        float duration = 0.0f;
+        if(asset && !asset->empty()) {
+            if(const auto clip = level.Animations().PlaybackClip(*asset)) {
+                duration = (*clip)->duration;
+            }
+        }
+        const float result = operation == "Duration" ? duration :
+            duration > 0.0f ? std::clamp(sampleTime / duration, 0.0f, 1.0f) : 0.0f;
+        return Copy(&result, sizeof(result), response, capacity, length);
+    }
+    return NEXUS_GAME_INVALID_ARGUMENT;
+}
+/** 一つの評価結果をEntity別にページングする。複数Scriptからの読み取りで消費しない。 */
+static NexusGameStatus ReadAnimationNotifies(const AnimationRuntime& animation, Entity entity, uint32_t offset,
+    uint8_t* response, uint32_t capacity, uint32_t* length) {
+    struct Header {
+        uint64_t revision;
+        uint32_t next;
+        uint32_t count;
+    };
+    static_assert(sizeof(Header) == 16);
+    const auto& events = animation.Events();
+    if(offset > events.size() || capacity < sizeof(Header)) {
+        return NEXUS_GAME_INVALID_ARGUMENT;
+    }
+    Header header{animation.EventRevision(), UINT32_MAX, 0};
+    uint32_t cursor = sizeof(Header);
+    for(auto index = offset; index < events.size(); ++index) {
+        const auto& event = events[index];
+        if(event.entity != entity) {
+            continue;
+        }
+        if(sizeof(uint32_t) + event.name.size() > capacity - sizeof(Header)) {
+            return NEXUS_GAME_BUFFER_TOO_SMALL;
+        }
+        const auto size = static_cast<uint32_t>(event.name.size());
+        if(sizeof(size) + size > capacity - cursor) {
+            header.next = index;
+            break;
+        }
+        std::memcpy(response + cursor, &size, sizeof(size));
+        cursor += sizeof(size);
+        std::memcpy(response + cursor, event.name.data(), size);
+        cursor += size;
+        ++header.count;
+    }
+    std::memcpy(response, &header, sizeof(header));
+    *length = cursor;
+    return NEXUS_GAME_OK;
+}
+/** Timelineの照会はRuntimeで使う共有定義を参照する。 */
+static NexusGameStatus ReadTimelinePlayer(Level& level, const TimelinePlayerComponent* component,
+    std::string_view operation, uint8_t* response, uint32_t capacity, uint32_t* length) {
+    if(!component) {
+        return NEXUS_GAME_INVALID_HANDLE;
+    }
+    const auto timeline = level.Animations().Timeline(component->timelineAsset);
+    if(operation == "Duration") {
+        const float duration = timeline ? (*timeline)->duration : 0.0f;
+        return Copy(&duration, sizeof(duration), response, capacity, length);
+    }
+    if(operation == "IsFinished") {
+        const uint32_t finished = timeline && component->IsFinished((*timeline)->duration, (*timeline)->loop) ? 1u : 0u;
+        return Copy(&finished, sizeof(finished), response, capacity, length);
+    }
+    return NEXUS_GAME_INVALID_ARGUMENT;
+}
+/** Timelineの再生要求を既存コンポーネントに適用する。 */
+static NexusGameStatus ControlTimelinePlayer(TimelinePlayerComponent* component, std::string_view operation,
+    const NexusComponentValueV1& value) {
+    if(!component) {
+        return NEXUS_GAME_INVALID_HANDLE;
+    }
+    if(operation == "SetTime" && value.kind == NEXUS_COMPONENT_FLOAT) {
+        return component->Seek(value.number[0]) ? NEXUS_GAME_OK : NEXUS_GAME_INVALID_ARGUMENT;
+    }
+    if(value.kind != NEXUS_COMPONENT_BOOL || value.integer != 1) {
+        return NEXUS_GAME_INVALID_ARGUMENT;
+    }
+    if(operation == "Play" || operation == "Resume") {
+        component->Play();
+    } else if(operation == "Pause") {
+        component->Pause();
+    } else if(operation == "Stop") {
+        component->Stop();
+    } else if(operation == "Restart") {
+        component->Restart();
+    } else {
+        return NEXUS_GAME_INVALID_ARGUMENT;
+    }
+    return NEXUS_GAME_OK;
+}
+/** 世代検証済みの Entity から取得した個体へ、ランタイムと同じ再生操作を適用する。 */
+template<class Component>
+static NexusGameStatus ControlAnimation(Level& level, Component* component, std::string_view operation,
+    const NexusComponentValueV1& value, std::string_view text) {
+    if(!component) {
+        return NEXUS_GAME_INVALID_HANDLE;
+    }
+    const auto separator = operation.find(':');
+    if(separator != std::string_view::npos) {
+        const auto type = operation.substr(0, separator);
+        const std::string name(operation.substr(separator + 1));
+        const auto definition = level.Animations().Controller(component->controllerAsset);
+        if(!definition || !component->controller.SetParameters(component->controllerParameters)) {
+            return NEXUS_GAME_INVALID_ARGUMENT;
+        }
+        float input = 0;
+        if(type == "Float" && value.kind == NEXUS_COMPONENT_FLOAT) {
+            input = value.number[0];
+        } else if((type == "Bool" || type == "Trigger") && value.kind == NEXUS_COMPONENT_BOOL) {
+            input = static_cast<float>(value.integer);
+        } else if(type == "Int" && value.kind == NEXUS_COMPONENT_INT) {
+            input = static_cast<float>(value.integer);
+        } else {
+            return NEXUS_GAME_INVALID_ARGUMENT;
+        }
+        if(!component->controller.SetParameter(**definition, name, type, input)) {
+            return NEXUS_GAME_INVALID_ARGUMENT;
+        }
+        component->controllerParameters = component->controller.Parameters();
+        return NEXUS_GAME_OK;
+    }
+    if(operation == "PlayClip" && value.kind == NEXUS_COMPONENT_STRING && !text.empty()) {
+        component->PlayClip(std::string(text));
+        return NEXUS_GAME_OK;
+    }
+    if(operation == "PlayState" && value.kind == NEXUS_COMPONENT_STRING && !text.empty()) {
+        const auto definition = level.Animations().Controller(component->controllerAsset);
+        if(!definition || !component->PlayState(**definition, std::string(text))) {
+            return NEXUS_GAME_INVALID_ARGUMENT;
+        }
+        return NEXUS_GAME_OK;
+    }
+    if constexpr (std::is_same_v<Component, SkeletalAnimationComponent>) {
+        if(operation == "CrossFadeClip" && value.kind == NEXUS_COMPONENT_FLOAT &&
+            !text.empty() && value.number[0] >= 0.0f && value.number[0] <= 1e12f) {
+            const std::string asset(text);
+            const auto clip = level.Animations().PlaybackClip(asset);
+            if(!clip || EffectiveAnimationClipKind(**clip) != AnimationClipKind::Skeletal) {
+                return NEXUS_GAME_INVALID_ARGUMENT;
+            }
+            component->CrossFadeClip(asset, value.number[0], component->playbackSpeed, component->loop);
+            return NEXUS_GAME_OK;
+        }
+    }
+    if(operation == "SetTime" && value.kind == NEXUS_COMPONENT_FLOAT && value.number[0] >= 0 && value.number[0] <= 1e12f) {
+        component->Seek(value.number[0]);
+        return NEXUS_GAME_OK;
+    }
+    if(operation == "SetNormalizedTime" && value.kind == NEXUS_COMPONENT_FLOAT) {
+        const auto clip = level.Animations().PlaybackClip(component->clipAsset);
+        if(!clip || !component->SeekNormalized(value.number[0], (*clip)->duration)) {
+            return NEXUS_GAME_INVALID_ARGUMENT;
+        }
+        return NEXUS_GAME_OK;
+    }
+    if(value.kind != NEXUS_COMPONENT_BOOL || value.integer != 1) {
+        return NEXUS_GAME_INVALID_ARGUMENT;
+    }
+    if(operation == "Play" || operation == "Resume") {
+        component->Resume();
+    } else if(operation == "Pause") {
+        component->Pause();
+    } else if(operation == "Stop") {
+        component->Stop();
+    } else if(operation == "Restart") {
+        component->Restart();
+    } else if(operation == "UseController") {
+        component->UseController();
+    } else {
+        return NEXUS_GAME_INVALID_ARGUMENT;
+    }
+    return NEXUS_GAME_OK;
+}
 NexusGameStatus InvokeGameComponent(Level& level, const TypeRegistry& types, uint64_t world, NexusEntityHandle target,
     NexusGameBytes request, uint8_t* response, uint32_t capacity, uint32_t* length) noexcept {
     if(!length) return NEXUS_GAME_INVALID_ARGUMENT;
@@ -163,13 +426,18 @@ NexusGameStatus InvokeGameComponent(Level& level, const TypeRegistry& types, uin
         const auto* type = types.Find(typeId);
         if(!type || !type->contains) return NEXUS_GAME_INVALID_HANDLE;
         const bool attached = header.operation == NEXUS_COMPONENT_READ_ATTACHED || header.operation == NEXUS_COMPONENT_WRITE_ATTACHED;
-        const bool write = header.operation == NEXUS_COMPONENT_WRITE || header.operation == NEXUS_COMPONENT_WRITE_ATTACHED;
-        const bool property = attached || header.operation == NEXUS_COMPONENT_READ || header.operation == NEXUS_COMPONENT_WRITE;
+        const bool controlAnimation = header.operation == NEXUS_COMPONENT_ANIMATION_CONTROL;
+        const bool readAnimation = header.operation == NEXUS_COMPONENT_ANIMATION_READ;
+        const bool write = controlAnimation || header.operation == NEXUS_COMPONENT_WRITE || header.operation == NEXUS_COMPONENT_WRITE_ATTACHED;
+        const bool property = readAnimation || controlAnimation || attached || header.operation == NEXUS_COMPONENT_READ || header.operation == NEXUS_COMPONENT_WRITE;
         if(property != !propertyId.empty()) return NEXUS_GAME_INVALID_ARGUMENT;
         if(!write) {
             const NexusComponentValueV1 empty{};
             if(std::memcmp(&header.value, &empty, sizeof(empty))) return NEXUS_GAME_INVALID_ARGUMENT;
-        } else if(!ValidValue(header.value, text)) return NEXUS_GAME_INVALID_ARGUMENT;
+        } else if(!ValidValue(header.value, text, controlAnimation &&
+            typeId == "SkeletalAnimation" && propertyId == "CrossFadeClip")) {
+            return NEXUS_GAME_INVALID_ARGUMENT;
+        }
         if(header.operation == NEXUS_COMPONENT_QUERY) {
             if(target.world || target.index || target.generation || !header.limit || header.limit > 255 || header.offset == UINT32_MAX) return NEXUS_GAME_INVALID_ARGUMENT;
             std::vector<NexusEntityHandle> entities; entities.reserve(header.limit);
@@ -186,9 +454,43 @@ NexusGameStatus InvokeGameComponent(Level& level, const TypeRegistry& types, uin
             if(!entities.empty()) std::memcpy(response + sizeof(page), entities.data(), entities.size() * sizeof(NexusEntityHandle));
             return NEXUS_GAME_OK;
         }
-        if((!attached && (header.offset || header.limit)) || target.world != world) return NEXUS_GAME_INVALID_ARGUMENT;
+        const bool readNotifies = readAnimation && typeId == "SkeletalAnimation" && propertyId == "Notifies";
+        if((!attached && (header.limit || (header.offset && !readNotifies))) || target.world != world) {
+            return NEXUS_GAME_INVALID_ARGUMENT;
+        }
         auto entity = level.GetScene()->GetEntity({target.index, target.generation});
         if(!entity.IsAlive()) return NEXUS_GAME_INVALID_HANDLE;
+        if(readNotifies) {
+            return ReadAnimationNotifies(level.Animations(), entity, header.offset, response, capacity, length);
+        }
+        if(readAnimation && typeId == "SkeletalAnimation" && propertyId == "NotifyRevision") {
+            const auto revision = level.Animations().EventRevision();
+            return Copy(&revision, sizeof(revision), response, capacity, length);
+        }
+        if(readAnimation) {
+            if(typeId == "TimelinePlayer") {
+                return ReadTimelinePlayer(level, entity.GetComponent<TimelinePlayerComponent>(), propertyId, response, capacity, length);
+            }
+            if(typeId == "SkeletalAnimation") {
+                return ReadAnimation(level, entity.GetComponent<SkeletalAnimationComponent>(), propertyId, response, capacity, length);
+            }
+            if(typeId == "KeyframeAnimation") {
+                return ReadAnimation(level, entity.GetComponent<KeyframeAnimationComponent>(), propertyId, response, capacity, length);
+            }
+            return NEXUS_GAME_INVALID_ARGUMENT;
+        }
+        if(controlAnimation) {
+            if(typeId == "TimelinePlayer") {
+                return ControlTimelinePlayer(entity.GetComponent<TimelinePlayerComponent>(), propertyId, header.value);
+            }
+            if(typeId == "SkeletalAnimation") {
+                return ControlAnimation(level, entity.GetComponent<SkeletalAnimationComponent>(), propertyId, header.value, text);
+            }
+            if(typeId == "KeyframeAnimation") {
+                return ControlAnimation(level, entity.GetComponent<KeyframeAnimationComponent>(), propertyId, header.value, text);
+            }
+            return NEXUS_GAME_INVALID_ARGUMENT;
+        }
         if(header.operation == NEXUS_COMPONENT_HAS) {
             const uint32_t present = type->contains(entity) ? 1u : 0u;
             return Copy(&present, sizeof(present), response, capacity, length);

@@ -5,6 +5,7 @@
 #include "Public/Nexus/GameInput.h"
 #include "Public/Nexus/GameAudio.h"
 #include "Public/Nexus/GameWorldControl.h"
+#include "Runtime/Level/Prefab.h"
 #include "Public/Nexus/GameDebug.h"
 #include "Public/Nexus/GameTime.h"
 #include "Runtime/Scene/Components/PersistentIdComponent.h"
@@ -456,21 +457,25 @@ NexusGameStatus NEXUS_GAME_CALL Input(void* state, NexusEntityHandle entity, Nex
         NexusInputActionRequestV1 query {};
         std::memcpy(&query, request.data, sizeof(query));
         auto& level = *static_cast<WorldEntry*>(state)->level;
-        if(query.operation == 2 || query.operation == 4) {
+        if(query.operation == 2 || query.operation == 4 || query.operation == 8) {
             for(char value : query.context) {
                 if(value != 0) {
                     return NEXUS_GAME_INVALID_ARGUMENT;
                 }
             }
-            *length = query.operation == 2 ? sizeof(NexusInputActionsFrameV1) : sizeof(NexusEnhancedInputFrameV1);
+            *length = query.operation == 2 ? sizeof(NexusInputActionsFrameV1) :
+                query.operation == 4 ? sizeof(NexusEnhancedInputFrameV1) : sizeof(NexusEnhancedInputFrameV2);
             if(capacity < *length) {
                 return NEXUS_GAME_BUFFER_TOO_SMALL;
             }
             if(query.operation == 2) {
                 const auto& snapshot = level.InputActions();
                 std::memcpy(response, &snapshot, sizeof(snapshot));
-            } else {
+            } else if(query.operation == 4) {
                 const auto& snapshot = level.EnhancedInputActions();
+                std::memcpy(response, &snapshot, sizeof(snapshot));
+            } else {
+                const auto& snapshot = level.EnhancedInputActions3D();
                 std::memcpy(response, &snapshot, sizeof(snapshot));
             }
             return NEXUS_GAME_OK;
@@ -544,14 +549,58 @@ NexusGameStatus NEXUS_GAME_CALL Audio(void* state,NexusEntityHandle target,Nexus
 /** \brief Project共通の参照を解決する。Level遷移は要求だけ蓄積し、このstackでは破棄しない */
 NexusGameStatus NEXUS_GAME_CALL WorldControl(void* state,NexusEntityHandle target,NexusGameBytes request,
     uint8_t* response,uint32_t capacity,uint32_t* length) noexcept {
-    if(target.world || target.index || target.generation || request.length<sizeof(NexusWorldRequestV1)) return NEXUS_GAME_INVALID_ARGUMENT;
-    NexusWorldRequestV1 input{}; std::memcpy(&input,request.data,sizeof(input));
-    if(input.operation<1 || input.operation>2 || !input.pathLength || input.pathLength>2048 || sizeof(input)+input.pathLength!=request.length) return NEXUS_GAME_INVALID_ARGUMENT;
+    if(request.length < sizeof(NexusWorldRequestV1)) {
+        return NEXUS_GAME_INVALID_ARGUMENT;
+    }
+    NexusWorldRequestV1 input{};
+    std::memcpy(&input, request.data, sizeof(input));
+    const auto endOfPath = sizeof(input) + input.pathLength;
+    const bool hasTransform = input.operation == 3 && endOfPath + sizeof(NexusLocalTransform) == request.length;
+    if(input.operation < 1 || input.operation > 3 || !input.pathLength || input.pathLength > 2048 ||
+       (!hasTransform && endOfPath != request.length) ||
+       (input.operation != 3 && (target.world || target.index || target.generation))) {
+        return NEXUS_GAME_INVALID_ARGUMENT;
+    }
     const NexusGameString text{reinterpret_cast<const char*>(request.data+sizeof(input)),input.pathLength};
     if(!Text(text,2048)) return NEXUS_GAME_INVALID_ARGUMENT;
     auto& world=*static_cast<WorldEntry*>(state);
-    if(input.operation==1 && world.managedServicesFrozen) return NEXUS_GAME_FAILED;
+    if(input.operation != 2 && world.managedServicesFrozen) {
+        return NEXUS_GAME_FAILED;
+    }
     try {
+        if(input.operation == 3) {
+            *length = sizeof(NexusEntityHandle);
+            if(capacity < *length) {
+                return NEXUS_GAME_BUFFER_TOO_SMALL;
+            }
+            PrefabPlacement placement;
+            if(target.world || target.index || target.generation) {
+                if(target.world != world.token || !world.level->GetScene()) {
+                    return NEXUS_GAME_INVALID_HANDLE;
+                }
+                placement.parent = world.level->GetScene()->GetEntity({target.index, target.generation});
+                if(!placement.parent.IsAlive()) {
+                    return NEXUS_GAME_INVALID_HANDLE;
+                }
+            }
+            if(hasTransform) {
+                NexusLocalTransform local{};
+                std::memcpy(&local, request.data + endOfPath, sizeof(local));
+                auto& transform = placement.transform.emplace();
+                transform.translation = {local.translation[0], local.translation[1], local.translation[2]};
+                transform.rotation = {local.rotation[0], local.rotation[1], local.rotation[2], local.rotation[3]};
+                transform.scale = {local.scale[0], local.scale[1], local.scale[2]};
+            }
+            auto placed = world.level->Instantiate(PrefabReference{std::string(text.data, text.length)}, placement);
+            if(!placed) {
+                *length = 0;
+                return NEXUS_GAME_FAILED;
+            }
+            const auto id = placed->GetId();
+            const NexusEntityHandle handle{world.token, id.index, id.generation};
+            std::memcpy(response, &handle, sizeof(handle));
+            return NEXUS_GAME_OK;
+        }
         const std::u8string utf8(reinterpret_cast<const char8_t*>(text.data),text.length);
         const std::filesystem::path reference(utf8);
         if(input.operation==1) return world.level->RequestLevel(reference) ? NEXUS_GAME_OK : NEXUS_GAME_INVALID_ARGUMENT;

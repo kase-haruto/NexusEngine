@@ -17,14 +17,41 @@ GameRuntime::~GameRuntime() {
     if(nativePatchPrepared_ && nativeModule_) { nativeModule_->AbandonPatch(); nativePatchPrepared_ = false; }
     Stop();
 }
+Result<void> GameRuntime::RefreshScriptProperties() {
+    if(!OnOwnerThread() || updating_ || starting_ || stopping_ || nativePatchPrepared_ ||
+        nativePatchFailed_ || !csharpRuntime_ || IsCSharpSuspended()) {
+        return std::unexpected(Error(ErrorCategory::Framework, 233, "Managed property synchronization is unavailable."));
+    }
+    return csharpRuntime_->RefreshProperties();
+}
 bool GameRuntime::IsCSharpSuspended() const noexcept { return csharpRuntime_ && csharpRuntime_->IsSuspended(); }
 ManagedReloadState GameRuntime::CSharpReloadState() const noexcept { return csharpRuntime_ ? csharpRuntime_->ReloadState() : ManagedReloadState::Idle; }
+////////////////////////////
+// Pause中もデバイス接続は更新し、Actionを中立に保つ
+////////////////////////////
+void GameRuntime::SetFrameInput(const InputFrame& input) noexcept {
+    if(!OnOwnerThread() || !level_) {
+        return;
+    }
+    if(IsPaused()) {
+        auto neutral = input;
+        neutral.ClearTransitions();
+        neutral.LoseFocus();
+        neutral.deltaSeconds = 0;
+        level_->SetFrameInput(neutral);
+    } else {
+        level_->SetFrameInput(input);
+    }
+}
 void GameRuntime::TogglePause() noexcept {
     if(!OnOwnerThread() || !level_ || IsCSharpSuspended() || nativePatchPrepared_ || nativePatchFailed_) return;
     try {
         auto result=level_->PauseAudio(!paused_);
         if(!result) { NEXUS_LOG_ERROR("Audio",result.error().GetMessageText()); return; }
         paused_=!paused_;
+        if(paused_) {
+            SetFrameInput(level_->Input());
+        }
     } catch(...) { /* noexcept境界では状態を反転せず、現在の停止状態を保つ。 */ }
 }
 

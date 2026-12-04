@@ -13,19 +13,20 @@
 #include "Runtime/Animation/RetargetProfile.h"
 #include "Platform/FileSystem/AssetIdentity.h"
 #include "Runtime/Scene/Components/CurveBindingComponent.h"
+#include "Runtime/Scene/Components/SkeletalAnimationComponent.h"
 
 namespace NexusEngine {
 namespace {
 void Set(const EditorContext& context, const char* type, const char* property, PropertyValue value) {
     const PropertyHandle handle{context.session.GetSelection(), type, property, {}};
-    context.properties.Begin(handle);
-    if(!context.properties.Preview(handle, value)) {
-        context.properties.Cancel();
+    context.DetailsProperties().Begin(handle);
+    if(!context.DetailsProperties().Preview(handle, value)) {
+        context.DetailsProperties().Cancel();
     }
-    context.properties.Commit();
+    context.DetailsProperties().Commit();
 }
 std::string String(const EditorContext& context, const char* type, const char* property) {
-    const auto value = context.properties.Read({context.session.GetSelection(), type, property, {}});
+    const auto value = context.DetailsProperties().Read({context.session.GetSelection(), type, property, {}});
     if(value) {
         if(const auto* text = std::get_if<std::string>(&*value)) {
             return *text;
@@ -76,9 +77,9 @@ void DrawCurveBinding(const EditorContext& context) {
         context.commands.Execute("curve.newSelection.CurveBinding");
     }
     DrawReflectedProperty(context, type, "target");
-    auto target = context.session.GetSelectedEntity();
-    if(context.session.GetLevel()) {
-        target = context.session.GetLevel()->Animations().Target(target, String(context, type, "target"));
+    auto target = context.DetailsEntity();
+    if(context.DetailsLevel()) {
+        target = context.DetailsLevel()->Animations().Target(target, String(context, type, "target"));
     }
     const auto component = String(context, type, "targetComponent");
     const auto property = String(context, type, "targetProperty");
@@ -98,11 +99,11 @@ void DrawCurveBinding(const EditorContext& context) {
                     const std::array<PropertyHandle, 3> handles{{{context.session.GetSelection(), type, "targetComponent", {}},
                         {context.session.GetSelection(), type, "targetProperty", {}}, {context.session.GetSelection(), type, "channel", {}}}};
                     const std::array<PropertyValue, 3> values{id, candidate.id, 0};
-                    context.properties.Begin(handles);
-                    if(!context.properties.PreviewValues(handles, values)) {
-                        context.properties.Cancel();
+                    context.DetailsProperties().Begin(handles);
+                    if(!context.DetailsProperties().PreviewValues(handles, values)) {
+                        context.DetailsProperties().Cancel();
                     }
-                    context.properties.Commit();
+                    context.DetailsProperties().Commit();
                 }
             }
         }
@@ -127,10 +128,14 @@ void DrawCurveBinding(const EditorContext& context) {
 }
 void Draw(const EditorContext& context, const char* type) {
     ImGui::PushID(type);
-    Asset(context, type, "controllerAsset", "State Machine", ".nxcontroller");
+    const bool skeletal = std::string_view(type) == "SkeletalAnimation";
+    if(skeletal) {
+        ImGui::SeparatorText("Animation");
+    }
+    Asset(context, type, "controllerAsset", skeletal ? "Animation Controller" : "State Machine", ".nxcontroller");
     const auto controllerReference = String(context, type, "controllerAsset");
-    if(!controllerReference.empty() && context.session.GetLevel()) {
-        const auto definition = context.session.GetLevel()->Animations().Controller(controllerReference);
+    if(!skeletal && !controllerReference.empty() && context.DetailsLevel()) {
+        const auto definition = context.DetailsLevel()->Animations().Controller(controllerReference);
         if(definition) {
             auto values = nlohmann::json::parse(String(context, type, "controllerParameters"), nullptr, false);
             if(!values.is_object()) {
@@ -164,8 +169,16 @@ void Draw(const EditorContext& context, const char* type) {
             }
         }
     }
-    Asset(context, type, "clipAsset", "クリップ", ".nxanim");
-    if(auto* level = context.session.GetLevel()) {
+    if(!skeletal || controllerReference.empty()) {
+        Asset(context, type, "clipAsset", skeletal ? "Animation Clip" : "クリップ", ".nxanim");
+    }
+    if(skeletal) {
+        ImGui::TextDisabled("Animation Source  %s", controllerReference.empty() ? "Clip" : "Controller");
+        if(ImGui::Button("Open in Animation Studio")) {
+            context.commands.Execute("animation.editSelection.SkeletalAnimation");
+        }
+    }
+    if(auto* level = context.DetailsLevel()) {
         const auto reference = String(context, type, "clipAsset");
         if(!reference.empty()) {
             const auto clip = level->Animations().Clip(reference);
@@ -176,7 +189,10 @@ void Draw(const EditorContext& context, const char* type) {
             }
         }
     }
-    ImGui::SeparatorText("再生");
+    ImGui::SeparatorText(skeletal ? "Playback" : "再生");
+    if(skeletal) {
+        DrawReflectedProperty(context, type, "playing");
+    }
     if(ImGui::Button("再生")) {
         Set(context, type, "playing", true);
     }
@@ -189,15 +205,17 @@ void Draw(const EditorContext& context, const char* type) {
         const std::array<PropertyHandle, 2> handles{{{context.session.GetSelection(), type, "playing", {}},
             {context.session.GetSelection(), type, "elapsed", {}}}};
         const std::array<PropertyValue, 2> values{false, 0.0f};
-        context.properties.Begin(handles);
-        if(!context.properties.PreviewValues(handles, values)) {
-            context.properties.Cancel();
+        context.DetailsProperties().Begin(handles);
+        if(!context.DetailsProperties().PreviewValues(handles, values)) {
+            context.DetailsProperties().Cancel();
         }
-        context.properties.Commit();
+        context.DetailsProperties().Commit();
     }
     DrawReflectedProperty(context, type, "elapsed");
     DrawReflectedProperty(context, type, "playbackSpeed");
-    DrawReflectedProperty(context, type, "loop");
+    if(!skeletal || controllerReference.empty()) {
+        DrawReflectedProperty(context, type, "loop");
+    }
     DrawReflectedProperty(context, type, "reverseEvents");
     if(ImGui::Button("Viewportでプレビュー")) {
         context.commands.Execute(std::string("animation.previewSelection.") + type);
@@ -217,8 +235,8 @@ void Draw(const EditorContext& context, const char* type) {
     const auto curveReference = String(context, type, "speedCurveAsset");
     if(context.curves && context.content && SameAssetReference(context.content->Root(), context.curves->AssetReference(), curveReference)) {
         previewCurve = &context.curves->Value();
-    } else if(!curveReference.empty() && context.session.GetLevel()) {
-        const auto loaded = context.session.GetLevel()->Animations().Curves().Load(curveReference);
+    } else if(!curveReference.empty() && context.DetailsLevel()) {
+        const auto loaded = context.DetailsLevel()->Animations().Curves().Load(curveReference);
         if(loaded) {
             savedCurve = *loaded;
             previewCurve = savedCurve.get();
@@ -259,10 +277,10 @@ void Draw(const EditorContext& context, const char* type) {
         const auto rootJoint = String(context, type, "rootMotionJoint");
         const auto label = rootJoint.empty() ? std::string("移動を抽出するjointを選択") : DisplaySkeletonPath(rootJoint);
         if(ImGui::BeginCombo("Root Joint", label.c_str())) {
-            const auto entity = context.session.GetSelectedEntity();
+            const auto entity = context.DetailsEntity();
             const auto* model = entity.GetComponent<PrimitiveRenderComponent>();
-            if(model && context.session.GetLevel()) {
-                const auto joints = context.session.GetLevel()->Animations().SkeletonJoints(model->meshAsset);
+            if(model && context.DetailsLevel()) {
+                const auto joints = context.DetailsLevel()->Animations().SkeletonJoints(model->meshAsset);
                 if(joints) {
                     for(const auto& joint : *joints) {
                         if(ImGui::Selectable(DisplaySkeletonPath(joint).c_str(), joint == rootJoint)) {
@@ -287,6 +305,24 @@ void Draw(const EditorContext& context, const char* type) {
         }
         ImGui::EndDisabled();
     }
+    if(skeletal && (context.session.IsPlaying() || context.session.HasAnimationPreview())) {
+        auto* level = context.session.GetPreviewLevel();
+        const auto actor = level->FindEntity(context.session.GetSelection());
+        if(const auto* animation = actor.GetComponent<SkeletalAnimationComponent>()) {
+            ImGui::SeparatorText("Runtime Debug");
+            ImGui::Text("Control Mode  %s", animation->runtimeDriven ? "Controller" : "Direct");
+            ImGui::Text("Current State  %s", animation->controller.State().c_str());
+            ImGui::Text("Next State  %s", animation->controller.NextState().c_str());
+            ImGui::Text("Current Animation  %s", animation->samples.empty() ? "-" : animation->samples.front().asset.c_str());
+            ImGui::Text("Elapsed Time  %.3f s", animation->elapsed);
+            const float blend = animation->runtimeDriven ? animation->controller.BlendWeight() : animation->blendWeight;
+            ImGui::ProgressBar(blend, {-1, 0}, "Blend Weight");
+            if(animation->runtimeDriven && ImGui::TreeNode("Controller Parameters")) {
+                ImGui::TextWrapped("%s", animation->controllerParameters.c_str());
+                ImGui::TreePop();
+            }
+        }
+    }
     ImGui::PopID();
 }
 }
@@ -294,7 +330,7 @@ void RegisterAnimationPage(PropertyCategoryRegistry& registry) {
     registry.Register({"CurveBinding", "properties.animation", 600,
         [](const auto& context) {
             const auto* descriptor = context.types.Find("CurveBinding");
-            return descriptor && descriptor->contains(context.session.GetSelectedEntity());
+            return descriptor && descriptor->contains(context.DetailsEntity());
         }, [](const auto& context) {
             DrawCurveBinding(context);
         }, {}, {"CurveBinding"}});
@@ -303,7 +339,7 @@ void RegisterAnimationPage(PropertyCategoryRegistry& registry) {
         registry.Register({id, "properties.animation", 600,
             [id](const auto& context) {
                 const auto* descriptor = context.types.Find(id);
-                return descriptor && descriptor->contains(context.session.GetSelectedEntity());
+                return descriptor && descriptor->contains(context.DetailsEntity());
             }, [id](const auto& context) {
                 Draw(context, id.c_str());
             }, {}, {id}});

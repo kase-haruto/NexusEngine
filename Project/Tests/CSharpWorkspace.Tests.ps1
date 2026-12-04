@@ -19,7 +19,25 @@ Put 'Directory.Build.props' '<Project><PropertyGroup><KeepUserValue>kept</KeepUs
 Put '.vscode/settings.json' '// User JSONC stays byte-identical'
 $template = [IO.File]::ReadAllText((Join-Path $repository 'Project/Templates/Samples/ManagedGameplay/GameScripts.csproj.in')).Replace('@SOURCE@','Source')
 Put 'GameScripts.csproj' ($template.Replace('SDK/Managed/Nexus.Managed.dll','Build/Bin/x64/$(Configuration)/Managed/Nexus.Managed.dll').Replace('<ItemGroup>','<!-- user comment --><ItemGroup>'))
-Put 'Source/Game/Probe.cs' 'using Nexus.Managed; public sealed class Probe : ScriptBehaviour { protected override void OnUpdate(float dt) { InputActions actions = World.ReadActions(); LocalTransform transform = Entity.Transform; } }'
+Put 'Source/Game/Probe.cs' @'
+using Nexus.Managed;
+public sealed class Probe : ScriptBehaviour
+{
+    [SerializeField, FormerlySerializedAs("_oldSpeed"), InspectorName("Speed")]
+    [Header("Movement"), Space, Tooltip("Units per second"), Range(0, 20)]
+    private float _speed = 5;
+
+    [Expose("hits"), ReadOnlyInInspector] public int Hits { get; set; }
+    [SerializeField, HideInInspector] private int _hidden = 1;
+
+    protected override void OnUpdate(float dt)
+    {
+        InputActions actions = World.ReadActions();
+        LocalTransform transform = Entity.Transform;
+        Hits = _hidden + (int)(_speed * dt);
+    }
+}
+'@
 $configure = Join-Path $repository 'Project/Tools/Project/Configure-CSharpWorkspace.ps1'
 & $configure -ProjectFile (Join-Path $root 'Game.nxproject') -EngineManifest $EngineManifest
 $api = Join-Path $root 'SDK/Managed/Nexus.Managed.dll'
@@ -30,9 +48,17 @@ $apiHash = (Get-FileHash -LiteralPath $api).Hash
 [IO.File]::WriteAllText($api,'stale')
 $workspacePath = Join-Path $root 'Nexus.CSharp.code-workspace'
 $before = [IO.File]::ReadAllText($workspacePath)
+$snippetPath = Join-Path $root '.vscode/Nexus.CSharp.code-snippets'
+$snippetText = [IO.File]::ReadAllText($snippetPath)
+$snippets = $snippetText | ConvertFrom-Json
+Require ($snippets.'Nexus exposed property with a stable ID'.body[0] -ceq '[Expose("${1:speed}")]') 'The Expose ID snippet lost its quoted placeholder.'
+Require ($snippets.'Nexus exposed property with a custom label'.body[0] -ceq '[Expose("${1:speed}", "${2:Movement speed}")]') 'The Expose label snippet lost its quoted placeholders.'
+Require ($snippets.'Nexus serialized field'.body[0] -ceq '[SerializeField]') 'The serialized field snippet is missing.'
+Require ($snippets.'Nexus exposed numeric slider'.body[0] -ceq '[Expose, Range(${1:0f}, ${2:10f})]') 'The numeric slider snippet is missing.'
 & $configure -ProjectFile (Join-Path $root 'Game.nxproject') -EngineManifest $EngineManifest
 Require ((Get-FileHash -LiteralPath $api).Hash -eq $apiHash) 'Stale SDK was not repaired.'
 Require ($before -ceq [IO.File]::ReadAllText($workspacePath)) 'Workspace generation is not idempotent.'
+Require ($snippetText -ceq [IO.File]::ReadAllText($snippetPath)) 'Snippet generation is not idempotent.'
 Require ([IO.File]::ReadAllText((Join-Path $root '.vscode/settings.json')) -ceq '// User JSONC stays byte-identical') 'User VS Code settings changed.'
 [xml]$props = Get-Content -Raw -LiteralPath (Join-Path $root 'Directory.Build.props')
 Require ($props.Project.PropertyGroup.KeepUserValue -ceq 'kept') 'User MSBuild settings changed.'

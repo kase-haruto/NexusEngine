@@ -110,7 +110,7 @@ Result<void> NativeManagedBridge::StartGameplay(DotNetHost& host, const std::fil
         return std::unexpected(Error(ErrorCategory::Framework, 233, "Managed Gameplay Start failed (" + std::to_string(status) + ")."));
     } catch(...) { return std::unexpected(Error(ErrorCategory::Framework, 233, "Managed Gameplay Start violated the exception contract.")); }
 }
-Result<void> NativeManagedBridge::Tick(std::span<NexusScriptBindingV1> bindings, float deltaTime, bool initializeOnly, bool fixedOnly) {
+Result<void> NativeManagedBridge::Tick(std::span<NexusScriptBindingV1> bindings, float deltaTime, bool initializeOnly, bool fixedOnly, bool propertiesOnly) {
     if(fixedOnly && !fixedUpdates_) {
         return {};
     }
@@ -121,7 +121,7 @@ Result<void> NativeManagedBridge::Tick(std::span<NexusScriptBindingV1> bindings,
         auto entered = host_->MonoBackend()->Enter(); if(!entered) return entered;
     }
     try {
-        const auto status = tick_(session_, bindings.data(), static_cast<uint32_t>(bindings.size()), deltaTime, initializeOnly ? 1u : fixedOnly ? 2u : 0u);
+        const auto status = tick_(session_, bindings.data(), static_cast<uint32_t>(bindings.size()), deltaTime, propertiesOnly ? 3u : initializeOnly ? 1u : fixedOnly ? 2u : 0u);
         if(status == NEXUS_GAME_OK) return {};
         return std::unexpected(Error(ErrorCategory::Framework, 233, "Managed Tick failed (" + std::to_string(status) + ")."));
     } catch(...) { return std::unexpected(Error(ErrorCategory::Framework, 233, "Managed Tick violated the exception contract.")); }

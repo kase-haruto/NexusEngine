@@ -3,6 +3,7 @@
 #include "Runtime/Scene/Components/TransformComponent.h"
 #include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
 #include "Runtime/Scene/Components/CameraComponent.h"
+#include "Graphics/Grid/GridSettings.h"
 
 /** \brief CLR非依存のMetadataを検証してからPlay設定へ接続する。失敗時は旧Catalogを維持する */
 bool NexusEngine::EditorSession::SetCSharpRuntime(CSharpRuntimeSettings settings) {
@@ -123,7 +124,15 @@ void NexusEngine::EditorSession::Close() noexcept {
 	levelDocument_.reset();
 }
 
+bool NexusEngine::EditorSession::IsEditingPrefab() const {
+    const auto path = levelDocument_ ? levelDocument_->GetFilePath() : std::nullopt;
+    return path && path->extension() == ".nxprefab";
+}
+
 bool NexusEngine::EditorSession::StartPlay() {
+    if(IsEditingPrefab()) {
+        return false;
+    }
     EndAnimationPreview();
 	playError_.reset();
 	if(IsPlaying() || !GetLevel() || !GetLevel()->GetScene()) return false;
@@ -186,6 +195,15 @@ NexusEngine::Result<void> NexusEngine::EditorSession::BeginAnimationPreview() {
     animationPreview_ = std::move(preview);
     return {};
 }
+NexusEngine::Result<std::unique_ptr<NexusEngine::Level>> NexusEngine::EditorSession::CreateInstancePreview(
+    const std::filesystem::path& assets) const {
+    auto level = std::make_unique<Level>("Instance Preview", reflection_);
+    if(auto loaded = level->LoadEmpty(); !loaded) {
+        return std::unexpected(loaded.error());
+    }
+    level->Animations().SetRoot(assets);
+    return level;
+}
 void NexusEngine::EditorSession::EndAnimationPreview() noexcept {
     animationPreview_.reset();
 }
@@ -230,6 +248,10 @@ void NexusEngine::EditorSession::Select(PersistentId id) {
 	selection_.Select(level && level->FindEntity(id).IsAlive() ? id : PersistentId{});
 }
 
+NexusEngine::Result<void> NexusEngine::EditorSession::RefreshScriptProperties() {
+    return playRuntime_.RefreshScriptProperties();
+}
+
 NexusEngine::Entity NexusEngine::EditorSession::GetSelectedEntity() {
 	auto* level = GetLevel();
 	return level ? level->FindEntity(selection_.Primary()) : Entity{};
@@ -256,4 +278,13 @@ bool NexusEngine::EditorSession::SetTransform(PersistentId id, Vector3 translati
 	transform->scale	   = scale;
 	dirty_				   = true;
 	return true;
+}
+NexusEngine::GridSettings NexusEngine::MakeEditorPreviewFloor(bool showLines) noexcept {
+    GridSettings settings;
+    settings.enabled = true;
+    settings.fadeDistance = 100.0f;
+    settings.color = {.30f, .34f, .39f, .75f};
+    settings.previewFloor = true;
+    settings.showFloorLines = showLines;
+    return settings;
 }

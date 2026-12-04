@@ -98,6 +98,14 @@ namespace NexusEngine {
 	}
 
 	Result<void> LevelSerializer::Save(const std::filesystem::path& path, Level& level) {
+        return SaveArchive(level, nullptr, &path);
+    }
+
+    Result<void> LevelSerializer::Save(std::ostream& output, Level& level) {
+        return SaveArchive(level, &output, nullptr);
+    }
+
+    Result<void> LevelSerializer::SaveArchive(Level& level, std::ostream* stream, const std::filesystem::path* path) {
 		if(level.Lighting() && !level.Lighting()->IsValid())
 			return std::unexpected(Error(ErrorCategory::Scene,kInvalidFormat,"Level lighting is invalid."));
 		Scene* scene = level.GetScene();
@@ -164,12 +172,18 @@ namespace NexusEngine {
             return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat,
                 std::string("Cannot serialize reflected component: ") + exception.what()));
         }
-		std::ofstream output(path, std::ios::binary | std::ios::trunc);
-		output.imbue(std::locale::classic());
-		if(!output) {
-			return std::unexpected(Error(ErrorCategory::FileSystem, kOpenFailed, "Failed to open level file for writing."));
-		}
 
+        // Sceneの検証後にだけ既存Levelを開く。外部streamは呼出元が寿命を管理する。
+        std::ofstream file;
+        if(path) {
+            file.open(*path, std::ios::binary | std::ios::trunc);
+            if(!file) {
+                return std::unexpected(Error(ErrorCategory::FileSystem, kOpenFailed, "Failed to open level file for writing."));
+            }
+            stream = &file;
+        }
+        auto& output = *stream;
+        output.imbue(std::locale::classic());
 		output << "NEXUS_LEVEL " << kFormatVersion << '\n';
 		output << "LEVEL " << std::quoted(level.GetName()) << '\n';
 		output << std::setprecision(9);
@@ -238,6 +252,9 @@ namespace NexusEngine {
 				output << "END_ENTITY\n";
 			});
 		output << "END_LEVEL\n";
+        if(file.is_open()) {
+            file.close();
+        }
 
 		if(!output) {
 			return std::unexpected(Error(ErrorCategory::FileSystem, kOpenFailed, "Failed while writing level file."));
@@ -251,6 +268,12 @@ namespace NexusEngine {
 		if(!input) {
 			return std::unexpected(Error(ErrorCategory::FileSystem, kOpenFailed, "Failed to open level file for reading."));
 		}
+
+        return Load(input, level);
+    }
+
+    Result<void> LevelSerializer::Load(std::istream& input, Level& level, bool singleRoot) {
+        input.imbue(std::locale::classic());
 
 		std::string token;
 		uint32_t version = 0;
@@ -438,6 +461,10 @@ namespace NexusEngine {
 		if(input >> token) {
 			return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat, "Unexpected data after END_LEVEL."));
 		}
+
+        if(singleRoot && loadedEntities.size() != pendingParents.size() + 1) {
+            return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat, "A prefab must have exactly one root."));
+        }
 
 		// 全Entity生成後に永続IDを新しいRuntime EntityIdへ変換し、保存順への依存をなくす。
 		for(const PendingParent& pending : pendingParents) {

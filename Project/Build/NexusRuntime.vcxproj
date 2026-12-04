@@ -127,6 +127,7 @@
     <ClCompile Include="..\Runtime\Input\InputAssets.cpp" />
     <ClCompile Include="..\Runtime\Level\LevelDocument.cpp" />
     <ClCompile Include="..\Runtime\Level\LevelSerializer.cpp" />
+    <ClCompile Include="..\Runtime\Level\Prefab.cpp" />
     <ClCompile Include="..\Runtime\Reflection\ComponentReflection.cpp" />
     <ClCompile Include="..\Runtime\Reflection\EngineGenerated\GeneratedReflection.cpp" />
     <ClCompile Include="..\Runtime\Reflection\TypeRegistryStorage.cpp" />

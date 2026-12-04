@@ -14,6 +14,8 @@ struct AnimationPlaybackSettings {
 /** \brief 時間速度の零点で分割した実際の移動区間。Seekの飛び区間は含めず、更新前後の経過秒を渡す。 */
 std::vector<std::pair<double, double>> AnimationTraversal(double beginElapsed, double endElapsed,
     const AnimationPlaybackSettings& settings, const FloatCurve* curve = nullptr);
+/** \brief 等速再生の正規化位置を、速度適用前の経過秒に変換する。 */
+Result<float> NormalizedAnimationElapsed(float position, float duration, float speed);
 
 /** \brief 骨格/プロパティに依存しない共通clock。Curveやassetを所有しない。 */
 class AnimationPlayback final {

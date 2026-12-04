@@ -39,7 +39,7 @@ public:
     /** \brief 停止中に構築処理を設定する。再生ごとに新しいLevelへ一度だけ呼び出す */
     [[nodiscard]] bool SetLevelSetup(GameLevelSetup setup);
     /** \brief Applicationから入力値を受け取る。Worldと同じ所有threadだけで使用する */
-    void SetFrameInput(const InputFrame& input) noexcept { if(OnOwnerThread() && level_) level_->SetFrameInput(input); }
+    void SetFrameInput(const InputFrame& input) noexcept;
     /** \brief LoadedなLevelの所有権を受け取り、構築成功後に実行状態へ移る */
     [[nodiscard]] Result<void> Start(std::unique_ptr<Level> level);
     /** \brief 開始threadから実行Worldを停止する。callback内では解放をframe境界へ遅延する
@@ -47,6 +47,7 @@ public:
      */
     void Stop() noexcept;
     void TogglePause() noexcept;
+    [[nodiscard]] Result<void> RefreshScriptProperties();
     [[nodiscard]] bool IsCSharpSuspended() const noexcept;
     [[nodiscard]] ManagedReloadState CSharpReloadState() const noexcept;
     /** \brief 一時停止中はSystemを呼び出さない。無効な経過時間は拒否する */

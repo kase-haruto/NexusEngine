@@ -10,8 +10,13 @@
 #include "Public/Nexus/ScriptAttachments.h"
 #include "Runtime/Scene/Components/ScriptComponent.h"
 #include "Runtime/Level/Level.h"
+#include "Runtime/Level/Prefab.h"
+#include "Public/Nexus/GameWorldControl.h"
+#include "Platform/FileSystem/AtomicFile.h"
+#include "Platform/FileSystem/AssetIdentity.h"
 #include "Runtime/Physics/CollisionLayerSettings.h"
 #include "Runtime/Reflection/ComponentReflection.h"
+#include "Runtime/Reflection/TypeRegistry.h"
 #include "Runtime/Scene/Components/FogComponent.h"
 #include "Runtime/Scene/Components/RigidBodyComponent.h"
 #include "Runtime/Scene/Components/ColliderComponent.h"
@@ -41,6 +46,48 @@ NexusGameStatus NEXUS_GAME_CALL Count(void* instance, NexusEntityHandle entity, 
     assert(GameApiBridge::Services().close(state.client) == NEXUS_GAME_FAILED);
     ++state.calls; std::memcpy(output, &state.calls, 4); *length = 4; return NEXUS_GAME_OK;
 }
+/** \brief Managed側の生成要求が共通Runtimeを通り、容量不足時は配置しない。 */
+void PrefabWorldCommand() {
+    const auto uuid = CreateUuid();
+    assert(uuid);
+    const auto project = std::filesystem::temp_directory_path() / ("NexusPrefabInterop-" + *uuid);
+    const auto assets = project / "Assets";
+    std::filesystem::create_directories(assets);
+    Level level;
+    assert(level.SetResourceRoot(project));
+    assert(level.LoadEmpty());
+    auto parent = level.CreateEntity("Parent");
+    const auto path = assets / "Root.nxprefab";
+    assert(PrefabSerializer::Save(path, level, parent));
+    const auto reference = EnsureAssetIdentity(assets, path);
+    assert(reference);
+    GameApiBridge bridge(level);
+    const auto service = GameApiBridge::Services();
+    uint64_t client = 0;
+    assert(service.open(bridge.World(), &client) == NEXUS_GAME_OK);
+    const NexusWorldRequestV1 header{3, static_cast<uint32_t>(reference->size())};
+    const NexusLocalTransform transform{{2, 3, 4}, {0, 0, 0, 1}, {1, 1, 1}};
+    std::vector<uint8_t> bytes(sizeof(header) + reference->size() + sizeof(transform));
+    std::memcpy(bytes.data(), &header, sizeof(header));
+    std::memcpy(bytes.data() + sizeof(header), reference->data(), reference->size());
+    std::memcpy(bytes.data() + sizeof(header) + reference->size(), &transform, sizeof(transform));
+    const NexusEntityHandle target{bridge.World(), parent.GetId().index, parent.GetId().generation};
+    const NexusGameString command{NEXUS_WORLD_CONTROL_COMMAND, sizeof(NEXUS_WORLD_CONTROL_COMMAND) - 1};
+    const NexusGameBytes request{bytes.data(), static_cast<uint32_t>(bytes.size())};
+    uint32_t written = 0;
+    assert(service.invoke(client, command, 1, target, request, nullptr, 0, &written) == NEXUS_GAME_BUFFER_TOO_SMALL);
+    assert(level.GetScene()->GetEntityCount() == 1);
+    NexusEntityHandle result{};
+    assert(service.invoke(client, command, 1, target, request, reinterpret_cast<uint8_t*>(&result),
+        sizeof(result), &written) == NEXUS_GAME_OK);
+    auto entity = level.GetScene()->GetEntity({result.index, result.generation});
+    assert(result.world == bridge.World() && entity.IsAlive());
+    assert(entity.GetComponent<TransformComponent>()->translation.x == 2);
+    assert(entity.GetComponent<HierarchyComponent>()->parent == parent.GetId());
+    assert(service.close(client) == NEXUS_GAME_OK);
+    std::filesystem::remove_all(project);
+}
+
 /** \brief 共通Reflectionへの値操作とバッチの失敗時原子性をCLRなしで検証する */
 void ComponentOperations() {
     Level level; assert(level.LoadEmpty()); GameApiBridge bridge(level);
@@ -648,7 +695,75 @@ void CollisionLayerOperations() {
 }
 
 namespace {
-/** 見た目の境界ではなく、Joltと同じ寸法規則・cooking・重心offsetで線を作ることを確認する。 */
+/** 旧形状の移行、足元原点の着地、新しい設定の保存を同じ構成で検証する。 */
+void OffsetCapsuleLands() {
+    Level level;
+    assert(level.LoadEmpty());
+    auto floor = level.CreateEntity("Static floor");
+    floor.AddComponent<ColliderComponent>()->halfExtent = {5, .5f, 5};
+    floor.GetComponent<TransformComponent>()->translation.y = -.5f;
+    auto box = level.CreateEntity("Dynamic box");
+    assert(box.AddComponent<ColliderComponent>());
+    assert(box.AddComponent<RigidBodyComponent>());
+    box.GetComponent<TransformComponent>()->translation = {2, 3, 0};
+
+    // 1 tickで床の厚さよりも大きく進む初速を与え、LinearCastの接触を検証する。
+    auto fast = level.CreateEntity("CCD box");
+    assert(fast.AddComponent<ColliderComponent>());
+    fast.GetComponent<TransformComponent>()->translation = {-2, 4, 0};
+    auto* fastBody = fast.AddComponent<RigidBodyComponent>();
+    fastBody->continuous = true;
+    fastBody->velocity = {0, -500, 0};
+
+    auto kinematic = level.CreateEntity("Kinematic box");
+    assert(kinematic.AddComponent<ColliderComponent>());
+    kinematic.GetComponent<TransformComponent>()->translation = {10, 4, 0};
+    auto* kinematicBody = kinematic.AddComponent<RigidBodyComponent>();
+    kinematicBody->motion = 2;
+    kinematicBody->velocity = {1, 0, 0};
+
+    auto player = level.CreateEntity("Foot origin");
+    auto* body = player.AddComponent<RigidBodyComponent>();
+    body->shape = 2;
+    body->rotationConstraints = 7;
+    TypeRegistry types;
+    RegisterSceneTypes(types);
+    assert(types.Find("Collider")->add(player));
+    auto* shape = player.GetComponent<ColliderComponent>();
+    assert(shape && shape->shape == 2);
+    shape->center = {0, 1, 0};
+    auto* transform = player.GetComponent<TransformComponent>();
+    transform->translation.y = 3;
+    for(int tick = 0; tick < 180; ++tick) {
+        assert(level.Update(1.f / 60));
+    }
+    assert(std::abs(transform->translation.y) < .05f);
+    assert(std::abs(box.GetComponent<TransformComponent>()->translation.y - .5f) < .05f);
+    assert(std::abs(fast.GetComponent<TransformComponent>()->translation.y - .5f) < .05f);
+    const auto kinematicPosition = kinematic.GetComponent<TransformComponent>()->translation;
+    assert(std::abs(kinematicPosition.x - 13.f) < .05f && kinematicPosition.y == 4);
+
+    const auto id = player.GetComponent<PersistentIdComponent>()->value;
+    const auto path = std::filesystem::path("Generated/GameServicesTests/OffsetCapsule.level");
+    std::filesystem::create_directories(path.parent_path());
+    shape->localRotation = {0, 90, 0};
+    assert(level.Save(path));
+    Level restored;
+    assert(restored.Load(path));
+    auto loaded = restored.FindEntity(id);
+    const auto* loadedShape = loaded.GetComponent<ColliderComponent>();
+    assert(loadedShape && loadedShape->center == shape->center && loadedShape->localRotation == shape->localRotation);
+    assert(loaded.GetComponent<RigidBodyComponent>()->rotationConstraints == 7);
+
+    // Collider単体の床を除去すると対応Bodyが消え、休止中の箱も落下する。
+    assert(floor.RemoveComponent<ColliderComponent>());
+    for(int tick = 0; tick < 30; ++tick) {
+        assert(level.Update(1.f / 60));
+    }
+    assert(box.GetComponent<TransformComponent>()->translation.y < 0);
+}
+
+/** Joltと同じ寸法規則・cooking・ローカル配置で線を生成することを確認する。 */
 void ColliderWireframeOperations() {
     Level level;
     assert(level.LoadEmpty());
@@ -683,6 +798,18 @@ void ColliderWireframeOperations() {
     for(size_t axis = 0; axis < 6; ++axis) {
         assert(std::abs(extent[axis] - box[axis]) < 1e-4f);
     }
+    // ローカル回転は形状だけを回し、中心はEntity回転とスケールに追従する。
+    const auto origin = transform->translation;
+    collider->center = {0, 1, 0};
+    collider->localRotation = {0, 0, 90};
+    stats = level.CollectColliderWireframe(options, lines);
+    extent = bounds();
+    assert(stats.drawn == 1 && std::abs(extent[0] - 5) < 1e-4f && std::abs(extent[3] - 9) < 1e-4f);
+    const auto hit = level.Raycast({7, 30, 30}, {0, -1, 0}, 30, UINT32_MAX, true, {});
+    assert(hit && hit->entity == entity.GetId() && std::abs(hit->point[1] - extent[4]) < 1e-4f);
+    assert(transform->translation == origin);
+    collider->center = {};
+    collider->localRotation = {};
     transform->rotation = Quaternion::Identity();
     collider->shape = 1;
     stats = level.CollectColliderWireframe(options, lines);
@@ -767,18 +894,28 @@ void ColliderWireframeOperations() {
 }
 
 #include "InputConfigurationTests.inl"
-void RunGameServicesTests() {
-    InputConfigurationOperations();
+/** \\brief Editor統合テストから物理だけを選んで実行する。 */
+void RunPhysicsSystemTests() {
     ColliderWireframeOperations();
-    TimeAndReferenceOperations();
     CollisionLayerOperations();
+    PhysicsOperations();
+    OffsetCapsuleLands();
+    PhysicsMeshAndContacts();
+}
+
+void RunPrefabWorldCommandTest() {
+    PrefabWorldCommand();
+}
+void RunGameServicesTests() {
+    RunPrefabWorldCommandTest();
+    InputConfigurationOperations();
+    RunPhysicsSystemTests();
+    TimeAndReferenceOperations();
     std::cout << "PASS: persistent Entity/Component reference values, deletion/reuse/load, clock limits, bilateral collision layers and masked rays\n";
     GameDebugOperations();
     InputOperations();
     GamepadOperations();
     AudioOperations();
-    PhysicsOperations();
-    PhysicsMeshAndContacts();
     ComponentOperations();
     ScriptAttachments();
     Level level, other; assert(level.LoadEmpty() && other.LoadEmpty());

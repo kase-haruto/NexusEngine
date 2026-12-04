@@ -85,13 +85,42 @@ Result<std::shared_ptr<const ManagedScriptMetadata>> ManagedScriptMetadata::Load
             if(!properties.is_array() || properties.size() > 256) throw std::runtime_error("Invalid properties.");
             std::set<std::string> propertyNames;
             for(const auto& field : properties) {
-                ProjectJson::Keys(field, {"id", "label", "aliases", "kind", "default"});
+                ProjectJson::Keys(field, {"id", "label", "aliases", "kind", "default", "hidden", "readOnly", "tooltip", "header", "space", "range"});
                 PropertyMetadata property;
                 property.id = Id(ProjectJson::Text(field, "id")); property.label = Id(ProjectJson::Text(field, "label"));
                 if(property.id == "@enabled") throw std::runtime_error("Reserved Script property ID.");
                 property.names = Names(field.at("aliases"), property.id);
                 for(const auto& name : property.names) if(!propertyNames.insert(name).second) throw std::runtime_error("Duplicate Property ID / alias.");
                 property.kind = ProjectJson::Text(field, "kind"); property.valueKind = Kind(property.kind); property.initial = Value(property.kind, field.at("default"));
+                property.hiddenInInspector = field.value("hidden", false);
+                property.readOnlyInInspector = field.value("readOnly", false);
+                if(field.contains("tooltip")) {
+                    property.inspectorTooltip = ProjectJson::Text(field, "tooltip", true);
+                }
+                if(field.contains("header")) {
+                    property.inspectorHeader = ProjectJson::Text(field, "header", true);
+                }
+                property.inspectorSpace = field.value("space", 0.f);
+                if(!(property.inspectorSpace >= 0.f && property.inspectorSpace <= 512.f)) {
+                    throw std::runtime_error("Invalid Inspector spacing.");
+                }
+                if(field.contains("range")) {
+                    const auto& range = field.at("range");
+                    if(!range.is_array() || range.size() != 2) {
+                        throw std::runtime_error("Invalid Inspector range.");
+                    }
+                    const auto min = range.at(0).get<double>();
+                    const auto max = range.at(1).get<double>();
+                    const bool validInt = property.valueKind == PropertyKind::Int && std::trunc(min) == min && std::trunc(max) == max &&
+                        min >= std::numeric_limits<int>::min() / 2 && max <= std::numeric_limits<int>::max() / 2;
+                    const bool validFloat = property.valueKind == PropertyKind::Float &&
+                        min >= -std::numeric_limits<float>::max() / 2 && max <= std::numeric_limits<float>::max() / 2 &&
+                        static_cast<float>(min) < static_cast<float>(max);
+                    if(!(min < max && (validInt || validFloat))) {
+                        throw std::runtime_error("Invalid Inspector range.");
+                    }
+                    property.inspectorRange = std::array{min, max};
+                }
                 type->properties.push_back(std::move(property));
             }
             TypeDescriptor descriptor;
@@ -171,6 +200,13 @@ Result<std::shared_ptr<const ManagedScriptMetadata>> ManagedScriptMetadata::Load
                     }});
                 descriptor.properties.back().getInstance=[type,index](Entity entity,PersistentId id) { return Get(entity,*type,type->properties[index],id); };
                 descriptor.properties.back().setInstance=[type,index](Entity entity,PersistentId id,const PropertyValue& value) { return Set(entity,*type,type->properties[index],value,id); };
+                auto& inspector = descriptor.properties.back();
+                inspector.hiddenInInspector = property.hiddenInInspector;
+                inspector.readOnlyInInspector = property.readOnlyInInspector;
+                inspector.inspectorTooltip = property.inspectorTooltip;
+                inspector.inspectorHeader = property.inspectorHeader;
+                inspector.inspectorSpace = property.inspectorSpace;
+                inspector.inspectorRange = property.inspectorRange;
             }
             descriptor.properties.push_back({"@enabled", "property.enabled", PropertyKind::Bool,
                 [type](Entity entity) -> std::optional<PropertyValue> { if(auto* slot = Component(entity, *type)) return slot->enabled; return {}; },

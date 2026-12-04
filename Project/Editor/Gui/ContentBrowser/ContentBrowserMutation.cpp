@@ -4,7 +4,9 @@
 #include "Editor/Services/PropertyEditService.h"
 #include "Editor/Core/EditorSession.h"
 #include "Editor/Gui/Widgets/AssetPropertyWidget.h"
+#include "Editor/Services/SceneEditService.h"
 #include <algorithm>
+#include <cstring>
 
 namespace NexusEngine {
 void ContentBrowserPanel::RequestMoves(std::vector<std::pair<std::filesystem::path, std::filesystem::path>> moves) {
@@ -79,6 +81,24 @@ void ContentBrowserPanel::RequestMoves(std::vector<std::pair<std::filesystem::pa
 void ContentBrowserPanel::FolderDrop(const EditorContext &context, const std::filesystem::path &folder) {
     if (context.session.IsPlaying() || !ImGui::BeginDragDropTarget()) {
         return;
+    }
+    if(context.content) {
+        if(const auto* entity = ImGui::AcceptDragDropPayload("NEXUS_ENTITY")) {
+            if(entity->DataSize == sizeof(PersistentId) && context.session.Selection().All().size() <= 1) {
+                PersistentId root;
+                std::memcpy(&root, entity->Data, sizeof(root));
+                auto result = context.sceneEdits.CreatePrefab(context.content->Root(), folder, root);
+                if(result) {
+                    context.content->Refresh();
+                } else {
+                    error_ = result.error().GetMessageText();
+                }
+            } else {
+                error_ = context.text.Text("prefab.singleRoot");
+            }
+            ImGui::EndDragDropTarget();
+            return;
+        }
     }
     auto *payload = ImGui::AcceptDragDropPayload("NEXUS_CONTENT_ITEMS");
     const bool multi = payload != nullptr;
