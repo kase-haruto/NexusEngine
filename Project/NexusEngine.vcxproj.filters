@@ -251,6 +251,7 @@
       <Filter>Runtime\Rendering</Filter>
     </ClCompile>
     <ClCompile Include="Editor\Gui\Panels\DetailsPanel.cpp" />
+    <ClCompile Include="Editor\Gui\Panels\RuntimeChangesView.cpp" />
     <ClCompile Include="Editor\Core\EditorSession.cpp" />
     <ClCompile Include="Graphics\Shadow\ShadowSystem.cpp" />
     <ClCompile Include="Graphics\RayTracing\OpticalSystem.cpp" />

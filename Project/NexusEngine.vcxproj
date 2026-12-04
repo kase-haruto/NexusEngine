@@ -168,6 +168,7 @@ xcopy /E /I /Y "$(ProjectDir)Resources" "$(OutDir)Resources"</Command>
     <ClCompile Include="Editor\Services\ContentDependencyGraph.cpp" />
     <ClCompile Include="Editor\Services\SelectionService.cpp" />
     <ClCompile Include="Editor\Gui\Panels\DetailsPanel.cpp" />
+    <ClCompile Include="Editor\Gui\Panels\RuntimeChangesView.cpp" />
     <ClCompile Include="Editor\Gui\ComponentBrowser\ComponentBrowserModel.cpp" />
     <ClCompile Include="Editor\Gui\ComponentBrowser\AddComponentWindow.cpp" />
     <ClCompile Include="Editor\Gui\ComponentBrowser\RemoveComponentMenu.cpp" />
