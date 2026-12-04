@@ -9,6 +9,7 @@
 #include "Graphics/Renderer/PrimitiveRenderer.h"
 #include "Graphics/Renderer/GraphicsSystem.h"
 #include "Runtime/Application/ProjectSettings.h"
+#include "Runtime/Animation/RetargetProfile.h"
 #include "Foundation/Logging/Logger.h"
 #include "Runtime/Scene/Components/CameraComponent.h"
 #include "Foundation/Utility/String/ConvertString.h"
@@ -130,7 +131,12 @@ namespace NexusEngine {
                         const auto range = library->Resolve(request);
                         if(!range) {
                             if(std::ranges::find(required, request) != required.end()) {
-                                return std::unexpected(range.error());
+                                if(range.error().GetCategory() != ErrorCategory::Resource ||
+                                    range.error().GetCode() != kIncompatibleAnimationTarget) {
+                                    return std::unexpected(range.error());
+                                }
+                                // Resolveで準備済みのモデルを公開し、適合しないアニメーションだけを適用しない。
+                                continue;
                             }
                             prepared->previewError = range.error().GetMessageText();
                         }

@@ -46,7 +46,7 @@ void NodeEditor::EndSession() {
     ImNodes::SetCurrentContext(impl_->previous);
     impl_->session = false;
 }
-void NodeEditor::BeginCanvas(float zoom) {
+void NodeEditor::BeginCanvas(float zoom, bool detachLinksWithPinDrag) {
     if(!impl_->session || impl_->canvas || !std::isfinite(zoom) || zoom <= 0) {
         throw std::logic_error("A node canvas requires an active session and positive zoom.");
     }
@@ -74,7 +74,9 @@ void NodeEditor::BeginCanvas(float zoom) {
     style.PinOffset *= zoom;
     style.MiniMapPadding = {style.MiniMapPadding.x*zoom, style.MiniMapPadding.y*zoom};
     style.MiniMapOffset = {style.MiniMapOffset.x*zoom, style.MiniMapOffset.y*zoom};
-    ImNodes::PushAttributeFlag(ImNodesAttributeFlags_EnableLinkDetachWithDragClick);
+    ImNodes::PushAttributeFlag(detachLinksWithPinDrag
+        ? ImNodesAttributeFlags_EnableLinkDetachWithDragClick
+        : ImNodesAttributeFlags_None);
     ImGui::PushID(impl_->context);
     ImNodes::BeginNodeEditor();
     impl_->arrows.clear();
@@ -283,8 +285,8 @@ NodeEditorSession::NodeEditorSession(NodeEditor& editor) : editor_(editor) {
 NodeEditorSession::~NodeEditorSession() {
     editor_.EndSession();
 }
-NodeEditorCanvas::NodeEditorCanvas(NodeEditor& editor, float zoom) : editor_(editor) {
-    editor_.BeginCanvas(zoom);
+NodeEditorCanvas::NodeEditorCanvas(NodeEditor& editor, float zoom, bool detachLinksWithPinDrag) : editor_(editor) {
+    editor_.BeginCanvas(zoom, detachLinksWithPinDrag);
 }
 NodeEditorCanvas::~NodeEditorCanvas() {
     Close();

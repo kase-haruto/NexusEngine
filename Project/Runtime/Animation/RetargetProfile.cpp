@@ -248,6 +248,9 @@ Result<AnimationClip> RetargetAnimation(const AnimationAsset& source, const Mode
     return bound;
 }
 Result<AnimationClip> BindCompatibleAnimation(const AnimationAsset& source, const ModelAssetData& target) {
+    const auto incompatible = [](const char* message) {
+        return Error(ErrorCategory::Resource, kIncompatibleAnimationTarget, std::string("Retarget: ") + message);
+    };
     const auto paths = SkeletonNodePaths(target);
     const auto matching = [](const Matrix4x4& first, const Matrix4x4& second) {
         for(size_t index = 0; index < first.elements.size(); ++index) {
@@ -265,7 +268,7 @@ Result<AnimationClip> BindCompatibleAnimation(const AnimationAsset& source, cons
         const auto& path = source.nodePaths[index];
         const auto found = std::ranges::find(paths, path);
         if(found == paths.end() || std::ranges::count(paths, path) != 1 || std::ranges::count(source.nodePaths, path) != 1) {
-            return std::unexpected(InvalidRetarget("skeleton hierarchy differs; explicit profile required"));
+            return std::unexpected(incompatible("skeleton hierarchy differs; explicit profile required"));
         }
         const auto targetIndex = static_cast<uint32_t>(found - paths.begin());
         if(!source.sourceRestPose.empty()) {
@@ -275,7 +278,7 @@ Result<AnimationClip> BindCompatibleAnimation(const AnimationAsset& source, cons
             const auto& first = source.sourceRestPose[index];
             const auto& second = target.nodes[targetIndex].localTransform;
             if(!matching(MakeAffineMatrix(first.scale, first.rotation, first.translation), MakeAffineMatrix(second.scale, second.rotation, second.translation))) {
-                return std::unexpected(InvalidRetarget("rest pose differs; explicit profile required"));
+                return std::unexpected(incompatible("rest pose differs; explicit profile required"));
             }
         }
         return targetIndex;
@@ -296,7 +299,7 @@ Result<AnimationClip> BindCompatibleAnimation(const AnimationAsset& source, cons
                 }
             }
             if(!found) {
-                return std::unexpected(InvalidRetarget("inverse bind pose differs; explicit profile required"));
+                return std::unexpected(incompatible("inverse bind pose differs; explicit profile required"));
             }
         }
     }
@@ -308,7 +311,7 @@ Result<AnimationClip> BindCompatibleAnimation(const AnimationAsset& source, cons
         }
         channel.nodeIndex = *node;
         if(!channel.weights.empty() && channel.weights.front().value.size() != target.nodes[*node].morphWeights.size()) {
-            return std::unexpected(InvalidRetarget("morph target dimensions differ"));
+            return std::unexpected(incompatible("morph target dimensions differ"));
         }
     }
     return bound;

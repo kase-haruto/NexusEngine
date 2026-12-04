@@ -438,8 +438,12 @@ Result<ModelAssetLibrary::Range> ModelAssetLibrary::Resolve(const Request &reque
             auto targetReference = Reference(Path(profile->targetModel));
             auto requestedTarget = Reference(Path(request.mesh));
             auto sourceReference = Reference(Path(profile->sourceModel));
-            if (!targetReference || !requestedTarget || !sourceReference || *targetReference != *requestedTarget) {
+            if (!targetReference || !requestedTarget || !sourceReference) {
                 return std::unexpected(Invalid("Retarget profile model references do not match the target."));
+            }
+            if (*targetReference != *requestedTarget) {
+                return std::unexpected(Error(ErrorCategory::Resource, kIncompatibleAnimationTarget,
+                    "Retarget profile model references do not match the target."));
             }
             auto sourceAsset = **asset;
             if (!sourceAsset.source.empty()) {

@@ -134,6 +134,7 @@ bool AnimationStudioPanel::IsScrollable() const noexcept {
 bool AnimationStudioPanel::AssetField(const EditorContext& context, const char* label, std::string& value, const char* extension) {
     ImGui::PushID(label);
     bool changed = false;
+    const bool isClip = std::string_view(extension) == ".nxanim";
     const auto path = ResolveAssetReference(document_.root, value);
     std::error_code failure;
     const bool valid = path && std::filesystem::is_regular_file(*path, failure);
@@ -144,6 +145,9 @@ bool AnimationStudioPanel::AssetField(const EditorContext& context, const char* 
     const float gap = ImGui::GetStyle().ItemSpacing.x;
     const bool showActions = available > button * 5;
     if(ImGui::Button("##Reference", {(std::max)(1.0f, available - (showActions ? 2 * (actionWidth + gap) : 0)), button})) {
+        if(isClip) {
+            clipSearch_[0] = '\0';
+        }
         ImGui::OpenPopup("AssetPicker");
     }
     const auto min = ImGui::GetItemRectMin();
@@ -207,7 +211,22 @@ bool AnimationStudioPanel::AssetField(const EditorContext& context, const char* 
         }
     }
     if(ImGui::BeginPopup("AssetPicker")) {
+        if(isClip) {
+            if(ImGui::IsWindowAppearing()) {
+                ImGui::SetKeyboardFocusHere();
+            }
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 24);
+            ImGui::InputTextWithHint("##ClipSearch", "Search clips by name or path", clipSearch_.data(), clipSearch_.size());
+            // 一覧だけをスクロールさせ、検索欄は常に操作できるようにする。
+            ImGui::BeginChild("ClipResults", {ImGui::GetFontSize() * 24, ImGui::GetTextLineHeightWithSpacing() * 10});
+        }
+        const ImGuiTextFilter filter(isClip ? clipSearch_.data() : "");
+        bool hasMatches = false;
         for(const auto& asset : document_.Assets(extension)) {
+            if(!filter.PassFilter(asset.c_str())) {
+                continue;
+            }
+            hasMatches = true;
             if(ImGui::Selectable(asset.c_str(), valid && *path == document_.root / std::filesystem::path(reinterpret_cast<const char8_t*>(asset.c_str())))) {
                 value = asset;
                 const auto file = document_.root / std::filesystem::path(reinterpret_cast<const char8_t*>(asset.c_str()));
@@ -216,7 +235,17 @@ bool AnimationStudioPanel::AssetField(const EditorContext& context, const char* 
                     value = *identity;
                 }
                 changed = true;
+                if(isClip) {
+                    // 子ウィンドウ内の選択を確定し、親のピッカーを閉じる。
+                    ImGui::CloseCurrentPopup();
+                }
             }
+        }
+        if(isClip) {
+            if(!hasMatches) {
+                ImGui::TextDisabled("No matching clips");
+            }
+            ImGui::EndChild();
         }
         ImGui::EndPopup();
     }
@@ -1502,7 +1531,8 @@ void AnimationStudioPanel::DrawControllerGraph(const EditorContext& context, Ani
     bool hovered = false;
     std::vector<UI::NodeEditor::Layout> layouts{{1,{-160,20}},{2,{-160,140}}};
     {
-        UI::NodeEditorCanvas canvas(nodeEditor_, drawZoom);
+        // 接続済みの出力ピンからも、新しい遷移のドラッグを開始できるようにする。
+        UI::NodeEditorCanvas canvas(nodeEditor_, drawZoom, false);
         const auto available = ImGui::GetWindowSize();
         size = {available.x,available.y};
         for(int special : {1,2}) {

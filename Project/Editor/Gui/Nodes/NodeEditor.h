@@ -19,7 +19,7 @@ public:
     NodeEditor& operator=(const NodeEditor&) = delete;
     void BeginSession();
     void EndSession();
-    void BeginCanvas(float zoom = 1);
+    void BeginCanvas(float zoom = 1, bool detachLinksWithPinDrag = true);
     void EndCanvas();
     void BeginNode(int id);
     void EndNode();
@@ -76,7 +76,7 @@ private:
 /** canvas内だけstyle/fontを倍率変更し、他パネルへの漏出を防ぐ。 */
 class NodeEditorCanvas final {
 public:
-    NodeEditorCanvas(NodeEditor& editor, float zoom = 1);
+    NodeEditorCanvas(NodeEditor& editor, float zoom = 1, bool detachLinksWithPinDrag = true);
     ~NodeEditorCanvas();
     void Close();
     NodeEditorCanvas(const NodeEditorCanvas&) = delete;

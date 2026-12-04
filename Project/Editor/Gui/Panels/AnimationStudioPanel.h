@@ -38,6 +38,7 @@ private:
     int pendingNew_ = -1;
     int mode_ = 0;
     std::string saveAsPath_; //< Save Asダイアログの入力。確定まで編集中の参照を変更しない
+    std::array<char, 256> clipSearch_{}; //< 開いているClip選択ポップアップだけで使用する検索入力
     std::map<std::string, float> previewInputs_;
     float zoom_ = 1;
     int morphChannelStart_ = 0; //< 大きなweight配列も4channelずつ編集・描画する

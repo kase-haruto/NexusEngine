@@ -30,5 +30,6 @@ RetargetProfile SuggestRetargetProfile(const ModelAssetData& source, const Model
 Result<AnimationClip> RetargetAnimation(const AnimationAsset& source, const ModelAssetData& target,
     const RetargetProfile& profile);
 /** \brief 補正を指定しない場合の厳密な階層/rest/bind検査とtarget indexへのbinding。 */
+constexpr int32_t kIncompatibleAnimationTarget = 400;
 Result<AnimationClip> BindCompatibleAnimation(const AnimationAsset& source, const ModelAssetData& target);
 }
