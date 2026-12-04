@@ -18,6 +18,7 @@
 #include "Runtime/Scene/Components/AnimationPlayerComponent.h"
 #include "Graphics/Model/ModelAssetLibrary.h"
 #include "Graphics/Model/ModelThumbnail.h"
+#include "Graphics/Model/PrimitiveMeshBuilder.h"
 #include "Runtime/Scene/Components/CameraComponent.h"
 #include "Runtime/Scene/Components/DirectionalLightComponent.h"
 #include "Runtime/Scene/Components/SkyRendererComponent.h"
@@ -76,8 +77,10 @@ void PrefabEditorTransactions() {
     assert(fixture.edits.Create("Entity", "Child"));
     const auto child = fixture.session.GetSelection();
     assert(fixture.edits.Reparent(child, root));
-    assert(fixture.edits.CreatePrefab(assets, assets, root));
-    const auto file = assets / "Prefab1.nxprefab";
+    const auto folder = assets / "Prefabs";
+    std::filesystem::create_directories(folder);
+    assert(fixture.edits.CreatePrefab(assets, folder, root));
+    const auto file = folder / "Prefab1.nxprefab";
     const std::array ids{ReadAssetIdentity(assets, file)};
     assert(!ids.front().empty());
     auto* level = fixture.session.GetLevel();
@@ -96,10 +99,28 @@ void PrefabEditorTransactions() {
     assert(fixture.properties.Undo());
     assert(level->FindEntity(placed).HasComponent<PrefabInstanceComponent>());
 
+    level->FindEntity(placed).GetComponent<NameComponent>()->name = "Applied name";
+    assert(fixture.edits.UpdatePrefab(assets, placed, PrefabSerializer::Update::Apply));
+    Level applied;
+    assert(PrefabSerializer::Load(file, applied));
+    assert(applied.FindEntity(root).GetComponent<NameComponent>()->name == "Applied name");
+    assert(level->FindEntity(root).GetComponent<NameComponent>()->name == "Applied name");
+    assert(fixture.properties.Undo());
+    assert(PrefabSerializer::Load(file, applied));
+    assert(applied.FindEntity(root).GetComponent<NameComponent>()->name == "Root");
+    assert(level->FindEntity(root).GetComponent<NameComponent>()->name == "Root");
+    assert(fixture.properties.Redo());
+    assert(PrefabSerializer::Load(file, applied));
+    assert(applied.FindEntity(root).GetComponent<NameComponent>()->name == "Applied name");
+
+    assert(fixture.edits.CreatePrefabVariant(assets, file));
+    const auto variantFile = folder / "Prefab1 Variant.nxprefab";
+    assert(std::filesystem::exists(variantFile));
     assert(fixture.documents.Save(project / "Main.level"));
     fixture.documents.Request(EditorDocumentService::Action::Open, file);
     assert(fixture.session.IsEditingPrefab() && !fixture.session.StartPlay());
     assert(fixture.session.GetLevel()->GetScene()->GetEntityCount() == 2);
+    assert(!fixture.edits.PlacePrefabs(ids));
     assert(fixture.edits.Create("Entity", "New Root"));
     assert(!fixture.documents.Save());
     assert(fixture.properties.Undo());
@@ -108,6 +129,24 @@ void PrefabEditorTransactions() {
     assert(!fixture.session.IsEditingPrefab());
     assert(fixture.session.GetLevel()->GetScene()->GetEntityCount() == 4);
     std::filesystem::remove_all(project);
+}
+
+void PrefabThumbnailComposition() {
+    const auto cube = PrimitiveMeshBuilder::Build(PrimitiveShape::Cube);
+    assert(cube);
+    const ModelThumbnailPart parts[] = {
+        {&*cube, -1, MakeTranslationMatrix({-3, 0, 0}), {1, 0, 0, 1}},
+        {&*cube, -1, MakeTranslationMatrix({3, 0, 0}), {0, 1, 0, 1}},
+    };
+    const auto preview = CreateModelThumbnail(parts);
+    assert(preview && preview->width == 160 && preview->height == 160);
+    bool red = false, green = false;
+    for (size_t offset = 0; offset < preview->rgbaPixels.size(); offset += 4) {
+        const auto* pixel = preview->rgbaPixels.data() + offset;
+        red = red || (pixel[0] > 43 && pixel[1] == 0 && pixel[2] == 0);
+        green = green || (pixel[1] > 43 && pixel[0] == 0 && pixel[2] == 0);
+    }
+    assert(red && green);
 }
 
 void RuntimePropertyEditing() {
@@ -1477,6 +1516,7 @@ int main(int argc, char** argv) {
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
     if(argc == 2 && std::string_view(argv[1]) == "--prefab") {
         PrefabEditorTransactions();
+        PrefabThumbnailComposition();
         RunPrefabWorldCommandTest();
         return 0;
     }

@@ -134,6 +134,8 @@ namespace NexusEngine {
 
 		template<typename Component>
 		bool RemoveComponent(EntityId id);
+		/** \brief 反射で解決済みの型からComponentを解除する。 */
+		bool RemoveComponent(EntityId id, std::type_index type);
 
 		/**
 		 * \brief 指定した全Componentを持つ生存Entityを密なStorageから反復する

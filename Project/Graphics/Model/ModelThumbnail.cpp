@@ -39,48 +39,64 @@ DecodedImage CreateImageThumbnail(const DecodedImage& source) {
     return result;
 }
 Result<DecodedImage> CreateModelThumbnail(const ModelAssetData& asset, int selectedNode) {
-    ModelInstance pose;
-    auto initialized = pose.Initialize(asset);
-    if(!initialized) return std::unexpected(initialized.error());
+    const ModelThumbnailPart part{&asset, selectedNode, Matrix4x4::Identity(), {1, 1, 1, 1}};
+    return CreateModelThumbnail(std::span(&part, 1));
+}
+
+Result<DecodedImage> CreateModelThumbnail(std::span<const ModelThumbnailPart> parts) {
     struct Triangle { Vector3 p[3]; std::array<float,4> color; };
     std::vector<Triangle> triangles;
     Vector3 low{1e30f,1e30f,1e30f}, high{-1e30f,-1e30f,-1e30f};
-    for(size_t node=0;node<asset.nodes.size();++node) {
-        if(selectedNode >= 0 && node != static_cast<size_t>(selectedNode)) continue;
-        for(auto meshIndex : asset.nodes[node].meshIndices) {
-            if(meshIndex >= asset.meshes.size()) continue;
-            const auto& mesh=asset.meshes[meshIndex];
-            if(mesh.vertexStride != sizeof(ModelVertex)) continue;
-            for(const auto& part : mesh.submeshes) for(uint32_t first=0;first+2<part.indexCount;first+=3) {
-                Triangle triangle{}; triangle.color={.7f,.75f,.8f,1};
-                if(part.materialSlot < asset.materials.size()) triangle.color=asset.materials[part.materialSlot].baseColorFactor;
-                bool valid=true;
-                for(size_t corner=0;corner<3;++corner) {
-                    const size_t index=static_cast<size_t>(part.firstIndex)+first+corner;
-                    const size_t stride=mesh.indexFormat==IndexFormat::UInt16?2:4;
-                    if((index+1)*stride>mesh.indexData.size()) { valid=false; break; }
-                    uint32_t vertex=0;
-                    if(stride==2) { uint16_t value; std::memcpy(&value,mesh.indexData.data()+index*2,2); vertex=value; }
-                    else std::memcpy(&vertex,mesh.indexData.data()+index*4,4);
-                    const int64_t offset=static_cast<int64_t>(vertex)+part.vertexOffset;
-                    if(offset<0 || (static_cast<size_t>(offset)+1)*mesh.vertexStride>mesh.vertexData.size()) { valid=false; break; }
-                    ModelVertex input; std::memcpy(&input,mesh.vertexData.data()+static_cast<size_t>(offset)*mesh.vertexStride,sizeof(input));
-                    Vector3 p{input.position[0],input.position[1],input.position[2]};
-                    if(mesh.skinIndex != MeshAssetData::kNoSkin) {
-                        if(const auto* palette=pose.GetSkinPalette(mesh.skinIndex)) {
-                            Vector3 skinned{};
-                            for(size_t joint=0;joint<4;++joint) {
-                                const auto indexJoint=static_cast<size_t>(input.jointIndices[joint]);
-                                if(indexJoint<palette->size()) skinned=skinned+Transform(p,(*palette)[indexJoint])*input.jointWeights[joint];
+    // 全Entityを同じ投影面に描くため、全モデルのBoundsを先に集計する。
+    for (const auto& source : parts) {
+        const auto& asset = *source.asset;
+        ModelInstance pose;
+        auto initialized = pose.Initialize(asset);
+        if (!initialized) {
+            return std::unexpected(initialized.error());
+        }
+        const auto selectedNode = source.node;
+        for(size_t node=0;node<asset.nodes.size();++node) {
+            if(selectedNode >= 0 && node != static_cast<size_t>(selectedNode)) continue;
+            for(auto meshIndex : asset.nodes[node].meshIndices) {
+                if(meshIndex >= asset.meshes.size()) continue;
+                const auto& mesh=asset.meshes[meshIndex];
+                if(mesh.vertexStride != sizeof(ModelVertex)) continue;
+                for(const auto& part : mesh.submeshes) for(uint32_t first=0;first+2<part.indexCount;first+=3) {
+                    Triangle triangle{}; triangle.color={.7f,.75f,.8f,1};
+                    if(part.materialSlot < asset.materials.size()) triangle.color=asset.materials[part.materialSlot].baseColorFactor;
+                    for (size_t channel = 0; channel < triangle.color.size(); ++channel) {
+                        triangle.color[channel] *= source.tint[channel];
+                    }
+                    bool valid=true;
+                    for(size_t corner=0;corner<3;++corner) {
+                        const size_t index=static_cast<size_t>(part.firstIndex)+first+corner;
+                        const size_t stride=mesh.indexFormat==IndexFormat::UInt16?2:4;
+                        if((index+1)*stride>mesh.indexData.size()) { valid=false; break; }
+                        uint32_t vertex=0;
+                        if(stride==2) { uint16_t value; std::memcpy(&value,mesh.indexData.data()+index*2,2); vertex=value; }
+                        else std::memcpy(&vertex,mesh.indexData.data()+index*4,4);
+                        const int64_t offset=static_cast<int64_t>(vertex)+part.vertexOffset;
+                        if(offset<0 || (static_cast<size_t>(offset)+1)*mesh.vertexStride>mesh.vertexData.size()) { valid=false; break; }
+                        ModelVertex input; std::memcpy(&input,mesh.vertexData.data()+static_cast<size_t>(offset)*mesh.vertexStride,sizeof(input));
+                        Vector3 p{input.position[0],input.position[1],input.position[2]};
+                        if(mesh.skinIndex != MeshAssetData::kNoSkin) {
+                            if(const auto* palette=pose.GetSkinPalette(mesh.skinIndex)) {
+                                Vector3 skinned{};
+                                for(size_t joint=0;joint<4;++joint) {
+                                    const auto indexJoint=static_cast<size_t>(input.jointIndices[joint]);
+                                    if(indexJoint<palette->size()) skinned=skinned+Transform(p,(*palette)[indexJoint])*input.jointWeights[joint];
+                                }
+                                p=skinned;
                             }
-                            p=skinned;
-                        }
-                    } else p=Transform(p,pose.GetNodeWorldTransforms()[node]);
-                    p=View(p); triangle.p[corner]=p;
-                    low={std::min(low.x,p.x),std::min(low.y,p.y),std::min(low.z,p.z)};
-                    high={std::max(high.x,p.x),std::max(high.y,p.y),std::max(high.z,p.z)};
+                        } else p=Transform(p,pose.GetNodeWorldTransforms()[node]);
+                        p = View(Transform(p, source.transform));
+                        triangle.p[corner] = p;
+                        low={std::min(low.x,p.x),std::min(low.y,p.y),std::min(low.z,p.z)};
+                        high={std::max(high.x,p.x),std::max(high.y,p.y),std::max(high.z,p.z)};
+                    }
+                    if(valid) triangles.push_back(triangle);
                 }
-                if(valid) triangles.push_back(triangle);
             }
         }
     }

@@ -124,7 +124,8 @@ namespace NexusEngine {
             std::vector<ModelAssetLibrary::Request> previewRequests);
 		Result<void> PrepareCameraPreview(bool requested);
 		void FinishAssetPreparation() noexcept;
-		ImTextureRef RequestAssetPreview(const std::string& key, const std::string& reference, bool texture, int node);
+		ImTextureRef RequestAssetPreview(const std::string& key, const std::string& reference, bool texture, int node,
+            const std::filesystem::path& prefab = {});
 		std::future<Result<std::unique_ptr<PreparedAssets>>> assetBuild_; //< 同時実行は1件。旧資源を描画しながら準備する
 		std::stop_source assetBuildCancellation_;
 		std::future<Result<std::unique_ptr<PreparedAssets>>> previewBuild_; //< カメラ表示の開始時も同期ロードしない

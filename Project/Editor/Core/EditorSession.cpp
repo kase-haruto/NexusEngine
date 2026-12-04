@@ -1,4 +1,6 @@
 #include "EditorSession.h"
+#include "Runtime/Level/Prefab.h"
+#include "Runtime/Scene/Components/PrefabInstanceComponent.h"
 #include "Foundation/Logging/Logger.h"
 #include "Runtime/Scene/Components/TransformComponent.h"
 #include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
@@ -222,7 +224,11 @@ NexusEngine::Result<void> NexusEngine::EditorSession::UpdatePreview(float deltaT
 
 NexusEngine::Result<void> NexusEngine::EditorSession::Open(const std::filesystem::path& path) {
 	auto document = std::make_unique<LevelDocument>(reflection_);
-	auto result = document->Open(path);
+    auto assets = inputAssetRoot_;
+    if (assets.empty() && !resourceRoot_.empty()) {
+        assets = resourceRoot_ / "Assets";
+    }
+	auto result = document->Open(path, assets);
 	if(!result) return result;
     if(!document->GetLevel()->SetPhysicsModelSource(physicsModels_)) return std::unexpected(Error(ErrorCategory::Resource,260,"Cannot configure document collision assets."));
     if(!resourceRoot_.empty()) { auto resources=document->GetLevel()->SetResourceRoot(resourceRoot_); if(!resources) return resources; }
@@ -238,8 +244,30 @@ NexusEngine::Result<void> NexusEngine::EditorSession::Open(const std::filesystem
             return configured;
         }
     }
+    bool prefabUpdated = false;
+    if (!assets.empty() && path.extension() != ".nxprefab") {
+        auto& level = *document->GetLevel();
+        std::vector<PersistentId> instances;
+        level.GetScene()->ForEach<PrefabInstanceComponent, PersistentIdComponent>(
+            [&](Entity, const PrefabInstanceComponent& link, const PersistentIdComponent& id) {
+                if (link.instance == id.value) {
+                    instances.push_back(id.value);
+                }
+            });
+        for (const auto id : instances) {
+            // 個別の競合や欠落アセットがあっても、保存済みシーンは開けるようにする。
+            bool changed = false;
+            const auto updated = PrefabSerializer::UpdateInstance(assets, level, level.FindEntity(id),
+                PrefabSerializer::Update::Refresh, &changed);
+            if (!updated) {
+                NEXUS_LOG_WARNING("Prefab", updated.error().GetMessageText());
+            }
+            prefabUpdated = prefabUpdated || changed;
+        }
+    }
 	Close();
 	levelDocument_ = std::move(document);
+    dirty_ = prefabUpdated;
 	return {};
 }
 

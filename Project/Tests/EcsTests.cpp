@@ -1,4 +1,4 @@
-﻿// c++
+// c++
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -557,6 +557,86 @@ namespace NexusEngine::Tests {
         Level restored;
         assert(restored.Load(levelPath));
         assert(restored.FindEntity(firstId).GetComponent<PrefabInstanceComponent>()->assetId == *id);
+        // 配置位置と子の個別変更を残しつつ、アセットの更新と追加Entityを反映する。
+        auto instance = world.FindEntity(firstId);
+        instance.GetComponent<TransformComponent>()->translation.x = 42.0f;
+        PersistentId instanceChild;
+        world.GetScene()->ForEach<PrefabInstanceComponent>([&](Entity member, const PrefabInstanceComponent& link) {
+            if (link.instance == firstId && link.localId == local) {
+                instanceChild = member.GetComponent<PersistentIdComponent>()->value;
+            }
+        });
+        assert(instanceChild.IsValid());
+        world.FindEntity(instanceChild).GetComponent<NameComponent>()->name = "Override";
+        Level asset;
+        assert(PrefabSerializer::Load(path, asset));
+        const auto assetRootId = root.GetComponent<PersistentIdComponent>()->value;
+        asset.FindEntity(assetRootId).GetComponent<NameComponent>()->name = "Updated";
+        auto extra = asset.CreateEntity("Added");
+        assert(TransformSystem{}.SetParent(*asset.GetScene(), extra, asset.FindEntity(assetRootId)));
+        assert(PrefabSerializer::SaveDocument(path, asset, true));
+        using Update = PrefabSerializer::Update;
+        assert(PrefabSerializer::UpdateInstance(assets, world, instance, Update::Refresh));
+        assert(world.FindEntity(firstId).GetComponent<NameComponent>());
+        assert(world.FindEntity(instanceChild).GetComponent<NameComponent>());
+        assert(world.FindEntity(firstId).GetComponent<NameComponent>()->name == "Updated");
+        assert(world.FindEntity(firstId).GetComponent<TransformComponent>()->translation.x == 42.0f);
+        assert(world.FindEntity(instanceChild).GetComponent<NameComponent>()->name == "Override");
+        assert(world.GetScene()->GetEntityCount() == 10);
+
+        // 競合時は候補を公開せず、Revertで現行アセットに戻せる。
+        asset.FindEntity(local).GetComponent<NameComponent>()->name = "Changed in asset";
+        assert(PrefabSerializer::SaveDocument(path, asset, true));
+        assert(!PrefabSerializer::UpdateInstance(assets, world, world.FindEntity(firstId), Update::Refresh));
+        assert(world.FindEntity(instanceChild).GetComponent<NameComponent>()->name == "Override");
+        assert(PrefabSerializer::UpdateInstance(assets, world, world.FindEntity(firstId), Update::Revert));
+        assert(world.FindEntity(instanceChild).GetComponent<NameComponent>()->name == "Changed in asset");
+        world.FindEntity(instanceChild).GetComponent<NameComponent>()->name = "Applied";
+        assert(PrefabSerializer::UpdateInstance(assets, world, world.FindEntity(firstId), Update::Apply));
+        assert(PrefabSerializer::Load(path, asset));
+        assert(asset.FindEntity(local).GetComponent<NameComponent>()->name == "Applied");
+
+        const auto variantFile = assets / "Variant.nxprefab";
+        assert(PrefabSerializer::SaveVariant(variantFile, world, assets, path));
+        auto variantId = EnsureAssetIdentity(assets, variantFile);
+        assert(variantId);
+        Level variant;
+        assert(PrefabSerializer::LoadResolved(variantFile, variant, assets));
+        PersistentId variantRoot;
+        variant.GetScene()->ForEach<PrefabInstanceComponent, PersistentIdComponent>(
+            [&](Entity, const PrefabInstanceComponent& link, const PersistentIdComponent& member) {
+                if (link.instance == member.value) {
+                    variantRoot = member.value;
+                }
+            });
+        assert(variantRoot.IsValid());
+        variant.FindEntity(variantRoot).GetComponent<NameComponent>()->name = "Variant override";
+        assert(PrefabSerializer::SaveDocument(variantFile, variant, true));
+
+        Level container;
+        assert(container.SetResourceRoot(project));
+        assert(container.LoadEmpty());
+        PrefabPlacement nestedPlacement;
+        nestedPlacement.parent = container.CreateEntity("Container");
+        assert(container.Instantiate({*variantId}, nestedPlacement));
+        const auto containerFile = assets / "Container.nxprefab";
+        assert(PrefabSerializer::SaveDocument(containerFile, container, false));
+        auto containerId = EnsureAssetIdentity(assets, containerFile);
+        assert(containerId);
+
+        auto inherited = asset.CreateEntity("Inherited");
+        assert(TransformSystem{}.SetParent(*asset.GetScene(), inherited, asset.FindEntity(assetRootId)));
+        assert(PrefabSerializer::SaveDocument(path, asset, true));
+        assert(PrefabSerializer::LoadResolved(variantFile, variant, assets));
+        assert(variant.GetScene()->GetEntityCount() == 4);
+        assert(variant.FindEntity(variantRoot).GetComponent<NameComponent>()->name == "Variant override");
+        assert(PrefabSerializer::LoadResolved(containerFile, container, assets));
+        assert(container.GetScene()->GetEntityCount() == 5);
+        // Container → Variant → Baseがある状態で、BaseをContainerの内容で置換すると循環する。
+        assert(!PrefabSerializer::SaveDocument(path, container, true));
+        assert(PrefabSerializer::Load(path, asset));
+        assert(asset.GetScene()->GetEntityCount() == 4);
+
         const auto renamed = assets / "Renamed.nxprefab";
         assert(RenameAssetWithIdentity(assets, path, renamed));
         assert(world.Instantiate(reference, {}));

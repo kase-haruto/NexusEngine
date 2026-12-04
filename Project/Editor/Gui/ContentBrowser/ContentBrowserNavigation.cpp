@@ -90,6 +90,7 @@ void ContentBrowserPanel::DrawToolbar(const EditorContext &context) {
     if (ImGui::SmallButton(context.text.Text(active.label).c_str())) {
         pendingNavigate_ = ContentLocation{rootIndex_, active.catalog->Root()};
     }
+    FolderDrop(context, active.catalog->Root());
     auto path = active.catalog->Root();
     for (const auto &part : active.current.lexically_relative(path)) {
         if (part == "." || part.empty()) {
@@ -105,6 +106,7 @@ void ContentBrowserPanel::DrawToolbar(const EditorContext &context) {
         if (ImGui::SmallButton(AssetCatalog::Utf8(part).c_str())) {
             pendingNavigate_ = ContentLocation{rootIndex_, path};
         }
+        FolderDrop(context, path);
         ImGui::PopID();
     }
     if (ImGui::BeginPopup("ContentPathInput")) {

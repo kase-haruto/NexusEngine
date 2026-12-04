@@ -8,11 +8,23 @@ namespace NexusEngine {
     public:
         /** \brief rootとその子孫を保存する。元のWorldは変更しない。 */
         [[nodiscard]] static Result<void> Save(const std::filesystem::path& path, Level& source,
-            Entity root, bool replace = false);
+            Entity root, bool replace = false, bool retainRootLink = false);
         /** \brief 独立した編集Levelを単一ルートとして保存する。 */
         [[nodiscard]] static Result<void> SaveDocument(const std::filesystem::path& path, Level& level, bool replace);
+        /** \brief 基底アセットを参照する独立したPrefabを作成する。 */
+        [[nodiscard]] static Result<void> SaveVariant(const std::filesystem::path& path, Level& host,
+            const std::filesystem::path& assets, const std::filesystem::path& base);
+        enum class Update { Refresh, Revert, Apply };
+        /** \brief インスタンスの値を元アセットと比較し、指定方向に反映する。 */
+        [[nodiscard]] static Result<void> UpdateInstance(const std::filesystem::path& assets, Level& level,
+            Entity selected, Update operation, bool* changed = nullptr);
+        /** \brief 作成直後のインスタンスに元アセットの基準値を記録する。 */
+        [[nodiscard]] static Result<void> RecordBaseline(Level& level, Entity root);
         /** \brief Prefabを検証して独立したLevelへ読み込む。失敗時は元のLevelを保持する。 */
         [[nodiscard]] static Result<void> Load(const std::filesystem::path& path, Level& destination);
+        /** \brief Nested PrefabとVariantの参照を解決し、循環依存を拒否する。 */
+        [[nodiscard]] static Result<void> LoadResolved(const std::filesystem::path& path, Level& destination,
+            const std::filesystem::path& assets);
     };
 
     /** \brief Project Assets内のPrefabを指す永続参照。 */

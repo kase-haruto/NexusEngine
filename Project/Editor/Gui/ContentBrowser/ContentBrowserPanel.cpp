@@ -402,6 +402,32 @@ void ContentBrowserPanel::Draw(const EditorContext &context) {
     }
     DrawAssetView(context);
     ImGui::EndTable();
+    const auto refreshPrefabFolder = [&](const std::filesystem::path& folder) {
+        context.content->Refresh();
+        if (const auto root = services_->RootFor(folder); root && services_->roots[*root].catalog != context.content) {
+            services_->roots[*root].catalog->Refresh();
+        }
+    };
+    if (prefabDrop_ && context.content) {
+        auto [folder, root] = std::move(*prefabDrop_);
+        prefabDrop_.reset();
+        const auto created = context.sceneEdits.CreatePrefab(context.content->Root(), folder, root);
+        if (created) {
+            refreshPrefabFolder(folder);
+        } else {
+            error_ = created.error().GetMessageText();
+        }
+    }
+    if (prefabVariant_ && context.content) {
+        const auto base = std::move(*prefabVariant_);
+        prefabVariant_.reset();
+        const auto created = context.sceneEdits.CreatePrefabVariant(context.content->Root(), base);
+        if (created) {
+            refreshPrefabFolder(base.parent_path());
+        } else {
+            error_ = created.error().GetMessageText();
+        }
+    }
     if (pendingNavigate_) {
         Navigate(pendingNavigate_->root, pendingNavigate_->path);
         pendingNavigate_.reset();

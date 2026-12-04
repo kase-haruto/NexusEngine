@@ -22,7 +22,7 @@ flowchart LR
 
 ## Editor
 
-- Outliner の単一 Entity を右クリックして **Create Prefab** を選ぶ。親の配下を含めて Project Assets のルートに保存し、元 Entity に対応情報を付ける。Content Browser の Project Assets フォルダーをドロップ先にも使用できる。
+- Outliner の単一 Entity を右クリックして **Create Prefab** を選ぶ。親の配下を含めて Project Assets のルートに保存し、元 Entity に対応情報を付ける。Outliner の行を Content Browser の Project Assets 内にあるフォルダー行、タイル、またはパンくずにドロップすると、そのフォルダーに作成できる。
 - Content Browser の作成メニューから、名前と Transform を持つルートだけの Prefab を作成できる。
 - Content Browser から Viewport または Outliner へドラッグする。Outliner の Entity 行は親、Root 行はシーンルートになる。Viewport の配置間隔は既存のモデル配置と同じ。
 - Content Browser のダブルクリックまたは Details の **Open Prefab** で独立した編集文書を開く。既存の Outliner、Details、Viewport、Undo / Redo を使う。Save では単一ルートを検証する。**Return to Scene** は未保存確認を経て元の Level を開き直す。文書切替時は Undo 履歴と選択をリセットする。
@@ -63,17 +63,20 @@ var bullet = World.Instantiate(BulletPrefab, new LocalTransform
 
 Details の Asset picker または Content Browser から参照を割り当てる。C# のワールドサービスは C++ と同じ生成処理を使用する。無効な参照や生成エラーは既存のワールド API と同様に例外になる。Play 中の生成は Play World に属する。
 
-## 現在の範囲
+## インスタンスの変更とアセット更新
 
-保存されたインスタンス対応情報は、プロパティ差分、Apply / Revert、競合管理、アセット更新時の伝播に必要な基礎となる。これらの処理、Nested Prefab、Variant、Prefab の描画サムネイルは未実装。Prefab の編集文書に別 Prefab を配置する操作は拒否する。独自 Component の Entity 参照には、Managed / DLL 値 Component と同等の型付き再マップ処理が必要になる。
+- **インスタンスを更新** は、配置時または前回更新時の基準、現在のインスタンス、最新のアセットを比較する。アセット側だけで変わったプロパティと階層を取り込み、インスタンスだけの変更を残す。シーンを開くときにも同じ比較を行う。
+- **Prefab に適用** は、インスタンスの変更をアセットに保存し、開いているシーン内で同じアセットを使う他のインスタンスも更新する。アセットとシーンは同じ Undo / Redo 操作で戻せる。アセットが外部で変更された場合、Undo / Redo はそのファイルを上書きしない。
+- **インスタンスを元に戻す** は、選択したインスタンスを最新のアセットに合わせる。配置ルートの親とローカル TRS はどの操作でもシーン側に残る。
+- 同じプロパティの異なる編集や、変更された Entity の削除などは競合として報告する。競合しているインスタンスの状態は保持する。旧シーンの基準値が空でアセットとインスタンスがすでに異なる場合は、Revert で基準を作り直せる。
 
-## 差分管理と派生の設計案
+## Nested Prefab と Variant
 
-差分のキーはローカル Entity ID、Component 型 ID、必要に応じた Script slot ID、Property ID の順で指定する。保存した基準リビジョン、現在のアセット、現在のインスタンスを三者比較すると、未編集の値だけを更新できる。削除は明示的な差分として記録し、対象がアセットから消えた場合は競合として保持する。ルートの配置補正はシーン側の値として扱う。
+Prefab 編集中に Content Browser から別の Prefab をドラッグすると、選択した親の配下に配置できる。空白にドロップした場合は文書のルートを親にする。Nested Prefab のアセット参照は保存され、親 Prefab を読み込むときに子のアセット更新を取り込む。依存関係が循環する場合は読込または保存時にエラーになる。
 
-Apply / Revert は同じ差分を別の方向へ反映する編集コマンドにする。Asset の書き換えとシーンの変更をひとつの Undo 単位にまとめるには、両方の前後状態を保持し、対象のリビジョンを検査してから適用する必要がある。
+Content Browser で `.nxprefab` を右クリックし、**Prefab Variant を作成** を選ぶと、同じフォルダーに派生アセットを作成する。Variant の値は基底アセットから継承し、Variant 文書で編集した値を保持する。シーンの Variant インスタンスから Apply すると、参照先の Variant が更新される。
 
-Nested Prefab は外側のローカル ID と内側のインスタンス ID を別々に保持する。Variant は基底 Asset UUID と派生差分から解決し、シーン側の Apply は直接参照している Variant を対象にする。依存をロードする際は、現在解決中の UUID への再訪を循環参照として拒否する。
+描画対象を持つ Prefab は、Content Browser のグリッドとツールチップにモデルと組み込み形状のプレビューを表示する。
 
 ## 変更ファイル
 

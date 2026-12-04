@@ -8,9 +8,11 @@ Result<void> LevelDocument::Create(std::optional<std::string> name) {
     if(!result) return result;
     level_ = std::move(level); filePath_.reset(); return {};
 }
-Result<void> LevelDocument::Open(const std::filesystem::path& path) {
+Result<void> LevelDocument::Open(const std::filesystem::path& path, const std::filesystem::path& assets) {
     auto level = std::make_unique<Level>("Level", reflection_);
-    auto result = path.extension() == ".nxprefab" ? PrefabSerializer::Load(path, *level) : level->Load(path);
+    auto result = path.extension() == ".nxprefab"
+        ? (assets.empty() ? PrefabSerializer::Load(path, *level) : PrefabSerializer::LoadResolved(path, *level, assets))
+        : level->Load(path);
     if(!result) return result;
     level_ = std::move(level); filePath_ = path; return {};
 }

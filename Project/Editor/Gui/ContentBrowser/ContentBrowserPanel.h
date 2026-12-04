@@ -41,6 +41,8 @@ class ContentBrowserPanel final : public IEditorPanel {
     void DrawImport(const EditorContext &context);
     void RequestMoves(std::vector<std::pair<std::filesystem::path, std::filesystem::path>> moves);
     void DrawMutation(const EditorContext &context);
+    std::optional<std::pair<std::filesystem::path, PersistentId>> prefabDrop_;
+    std::optional<std::filesystem::path> prefabVariant_;
     void FolderDrop(const EditorContext &context, const std::filesystem::path &folder);
     void DrawToolbar(const EditorContext &context);
     void DrawSources(const EditorContext &context);

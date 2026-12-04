@@ -9,6 +9,7 @@
 #include "Editor/Gui/ReflectedPropertyEditor.h"
 #include "Editor/Gui/Widgets/SourceAttachment.h"
 #include "Editor/Gui/Widgets/SearchBar.h"
+#include "Editor/Gui/Widgets/AssetPropertyWidget.h"
 #include "Editor/Gui/Widgets/EditorIconButton.h"
 #include "Tools/Project/SourceCodeEditor.h"
 #include "ThirdParty/imgui/imgui.h"
@@ -76,6 +77,7 @@ void DetailsPanel::Draw(const EditorContext& inputContext) {
         const auto& assets = context.content->Root();
         const auto revision = context.content->Revision();
         if(prefabAsset_ != link->assetId || prefabRoot_ != assets || prefabRevision_ != revision) {
+            prefabError_.clear();
             prefabAsset_ = link->assetId;
             prefabRoot_ = assets;
             prefabRevision_ = revision;
@@ -105,6 +107,33 @@ void DetailsPanel::Draw(const EditorContext& inputContext) {
             !context.session.IsPlaying())) {
             context.sceneEdits.UnpackPrefab(id);
             return;
+        }
+        if (!prefabFile_.empty() && !context.session.IsPlaying()) {
+            using Update = PrefabSerializer::Update;
+            const std::pair<const char*, Update> operations[] = {{"prefab.refresh", Update::Refresh},
+                {"prefab.apply", Update::Apply}, {"prefab.revert", Update::Revert}};
+            for (const auto& [label, operation] : operations) {
+                if (!ImGui::Button(context.text.Text(label).c_str())) {
+                    ImGui::SameLine();
+                    continue;
+                }
+                const auto result = context.sceneEdits.UpdatePrefab(assets, id, operation);
+                prefabError_ = result ? std::string{} : result.error().GetMessageText();
+                if (result) {
+                    if (operation == Update::Apply) {
+                        context.content->Refresh();
+                        if (context.assets) {
+                            context.assets->RefreshPreviews(false);
+                        }
+                    }
+                }
+                // 編集transactionがSceneを交換するため、このframeでは旧Entityを参照しない。
+                return;
+            }
+            ImGui::NewLine();
+            if (!prefabError_.empty()) {
+                ImGui::TextWrapped("%s", prefabError_.c_str());
+            }
         }
         ImGui::Separator();
     }

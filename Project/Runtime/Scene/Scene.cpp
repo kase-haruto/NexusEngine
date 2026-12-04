@@ -140,6 +140,19 @@ namespace NexusEngine {
 		auto freeIndices = layout.freeIndices;
 		entitySlots_ = std::move(slots); freeEntityIndices_ = std::move(freeIndices); livingEntityCount_ = living;
 	}
+	bool Scene::RemoveComponent(EntityId id, std::type_index type) {
+		if (iterationDepth_ != 0 || !IsAlive(id)) {
+			return false;
+		}
+		const auto storage = componentStorages_.find(type);
+		if (storage == componentStorages_.end()) {
+			return false;
+		}
+		const auto before = storage->second->GetSize();
+		storage->second->Remove(id.index);
+		return storage->second->GetSize() < before;
+	}
+
 	std::unique_ptr<Scene> Scene::Clone() const {
 		if(iterationDepth_ != 0) return {};
 		auto copy = std::make_unique<Scene>();

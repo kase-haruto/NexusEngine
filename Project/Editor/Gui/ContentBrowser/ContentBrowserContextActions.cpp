@@ -154,6 +154,13 @@ void ContentBrowserPanel::DrawEntryActions(const EditorContext &context, const A
     const auto &type = catalog.Types().Find(entry.typeKey);
     DrawCreateMenu(context, entry.directory ? entry.path : entry.path.parent_path());
     const auto entryRoot = services_->RootFor(entry.path);
+    const auto assetRelative = context.content ? entry.path.lexically_relative(context.content->Root()) : std::filesystem::path{};
+    if (entry.path.extension() == ".nxprefab" && entryRoot && !services_->roots[*entryRoot].readOnly &&
+        !assetRelative.empty() && !assetRelative.is_absolute() && *assetRelative.begin() != ".." &&
+        UI::IconMenuItem("asset_prefab", context.text.Text("prefab.variant").c_str(), false,
+            !context.session.IsPlaying())) {
+        prefabVariant_ = entry.path;
+    }
     DrawClipboardActions(context, entry.directory ? entry.path : entry.path.parent_path());
     ImGui::Separator();
     if (UI::IconMenuItem("folder_open", context.text.Text("cb.showFolder").c_str(), false, entryRoot.has_value())) {

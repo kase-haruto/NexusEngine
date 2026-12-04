@@ -82,19 +82,18 @@ void ContentBrowserPanel::FolderDrop(const EditorContext &context, const std::fi
     if (context.session.IsPlaying() || !ImGui::BeginDragDropTarget()) {
         return;
     }
-    if(context.content) {
-        if(const auto* entity = ImGui::AcceptDragDropPayload("NEXUS_ENTITY")) {
-            if(entity->DataSize == sizeof(PersistentId) && context.session.Selection().All().size() <= 1) {
+    const auto target = services_->RootFor(folder);
+    const auto relative = context.content ? folder.lexically_relative(context.content->Root()) : std::filesystem::path{};
+    if (target && !services_->roots[*target].readOnly && !services_->roots[*target].source &&
+        !relative.empty() && !relative.is_absolute() && *relative.begin() != "..") {
+        if (const auto* entity = ImGui::AcceptDragDropPayload("NEXUS_ENTITY")) {
+            if (entity->DataSize == sizeof(PersistentId)) {
                 PersistentId root;
                 std::memcpy(&root, entity->Data, sizeof(root));
-                auto result = context.sceneEdits.CreatePrefab(context.content->Root(), folder, root);
-                if(result) {
-                    context.content->Refresh();
-                } else {
-                    error_ = result.error().GetMessageText();
+                if (root.IsValid()) {
+                    // 描画中の一覧を更新すると行の参照が無効になるため、描画後に作成する。
+                    prefabDrop_ = std::make_pair(folder, root);
                 }
-            } else {
-                error_ = context.text.Text("prefab.singleRoot");
             }
             ImGui::EndDragDropTarget();
             return;

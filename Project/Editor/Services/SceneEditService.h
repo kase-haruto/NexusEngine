@@ -1,5 +1,6 @@
 #pragma once
 #include "PropertyEditService.h"
+#include "Runtime/Level/Prefab.h"
 #include "Editor/Core/EditorSession.h"
 #include <span>
 
@@ -18,8 +19,12 @@ public:
         PersistentId root = {});
     /** \brief 選択Entityのインスタンス対応だけを一件のUndoで解除する。 */
     bool UnpackPrefab(PersistentId entity);
+    [[nodiscard]] Result<void> CreatePrefabVariant(const std::filesystem::path& assets,
+        const std::filesystem::path& base);
     /** \brief ルートの現在値を別インスタンスへ複製する。 */
     bool DuplicatePrefab(PersistentId entity);
+    [[nodiscard]] Result<void> UpdatePrefab(const std::filesystem::path& assets, PersistentId entity,
+        PrefabSerializer::Update operation);
     /** \brief ProjectのPrefabを配置し、構造変更を一件のUndoへ記録する。 */
     bool PlacePrefabs(std::span<const std::string> references, PersistentId parent = {}, bool viewport = false);
     bool CreateModels(std::span<const std::pair<std::string, std::string>> models);
@@ -45,7 +50,8 @@ public:
     /** \brief 指定TypeのScriptだけを共通transactionで解除し、別Scriptの保存値を維持する */
     bool DetachScript(const TypeDescriptor& type, PersistentId instance = {});
 private:
-    bool Execute(std::string label, const std::function<bool(Level&)>& apply);
+    bool Execute(std::string label, const std::function<bool(Level&)>& apply,
+        std::function<bool(bool undo)> restoreAsset = {});
     EditorSession& session_; //< Worldと選択の所有者
     PropertyEditService& properties_; //< 共通履歴と編集確定
 };

@@ -14,7 +14,7 @@ ContentItemRegistry::ContentItemRegistry() {
               ContentPreview::Texture});
     Register({"Material", "asset.material", "asset_material", {".mat", ".nxmat"}});
     Register({"Level", "asset.level", "asset_level", {".level"}});
-    Register({"Prefab", "asset.prefab", "asset_prefab", {".prefab", ".nxprefab"}});
+    Register({"Prefab", "asset.prefab", "asset_prefab", {".prefab", ".nxprefab"}, ContentPreview::Prefab});
     Register({"Animation", "asset.animation", "asset_animation", {".nxanim"}});
     Register({"Animator", "asset.animator", "asset_animation", {".nxcontroller"}});
     Register({"Timeline", "asset.timeline", "asset_animation", {".nxtimeline"}});

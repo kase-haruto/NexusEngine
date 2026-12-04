@@ -7,7 +7,7 @@
 #include "Foundation/Error/Result.h"
 
 namespace NexusEngine {
-enum class ContentPreview { None, Texture, Model };
+enum class ContentPreview { None, Texture, Model, Prefab };
 /*-----------------------------------------------------------------------------------------
  * ContentItemRegistry
  * - 種別・検索名・Icon ID・Preview能力を登録する。UIに拡張子の分岐を持たせない

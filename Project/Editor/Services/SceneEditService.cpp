@@ -16,8 +16,34 @@
 #include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
 #include "Runtime/Scene/Components/ScriptComponent.h"
 #include <algorithm>
+#include <fstream>
+#include <iterator>
 
 namespace NexusEngine {
+namespace {
+    std::optional<std::string> ReadPrefabBytes(const std::filesystem::path& path) {
+        std::ifstream input(NativeFilePath(path), std::ios::binary);
+        if (!input) {
+            return std::nullopt;
+        }
+        return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    }
+
+    struct PrefabAssetEdit {
+        std::filesystem::path file;
+        std::string before, after;
+
+        bool Restore(bool undo) const {
+            const auto& expected = undo ? after : before;
+            const auto& desired = undo ? before : after;
+            const auto current = ReadPrefabBytes(file);
+            // 外部変更があればUndo位置を進めず、アセットを意図せず上書きしない。
+            return current && *current == expected &&
+                (expected == desired || WriteFileAtomically(file, desired, true).has_value());
+        }
+    };
+}
+
 bool SceneEditService::AddComponent(const TypeDescriptor& type) {
     return AddComponent(type, session_.Selection().All());
 }
@@ -159,7 +185,8 @@ bool SceneEditService::AddComponent(const TypeDescriptor& type, std::span<const 
         return changed;
     });
 }
-bool SceneEditService::Execute(std::string label, const std::function<bool(Level&)>& apply) {
+bool SceneEditService::Execute(std::string label, const std::function<bool(Level&)>& apply,
+    std::function<bool(bool)> restoreAsset) {
     auto* level = session_.GetLevel();
     if(!level || !level->GetScene() || session_.IsPlaying()) return false;
     properties_.Commit();
@@ -174,23 +201,39 @@ bool SceneEditService::Execute(std::string label, const std::function<bool(Level
         }
         auto result = level->GetScene()->Clone();
         if(!result) {
+            if (restoreAsset) {
+                restoreAsset(true);
+            }
             level->ExchangeScene(std::move(original));
             session_.Selection().Replace(selected); return false;
         }
         // immutable snapshotはUndo/Redo closure間だけで共有。GPU資源は含まない。
         std::shared_ptr<const Scene> before(original->Clone()), after(std::move(result));
         const std::vector<PersistentId> selectionAfter(session_.Selection().All().begin(), session_.Selection().All().end());
-        const auto restore = [this, level](const std::shared_ptr<const Scene>& snapshot, const std::vector<PersistentId>& selection) {
-            if(session_.GetLevel() != level) return false;
+        const auto restore = [this, level, restoreAsset](const std::shared_ptr<const Scene>& snapshot,
+            const std::vector<PersistentId>& selection, bool undo) {
+            if(session_.GetLevel() != level) {
+                return false;
+            }
             auto copy = snapshot->Clone();
-            if(!copy) return false;
-            level->ExchangeScene(std::move(copy)); session_.Selection().Replace(selection); return true;
+            if(!copy || (restoreAsset && !restoreAsset(undo))) {
+                return false;
+            }
+            level->ExchangeScene(std::move(copy));
+            session_.Selection().Replace(selection);
+            return true;
         };
-        properties_.History().Record({std::move(label), [restore, before, selected] { return restore(before, selected); },
-            [restore, after, selectionAfter] { return restore(after, selectionAfter); }});
+        properties_.History().Record({std::move(label),
+            [restore, before, selected] { return restore(before, selected, true); },
+            [restore, after, selectionAfter] { return restore(after, selectionAfter, false); }});
         return true;
     } catch(...) {
-        level->ExchangeScene(std::move(original)); session_.Selection().Replace(selected); throw;
+        if (restoreAsset) {
+            restoreAsset(true);
+        }
+        level->ExchangeScene(std::move(original));
+        session_.Selection().Replace(selected);
+        throw;
     }
 }
 bool SceneEditService::DetachScripts() {
@@ -274,7 +317,7 @@ Result<void> SceneEditService::CreatePrefab(const std::filesystem::path& assets,
         if(!reference) {
             return std::unexpected(reference.error());
         }
-        if(root.IsValid() && !Execute("prefab.create", [&](Level& editing) {
+        if(root.IsValid() && !session_.IsEditingPrefab() && !Execute("prefab.create", [&](Level& editing) {
             // 保存時のlocal IDは元Entityの永続ID。元データを維持したまま対応情報を付与する。
             auto target = editing.FindEntity(root);
             std::vector<Entity> members{target};
@@ -288,10 +331,7 @@ Result<void> SceneEditService::CreatePrefab(const std::filesystem::path& assets,
                 auto member = members[index];
                 const auto local = member.GetComponent<PersistentIdComponent>()->value;
                 auto* link = member.GetComponent<PrefabInstanceComponent>();
-                if(link && link->instance != root) {
-                    return false;
-                }
-                if(link) {
+                 if(link) {
                     *link = {*reference, root, local};
                 } else if(!member.AddComponent<PrefabInstanceComponent>(PrefabInstanceComponent{*reference, root, local})) {
                     return false;
@@ -300,13 +340,113 @@ Result<void> SceneEditService::CreatePrefab(const std::filesystem::path& assets,
                     members.insert(members.end(), found->second.begin(), found->second.end());
                 }
             }
-            return true;
+            return PrefabSerializer::RecordBaseline(editing, target).has_value();
         })) {
             return std::unexpected(Error(ErrorCategory::Scene, 50, "Prefab was saved, but the source could not be linked."));
         }
         return {};
     }
     return std::unexpected(Error(ErrorCategory::FileSystem, 50, "Cannot allocate a Prefab filename."));
+}
+
+Result<void> SceneEditService::CreatePrefabVariant(const std::filesystem::path& assets,
+    const std::filesystem::path& base) {
+    auto* level = session_.GetLevel();
+    if (!level || session_.IsPlaying() || base.extension() != ".nxprefab") {
+        return std::unexpected(Error(ErrorCategory::Scene, 50, "Select a Prefab asset in edit mode."));
+    }
+    for (size_t index = 1; index < 10000; ++index) {
+        auto suffix = std::wstring(L" Variant");
+        if (index > 1) {
+            suffix += L" " + std::to_wstring(index);
+        }
+        const auto file = base.parent_path() / (base.stem().wstring() + suffix + L".nxprefab");
+        const auto relative = file.lexically_relative(assets).generic_u8string();
+        auto checked = ResolveFileWithinRoot(assets, std::string(relative.begin(), relative.end()));
+        if (!checked) {
+            return std::unexpected(checked.error());
+        }
+        std::error_code error;
+        if (std::filesystem::exists(*checked, error)) {
+            continue;
+        }
+        if (auto saved = PrefabSerializer::SaveVariant(*checked, *level, assets, base); !saved) {
+            return saved;
+        }
+        if (auto identity = EnsureAssetIdentity(assets, *checked); !identity) {
+            return std::unexpected(identity.error());
+        }
+        return {};
+    }
+    return std::unexpected(Error(ErrorCategory::FileSystem, 50, "Cannot allocate a Prefab Variant filename."));
+}
+
+Result<void> SceneEditService::UpdatePrefab(const std::filesystem::path& assets, PersistentId entity,
+    PrefabSerializer::Update operation) {
+    const auto label = operation == PrefabSerializer::Update::Apply ? "prefab.apply" :
+        operation == PrefabSerializer::Update::Revert ? "prefab.revert" : "prefab.refresh";
+    const bool apply = operation == PrefabSerializer::Update::Apply;
+    std::shared_ptr<PrefabAssetEdit> assetEdit;
+    std::function<bool(bool)> restoreAsset;
+    if (apply) {
+        auto* level = session_.GetLevel();
+        const auto selected = level ? level->FindEntity(entity) : Entity{};
+        const auto* link = selected.GetComponent<PrefabInstanceComponent>();
+        if (!link) {
+            return std::unexpected(Error(ErrorCategory::Scene, 50, "Select a Prefab instance."));
+        }
+        const auto path = ResolveAssetIdentity(assets, link->assetId);
+        if (!path) {
+            return std::unexpected(path.error());
+        }
+        auto before = ReadPrefabBytes(*path);
+        if (!before) {
+            return std::unexpected(Error(ErrorCategory::FileSystem, 50, "Could not read the Prefab asset."));
+        }
+        assetEdit = std::make_shared<PrefabAssetEdit>(PrefabAssetEdit{*path, *before, *before});
+        restoreAsset = [assetEdit](bool undo) {
+            return assetEdit->Restore(undo);
+        };
+    }
+    Result<void> result;
+    bool changed = true;
+    const auto edited = Execute(label, [&](Level& level) {
+        const auto selected = level.FindEntity(entity);
+        const auto* link = selected.GetComponent<PrefabInstanceComponent>();
+        const auto assetId = link ? link->assetId : std::string{};
+        const auto instance = link ? link->instance : PersistentId{};
+        result = PrefabSerializer::UpdateInstance(assets, level, selected, operation, &changed);
+        if (!result || !changed || !apply) {
+            return result.has_value() && changed;
+        }
+        const auto after = ReadPrefabBytes(assetEdit->file);
+        if (!after) {
+            result = std::unexpected(Error(ErrorCategory::FileSystem, 50, "Could not read the updated Prefab asset."));
+            return false;
+        }
+        assetEdit->after = *after;
+
+        // 同じアセットの配置済みインスタンスも更新し、競合しているインスタンスは保持する。
+        std::vector<PersistentId> instances;
+        level.GetScene()->ForEach<PrefabInstanceComponent, PersistentIdComponent>(
+            [&](Entity, const PrefabInstanceComponent& other, const PersistentIdComponent& id) {
+                if (other.assetId == assetId && other.instance == id.value && other.instance != instance) {
+                    instances.push_back(id.value);
+                }
+            });
+        for (const auto id : instances) {
+            const auto refreshed = PrefabSerializer::UpdateInstance(assets, level, level.FindEntity(id),
+                PrefabSerializer::Update::Refresh);
+            if (!refreshed) {
+                NEXUS_LOG_WARNING("Prefab", refreshed.error().GetMessageText());
+            }
+        }
+        return true;
+    }, std::move(restoreAsset));
+    if (!edited && changed && result) {
+        return std::unexpected(Error(ErrorCategory::Scene, 50, "Could not complete the Prefab operation."));
+    }
+    return result;
 }
 
 bool SceneEditService::DuplicatePrefab(PersistentId root) {
@@ -347,13 +487,33 @@ bool SceneEditService::UnpackPrefab(PersistentId selected) {
 }
 
 bool SceneEditService::PlacePrefabs(std::span<const std::string> references, PersistentId parent, bool viewport) {
-    if(session_.IsEditingPrefab() || references.empty() || references.size() > 256) {
+    if(references.empty() || references.size() > 256) {
         return false;
     }
     return Execute("prefab.place", [this, references, parent, viewport](Level& level) {
-        const auto target = level.FindEntity(parent);
+        auto target = level.FindEntity(parent);
         if(parent.IsValid() && !target.IsAlive()) {
             return false;
+        }
+        if (session_.IsEditingPrefab()) {
+            // Prefab文書には一つのルートだけを残し、空白へのdropもその配下へ配置する。
+            if (!target.IsAlive()) {
+                level.GetScene()->ForEachEntity([&](Entity entity) {
+                    const auto* hierarchy = entity.GetComponent<HierarchyComponent>();
+                    if (!hierarchy || !hierarchy->parent.IsValid()) {
+                        target = entity;
+                    }
+                });
+            }
+            if (!target.IsAlive() || !session_.GetLevelDocument()->GetFilePath()) {
+                return false;
+            }
+            const auto assets = level.InputAssetRoot().empty() ? level.ResourceRoot() / "Assets" : level.InputAssetRoot();
+            const auto document = *session_.GetLevelDocument()->GetFilePath();
+            auto identity = EnsureAssetIdentity(assets, document);
+            if (!identity || std::ranges::find(references, *identity) != references.end()) {
+                return false;
+            }
         }
         std::vector<PersistentId> selected;
         for(const auto& reference : references) {

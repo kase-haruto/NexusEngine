@@ -1,6 +1,8 @@
 #include "EditorApplication.h"
 #include "Graphics/Model/ModelLoader.h"
 #include "Graphics/Model/ModelThumbnail.h"
+#include "Graphics/Model/PrimitiveMeshBuilder.h"
+#include "Runtime/Level/Prefab.h"
 
 #include "Graphics/Shadow/ShadowSystem.h"
 #include "Graphics/RayTracing/OpticalSystem.h"
@@ -217,7 +219,52 @@ namespace NexusEngine {
 		catch(const std::exception& exception) { NEXUS_LOG_ERROR("Assets", exception.what()); }
 	}
 
-	ImTextureRef EditorApplication::RequestAssetPreview(const std::string& key, const std::string& reference, bool texture, int node) {
+    namespace {
+        Result<DecodedImage> CreatePrefabThumbnail(const std::filesystem::path& path, ModelAssetLibrary& library) {
+            Level definition("Prefab thumbnail");
+            if (auto loaded = PrefabSerializer::LoadResolved(path, definition, library.Root()); !loaded) {
+                return std::unexpected(loaded.error());
+            }
+            // CPU側のモデルを保持し、PrefabのWorld Transformで全描画対象を合成する。
+            std::vector<std::unique_ptr<ModelAssetData>> primitives;
+            std::vector<ModelThumbnailPart> parts;
+            definition.GetScene()->ForEach<PrimitiveRenderComponent, TransformComponent>(
+                [&](Entity, const PrimitiveRenderComponent& render, const TransformComponent& transform) {
+                    if (!render.enabled) {
+                        return;
+                    }
+                    const ModelAssetData* geometry = nullptr;
+                    if (render.shape == PrimitiveShape::Asset) {
+                        if (render.meshAsset.empty()) {
+                            return;
+                        }
+                        auto model = library.Model(render.meshAsset);
+                        if (!model) {
+                            return;
+                        }
+                        // workerのLibraryコピーが共有キャッシュを保持するため描画終了まで借用できる。
+                        geometry = *model;
+                    } else {
+                        auto model = PrimitiveMeshBuilder::Build(render.shape);
+                        if (!model) {
+                            return;
+                        }
+                        primitives.push_back(std::make_unique<ModelAssetData>(std::move(*model)));
+                        geometry = primitives.back().get();
+                    }
+                    const int node = render.nodeIndex == PrimitiveRenderComponent::kAllNodes
+                        ? -1 : static_cast<int>(render.nodeIndex);
+                    parts.push_back({geometry, node, transform.worldMatrix, render.tint});
+                });
+            if (parts.empty()) {
+                return std::unexpected(Error(ErrorCategory::Resource, 130, "Prefab has no preview geometry."));
+            }
+            return CreateModelThumbnail(parts);
+        }
+    }
+
+	ImTextureRef EditorApplication::RequestAssetPreview(const std::string& key, const std::string& reference,
+        bool texture, int node, const std::filesystem::path& prefab) {
 		auto cached = imguiRenderer_.FindPreview(key);
 		if(cached._TexData || !imguiRenderer_.CanCreatePreview()) return cached;
 		if(thumbnailBuild_.valid()) {
@@ -237,7 +284,10 @@ namespace NexusEngine {
                     previewLibrary_ && reference != kStartupModelAssetReference ? *previewLibrary_ : *modelLibrary_);
                 thumbnailBuild_ =
                     std::async(std::launch::async,
-                               [library = std::move(library), reference, texture, node]() -> Result<DecodedImage> {
+                               [library = std::move(library), reference, texture, node, prefab]() -> Result<DecodedImage> {
+                                   if (!prefab.empty()) {
+                                       return CreatePrefabThumbnail(prefab, *library);
+                                   }
                                    if (texture) {
                                        auto bytes = library->Texture(reference);
                                        if (!bytes) {
@@ -764,6 +814,11 @@ namespace NexusEngine {
                     },
                     [this, previewPaths, previewGeneration](const std::string &path, bool texture,
                                                             int node) -> ImTextureRef {
+                        const std::filesystem::path file(reinterpret_cast<const char8_t*>(path.c_str()));
+                        if (!texture && file.extension() == ".nxprefab") {
+                            const auto key = "prefab:" + path + ":generation:" + std::to_string(*previewGeneration);
+                            return RequestAssetPreview(key, {}, false, -1, file);
+                        }
                         auto found = previewPaths->find(path);
                         if (found == previewPaths->end()) {
                             std::string reference;
