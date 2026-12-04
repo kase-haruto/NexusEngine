@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "name": "Menu",
+  "mappings": [
+    {
+      "action": "Input/IA_Confirm.inputaction",
+      "source": 0,
+      "code": 13,
+      "slot": 0,
+      "scale": [
+        1,
+        0
+      ],
+      "modifiers": []
+    },
+    {
+      "action": "Input/IA_Confirm.inputaction",
+      "source": 1,
+      "code": 4096,
+      "slot": 0,
+      "scale": [
+        1,
+        0
+      ],
+      "modifiers": []
+    },
+    {
+      "action": "Input/IA_Cancel.inputaction",
+      "source": 0,
+      "code": 27,
+      "slot": 0,
+      "scale": [
+        1,
+        0
+      ],
+      "modifiers": []
+    },
+    {
+      "action": "Input/IA_Cancel.inputaction",
+      "source": 1,
+      "code": 8192,
+      "slot": 0,
+      "scale": [
+        1,
+        0
+      ],
+      "modifiers": []
+    }
+  ]
+}

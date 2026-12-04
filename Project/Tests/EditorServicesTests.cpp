@@ -1,9 +1,13 @@
 #include "Editor/Services/EditorDocumentService.h"
 #include "Editor/Services/SceneEditService.h"
+#include "Editor/Services/SourceFileActions.h"
 #include "Editor/Services/EditorCommandRegistry.h"
 #include "Editor/Gui/Panels/PanelRegistry.h"
 #include "Editor/Gui/PropertyDrawerRegistry.h"
+#include "Editor/Gui/ReflectedPropertyEditor.h"
+#include "Editor/Services/CollisionLayerEditor.h"
 #include "Editor/Gui/Widgets/PropertyWidgets.h"
+#include "Editor/Gui/Widgets/SourceAttachment.h"
 #include "Editor/Services/LocalizationService.h"
 #include "Editor/Gui/ViewportTools.h"
 #include "Editor/Services/TransformGizmoTransaction.h"
@@ -17,7 +21,13 @@
 #include "Runtime/Scene/Components/CameraComponent.h"
 #include "Runtime/Scene/Components/DirectionalLightComponent.h"
 #include "Runtime/Scene/Components/SkyRendererComponent.h"
+#include "Runtime/Scene/Components/SkyAtmosphereComponent.h"
+#include "Runtime/Scene/Components/SkyLightComponent.h"
+#include "Runtime/Scene/Components/ExponentialHeightFogComponent.h"
+
 #include "Runtime/Scene/Components/FogComponent.h"
+#include "Runtime/Scene/Components/ColliderComponent.h"
+#include "Runtime/Scene/Components/ScriptComponent.h"
 #include "Editor/Core/EditorWorkspace.h"
 #include "Editor/Gui/Panels/OutlinerPanel.h"
 #include "Editor/Gui/Panels/DetailsPanel.h"
@@ -34,6 +44,7 @@
 #include <limits>
 #include <cstring>
 #include <fstream>
+#include <memory>
 #include <crtdbg.h>
 
 using namespace NexusEngine;
@@ -83,14 +94,31 @@ void SkyEntityEditing() {
     assert(!scene.skyIntensity);
     assert(f.properties.Undo());
     assert(RenderSceneExtractor{}.ExtractInto(*f.session.GetLevel()->GetScene(), 1, scene));
-    assert(scene.skyIntensity == 0.4f);
+    assert(scene.skyIntensity == 1.0f && scene.atmosphere.enabled);
     std::cout << "PASS: sky entity creation, properties, uniqueness, save/load, PIE, deletion and undo.\n";
+}
+void FixedAtmosphereEditing() {
+    Fixture f; assert(f.edits.Create("Sky"));
+    const auto id = f.session.GetSelection();
+    assert(f.session.GetSelectedEntity().HasComponent<SkyAtmosphereComponent>());
+    assert(f.session.GetSelectedEntity().HasComponent<SkyLightComponent>());
+    assert(f.session.GetSelectedEntity().HasComponent<ExponentialHeightFogComponent>());
+    const PropertyHandle time{id, "SkyAtmosphere", "timeOfDay"};
+    assert(f.properties.Preview(time, 17.5f)); f.properties.Commit();
+    assert(!f.properties.Preview(time, 25.0f));
+    assert(f.properties.Undo()); assert(std::get<float>(*f.properties.Read(time)) == 12);
+    assert(f.properties.Redo());
+    assert(f.session.StartPlay()); assert(f.session.UpdatePreview(120));
+    assert(f.session.GetPlayLevel()->FindEntity(id).GetComponent<SkyAtmosphereComponent>()->timeOfDay == 17.5f);
+    f.session.StopPlay();
+    auto* fog = f.types.Find("ExponentialHeightFog"); assert(fog);
+    assert(f.edits.Create("Entity")); assert(!f.edits.AddComponent(*fog));
 }
 void AnimationPlayerEditing() {
     Fixture f;
     RegisterGeneratedInspectorTypes(f.types);
     assert(f.edits.Create("Model")); const auto id = f.session.GetSelection();
-    const auto* type = f.types.Find("AnimationPlayer"); assert(type && type->properties.size() == 5);
+    const auto* type = f.types.Find("AnimationPlayer"); assert(type && type->properties.size() == 13);
     assert(f.edits.AddComponent(*type));
     assert(f.properties.Undo());
     assert(!f.session.GetSelectedEntity().HasComponent<AnimationPlayerComponent>());
@@ -662,6 +690,102 @@ void ViewportPickingAndValidation() {
     assert(f.session.GetLevel()->Update(0));
     assert(RenderSceneExtractor{}.ExtractInto(*f.session.GetLevel()->GetScene(),1,frame));
 }
+/** \brief 同名ソースの誤アタッチ拒否と、drop先を選択せず変更する共通履歴を検証する */
+/** \brief Script参照の解除も既存document履歴とPlay中の編集禁止に従う */
+void ScriptDetachTransactions() {
+    Fixture f;
+    const auto first = Id(f.session.GetLevel()->CreateEntity("First"));
+    const auto second = Id(f.session.GetLevel()->CreateEntity("Second"));
+    const std::string state = R"({"schemaVersion":1,"types":{"sample":{"version":1,"values":{}}}})";
+    for(const auto id : {first, second}) {
+        auto* script = f.session.GetLevel()->FindEntity(id).AddComponent<ScriptComponent>();
+        assert(script); script->scriptType = "sample"; script->propertyState = state;
+    }
+    f.session.Select(first);
+    f.session.Selection().Select(second, true);
+    assert(f.edits.DetachScripts());
+    for(const auto id : {first, second}) assert(!f.session.GetLevel()->FindEntity(id).HasComponent<ScriptComponent>());
+    assert(f.properties.Undo());
+    for(const auto id : {first, second}) {
+        const auto* script = f.session.GetLevel()->FindEntity(id).GetComponent<ScriptComponent>();
+        assert(script && script->scriptType == "sample" && script->propertyState == state);
+    }
+    assert(f.properties.Redo()); assert(f.properties.Undo());
+    assert(f.session.GetLevel()->FindEntity(first).HasComponent<ScriptComponent>());
+    // このCPU fixtureはManaged hostを起動しない。空Worldで共通Play編集guardを確認する。
+    Fixture playing;
+    assert(playing.session.StartPlay()); assert(!playing.edits.DetachScripts()); playing.session.StopPlay();
+    std::cout << "PASS: multi-entity script detach, exposed-value undo/redo and play edit protection\n";
+}
+void SourceAttachmentTransactions() {
+    const auto root = std::filesystem::absolute("Generated/EditorTests/SourceAttachment") /
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto source = root / "Source";
+    std::filesystem::create_directories(source / "Nested");
+    const auto file = source / "Nested/Camera.CPP";
+    std::ofstream(file) << "// registered Component source";
+    std::ofstream(source / "Camera.CPP") << "// same name, different file";
+    std::ofstream(root / "Outside.cpp") << "// outside Source";
+    Fixture f;
+    auto camera = *f.types.Find("Camera");
+    camera.sourceFiles = {AssetCatalog::Utf8(file)};
+    TypeRegistry types;
+    assert(types.Register(camera));
+    assert(SourceFileActions::IsSource(file));
+    assert(SourceFileActions::Contains(source, file));
+    assert(!SourceFileActions::Contains(source, root / "Outside.cpp"));
+    assert(SourceFileActions::TypesFor(source, source / "Camera.CPP", types).empty());
+    assert(SourceFileActions::TypesFor(source, file, types) == std::vector<std::string>{"Camera"});
+    AssetCatalog catalog(source / "Nested");
+    assert(catalog.List(source / "Nested").front().typeKey == "asset.cpp");
+    const auto selected = Id(f.session.GetLevel()->CreateEntity("Selected"));
+    const auto target = Id(f.session.GetLevel()->CreateEntity("Drop target"));
+    f.session.Select(selected);
+    const std::array targets{target};
+    assert(f.edits.AddComponent(camera, targets));
+    assert(f.session.GetSelection() == selected);
+    assert(f.session.GetLevel()->FindEntity(target).HasComponent<CameraComponent>());
+    assert(f.properties.Undo());
+    assert(!f.session.GetLevel()->FindEntity(target).HasComponent<CameraComponent>());
+    assert(f.properties.Redo());
+    assert(f.session.GetLevel()->FindEntity(target).HasComponent<CameraComponent>());
+    const std::array invalidTargets{selected, PersistentId{999, 999}};
+    assert(!f.edits.AddComponent(camera, invalidTargets));
+    assert(!f.session.GetLevel()->FindEntity(selected).HasComponent<CameraComponent>());
+    // 実ImGui payload経由で型IDを解決し、別Rootのソースをdropしても受理しない。
+    PropertyDrawerRegistry drawers; LocalizationService text; EditorCommandRegistry commands;
+    EditorContext context{f.session, f.session.Selection(), f.properties, types, drawers, text, commands, f.edits, nullptr, &catalog};
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO(); io.DisplaySize = {640, 480}; io.DeltaTime = 1.0f / 60; io.IniFilename = nullptr;
+    unsigned char* pixels; int width, height; io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height); io.Fonts->SetTexID(1);
+    ImVec2 point{50, 50}; std::optional<std::string> delivered;
+    std::string payloadPath = AssetCatalog::Utf8(file);
+    const auto frame = [&](bool dragging, bool down) {
+        io.AddMousePosEvent(point.x, point.y); io.AddMouseButtonEvent(0, down);
+        ImGui::NewFrame(); ImGui::SetNextWindowPos({0, 0}); ImGui::SetNextWindowSize({400, 300});
+        ImGui::Begin("Source attachment test", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        if(dragging && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern)) {
+            ImGui::SetDragDropPayload("NEXUS_SOURCE_PATH", payloadPath.c_str(), payloadPath.size() + 1);
+            ImGui::TextUnformatted("Camera.CPP"); ImGui::EndDragDropSource();
+        }
+        ImGui::Selectable("Attach source");
+        const auto minimum = ImGui::GetItemRectMin(), maximum = ImGui::GetItemRectMax();
+        point = {(minimum.x + maximum.x) / 2, (minimum.y + maximum.y) / 2};
+        if(auto type = UI::AcceptSourceAttachment(context)) delivered = std::move(type);
+        ImGui::End(); ImGui::Render();
+    };
+    frame(false, false); frame(true, true); frame(true, true); frame(true, false);
+    assert(delivered == std::optional<std::string>{"Camera"});
+    delivered.reset(); payloadPath = AssetCatalog::Utf8(root / "Outside.cpp");
+    frame(false, false); frame(true, true); frame(true, true); frame(true, false);
+    assert(!delivered);
+    ImGui::DestroyContext();
+    // 曖昧な宣言対応はUIへ複数候補を返し、先頭の型を自動適用しない。
+    camera.id = "SecondCamera";
+    assert(types.Register(camera));
+    assert(SourceFileActions::TypesFor(source, file, types).size() == 2);
+    std::cout << "PASS: source metadata matching, same-name isolation, source scope, ImGui drop and attachment undo/redo/rollback\n";
+}
 void CacheAndWorkspaceIntegration() {
     BufferedLogBuffer buffer; uint64_t version = 0;
     assert(buffer.SnapshotIfChanged(version)); assert(!buffer.SnapshotIfChanged(version));
@@ -709,6 +833,33 @@ void CacheAndWorkspaceIntegration() {
     io.Fonts->SetTexID(2); // Keep the font distinct from the fake viewport texture (1).
     {
         EditorWorkspace workspace(f.session); workspace.Initialize(std::filesystem::absolute("Project"));
+        // Live++ Agentのない通常テスト環境では、利用不可のReloadを押せる状態にしない。
+        assert(!workspace.Commands().CanExecute("project.reloadCpp"));
+        // 外部processを起動せず、共通Command経由の競合拒否と完了後の再許可を検証する。
+        bool developmentBusy = false, managedBusy = false;
+        EditorCommandRegistry::Command development{[] {}};
+        development.isChecked = [&] { return developmentBusy; };
+        assert(workspace.Commands().Register("project.development", std::move(development)));
+        EditorCommandRegistry::Command managedReload{[] {}};
+        managedReload.isChecked = [&] { return managedBusy; };
+        assert(workspace.Commands().Register("project.reloadCSharp", std::move(managedReload)));
+        assert(workspace.Commands().CanExecute("play.start"));
+        developmentBusy = true;
+        assert(workspace.IsProjectOperationActive());
+        assert(!workspace.Commands().Execute("play.start") && !f.session.IsPlaying());
+        assert(!workspace.Commands().CanExecute("project.reloadCpp"));
+        assert(!workspace.Commands().CanExecute("play.mode.editor"));
+        developmentBusy = false; managedBusy = true;
+        assert(!workspace.Commands().Execute("play.start"));
+        assert(!workspace.Commands().CanExecute("project.reloadCpp"));
+        managedBusy = false;
+        assert(!workspace.IsProjectOperationActive() && workspace.Commands().CanExecute("play.start"));
+        // Drawしなくても完了監視を進め、Shutdown後にはcallbackの所有参照を残さない。
+        int polledFrames = 0;
+        auto pollerOwner = std::make_shared<int>(0); std::weak_ptr<int> pollerLifetime = pollerOwner;
+        workspace.AddFramePoller([pollerOwner, &polledFrames] { ++polledFrames; });
+        pollerOwner.reset();
+        workspace.PrepareFrame(); assert(polledFrames == 1 && !pollerLifetime.expired());
         class TestTextures final : public UI::ITextureProvider {
         public:
             std::optional<UI::ResolvedTexture> Resolve(UI::TextureHandle) const noexcept override { return UI::ResolvedTexture{1,640,480}; }
@@ -725,6 +876,52 @@ void CacheAndWorkspaceIntegration() {
         for(const auto& entry : workspace.Panels().Entries()) assert(entry.Id() != "Properties");
         assert(detailsWindow->Active);
         auto* outlinerWindow = ImGui::FindWindowByName("###Outliner"); assert(outlinerWindow && outlinerWindow->Active);
+        ImGuiWindow* rowsWindow = nullptr;
+        for(auto* child : outlinerWindow->DC.ChildWindows)
+            if(ImGui::TableFindByID(child->GetID("Entities"))) rowsWindow = child;
+        assert(rowsWindow);
+        auto* entityTable = ImGui::TableFindByID(rowsWindow->GetID("Entities"));
+        assert(entityTable && (entityTable->Flags & ImGuiTableFlags_RowBg));
+        bool alternateBackground = false;
+        // Panel側の配色調整にも対応し、固定色でなく実際の行幅を持つ背景Quadを確認する。
+        const auto& rowVertices = rowsWindow->DrawList->VtxBuffer;
+        for(int i = 0; i+3 < rowVertices.Size; ++i) {
+            const auto& a = rowVertices[i]; const auto& b = rowVertices[i+1];
+            const auto& c = rowVertices[i+2]; const auto& d = rowVertices[i+3];
+            const float rowHeight = c.pos.y-a.pos.y;
+            if(a.col == b.col && a.col == c.col && a.col == d.col && (a.col & IM_COL32_A_MASK) &&
+               a.pos.y == b.pos.y && c.pos.y == d.pos.y && a.pos.x == d.pos.x && b.pos.x == c.pos.x &&
+               b.pos.x-a.pos.x > rowsWindow->Size.x*.8f && rowHeight > 0 && rowHeight <= ImGui::GetFrameHeightWithSpacing()*2)
+                alternateBackground = true;
+        }
+        assert(alternateBackground);
+        // ツールバーの作成ボタンは除き、Hierarchyの行の右クリックから作成・Undoできる。
+        assert(!workspace.Toolbar().Unregister("scene.entity"));
+        LocalizationService menuText; assert(menuText.Load("Project/Resources/Editor/Localization"));
+        menuText.SetLanguage(legacySettings.user.language);
+        // 列ヘッダーが追加されたため、先頭付近のエンティティ行へ入力する。
+        io.AddMousePosEvent(rowsWindow->WorkRect.Min.x + 60,
+                            rowsWindow->WorkRect.Min.y + ImGui::GetFrameHeightWithSpacing() * 1.5f);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true); frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false); frame(); frame();
+        auto& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+        assert(!popups.empty() && popups.back().Window);
+        ImGui::FocusWindow(popups.back().Window);
+        ImGui::ActivateItemByID(popups.back().Window->GetID(menuText.Text("edit.create").c_str()));
+        frame(); frame();
+        assert(popups.Size == 2 && popups.back().Window);
+        ImGui::FocusWindow(popups.back().Window);
+        ImGui::ActivateItemByID(popups.back().Window->GetID("###scene.entity"));
+        frame(); frame();
+        assert(f.session.GetLevel()->GetScene()->GetEntityCount() == 10001);
+        assert(workspace.Commands().Execute("edit.undo")); frame();
+        assert(f.session.GetLevel()->GetScene()->GetEntityCount() == 10000);
+        assert(!workspace.Toolbar().Unregister("viewport.translate"));
+        assert(workspace.Toolbar().SetOffset("file.save", {24, 12})); frame();
+        EditorSettingsStore savedToolbar; savedToolbar.Load(std::filesystem::absolute("Project"));
+        assert((savedToolbar.user.toolbarOffsets.at("file.save") == ToolbarOffset{24, 12}));
+        assert(workspace.Toolbar().SetOffset("file.save", {})); frame();
         OutlinerPanel* outliner = nullptr;
         for(auto& entry : workspace.Panels().Entries()) if(entry.Id() == "Outliner") outliner = dynamic_cast<OutlinerPanel*>(entry.panel.get());
         assert(outliner); const auto builds = outliner->HierarchyBuilds();
@@ -768,6 +965,8 @@ void CacheAndWorkspaceIntegration() {
         assert(workspace.Commands().Execute("workspace.Lighting")); frame();
         assert(workspace.Commands().Execute("workspace.General")); frame();
         workspace.Shutdown();
+        const int completedFrames = polledFrames;
+        workspace.PrepareFrame(); assert(polledFrames == completedFrames && pollerLifetime.expired());
         EditorSettingsStore migrated; migrated.Load(std::filesystem::absolute("Project"));
         assert(!migrated.user.panels.contains("Properties") && migrated.user.panels.at("Details"));
     }
@@ -775,7 +974,298 @@ void CacheAndWorkspaceIntegration() {
     _wputenv_s(L"LOCALAPPDATA",previous ? previous : L""); std::free(previous);
 }
 }
+namespace {
+/** 形状の編集順、表の実描画・クリック、共通履歴とPlay複製を検証する。 */
+void CollisionSettingsEditingTests() {
+    Fixture f;
+    auto entity = f.session.GetLevel()->CreateEntity("Collision settings");
+    assert(entity.AddComponent<ColliderComponent>());
+    const auto id = Id(entity);
+    f.session.Select(id);
+    const PropertyHandle shape{id, "Collider", "shape"};
+    const PropertyHandle mesh{id, "Collider", "meshAsset"};
+    assert(f.properties.Preview(shape, 3));
+    f.properties.Commit();
+    assert(!f.session.GetLevel()->Update(1.f / 60));
+    assert(f.properties.Preview(mesh, std::string("Models/floor.obj")));
+    f.properties.Commit();
+    assert(f.properties.Undo());
+    assert(f.properties.Undo());
+    assert(entity.AddComponent<RigidBodyComponent>());
+    assert(!f.properties.Preview(shape, 3));
+    assert(f.properties.Preview(shape, 4));
+    f.properties.Commit();
+    assert(f.properties.Undo());
+    f.properties.Reset(f.session.GetLevel());
+    const auto root = std::filesystem::absolute("Generated/CollisionEditorTests");
+    const auto file = root / "Config/PhysicsLayers.settings";
+    assert(CollisionLayerSettings{}.Save(file));
+    CollisionLayerEditor editor;
+    assert(editor.Initialize(f.session, file));
+    auto settings = editor.Settings();
+    settings.names[1] = "Player";
+    settings.names[2] = "Enemy";
+    assert(editor.Apply(settings));
+    auto duplicate = settings;
+    duplicate.names[2] = "Player";
+    assert(!editor.Apply(duplicate));
+    assert(editor.Settings() == settings);
+    assert(editor.VisibleLayers().size() == 3);
+    PropertyDrawerRegistry drawers;
+    drawers.RegisterDefaults();
+    LocalizationService text;
+    assert(text.Load("Project/Resources/Editor/Localization"));
+    EditorCommandRegistry commands;
+    EditorContext context{f.session, f.session.Selection(), f.properties, f.types, drawers, text, commands, f.edits, nullptr, nullptr, &editor};
+    CollisionLayersPanel panel(editor);
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.DisplaySize = {1600, 1000};
+    io.DeltaTime = 1.f / 60;
+    io.IniFilename = nullptr;
+    unsigned char* pixels;
+    int width, height;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    io.Fonts->SetTexID(1);
+    ImGuiTable* pairs = nullptr;
+    const auto frame = [&](ImVec2 mouse, bool down) {
+        io.AddMousePosEvent(mouse.x, mouse.y);
+        io.AddMouseButtonEvent(0, down);
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({10, 10});
+        ImGui::SetNextWindowSize({1400, 800});
+        ImGui::Begin("Collision settings test", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        panel.Draw(context);
+        for(int index = 0; index < GImGui->Tables.GetBufSize(); ++index) {
+            auto* table = GImGui->Tables.GetByIndex(index);
+            if(table->LastFrameActive == ImGui::GetFrameCount() && table->ColumnsCount == 4) {
+                pairs = table;
+            }
+        }
+        ImGui::End();
+        ImGui::Render();
+    };
+    frame({0, 0}, false);
+    frame({0, 0}, false);
+    assert(pairs && pairs->ColumnsCount == 4);
+    const ImVec2 firstPair{pairs->Columns[1].WorkMinX + 5,
+        pairs->WorkRect.Min.y + pairs->InstanceDataFirst.LastTopHeadersRowHeight + ImGui::GetStyle().CellPadding.y + 5};
+    frame(firstPair, true);
+    frame(firstPair, false);
+    assert((editor.Settings().matrix[0] & 1u) == 0);
+    assert(!f.properties.IsDirty());
+    assert(editor.Undo());
+    assert(editor.Settings() == settings);
+    assert(editor.Redo());
+    assert(CollisionLayerSettings::Load(file)->matrix == editor.Settings().matrix);
+    // 削除・所属移行は保存済みLevelの旧IDにも作用し、Raycastも移行先で取得する。
+    entity.GetComponent<ColliderComponent>()->collisionLayer = 1;
+    const auto levelFile = root / "BeforeDelete.level";
+    assert(f.session.GetLevel()->Save(levelFile));
+    assert(editor.DeleteLayer(1, 2));
+    assert(editor.Settings().Resolve(1) == 2);
+    assert(editor.Usage(2) == 1);
+    assert(editor.Undo());
+    assert(editor.Settings().Resolve(1) == 1);
+    assert(editor.Redo());
+    assert(f.session.Open(levelFile));
+    assert(editor.BindLevel());
+    assert(f.session.GetLevel()->CollisionLayers() == editor.Settings().EffectiveMatrix());
+    auto hit = f.session.GetLevel()->Raycast({0, 5, 0}, {0, -1, 0}, 10, uint32_t{1} << 2);
+    assert(hit && hit->entity.IsValid());
+    assert(f.session.StartPlay());
+    assert(f.session.GetPlayLevel()->CollisionLayers() == editor.Settings().EffectiveMatrix());
+    f.session.StopPlay();
+    assert(f.session.Create());
+    assert(f.session.GetLevel()->CollisionLayers() == editor.Settings().EffectiveMatrix());
+    assert(editor.CanUndo());
+    assert(!editor.DeleteLayer(0, 2));
+    auto invalid = editor.Settings();
+    invalid.redirects[2] = 1;
+    assert(!invalid.IsValid());
+    assert(!invalid.Save(file));
+    assert(*CollisionLayerSettings::Load(file) == editor.Settings());
+    auto external = editor.Settings();
+    external.names[2] = "External Enemy";
+    assert(external.Save(file));
+    assert(!editor.Undo());
+    assert(*CollisionLayerSettings::Load(file) == external);
+    // Root設定後も、開いているv13の表を初回のProject設定へ引き継ぐ。
+    std::ifstream beforeDelete(levelFile, std::ios::binary);
+    std::string legacyText{std::istreambuf_iterator<char>(beforeDelete), std::istreambuf_iterator<char>()};
+    legacyText.replace(0, std::string("NEXUS_LEVEL 15").size(), "NEXUS_LEVEL 13");
+    // v15の末尾UVを除き、実際の旧形式レコードへ戻して移行を検証する。
+    for(size_t position = legacyText.find("PRIMITIVE 1 "); position != std::string::npos;
+        position = legacyText.find("PRIMITIVE 1 ", position + 1)) {
+        const auto end = legacyText.find('\n', position);
+        auto begin = end;
+        for(int field = 0; field < 4; ++field) {
+            begin = legacyText.rfind(' ', begin - 1);
+        }
+        legacyText.erase(begin, end - begin);
+    }
+
+    auto importedMatrix = settings.matrix;
+    importedMatrix[0] &= ~uint32_t{1};
+    std::string legacyMatrix = "COLLISION_MATRIX";
+    for(uint32_t row : importedMatrix) {
+        legacyMatrix += " " + std::to_string(row);
+    }
+    legacyMatrix += '\n';
+    legacyText.insert(legacyText.find("ENTITY "), legacyMatrix);
+    const auto legacyFile = root / "LegacyImport.level";
+    {
+        std::ofstream output(legacyFile, std::ios::binary);
+        output << legacyText;
+    }
+    const auto importRoot = root / "ImportProject";
+    const auto importFile = importRoot / "Config/PhysicsLayers.settings";
+    std::error_code removal;
+    std::filesystem::remove(importFile, removal);
+    EditorSession imported;
+    assert(imported.SetResourceRoot(importRoot));
+    assert(imported.Open(legacyFile));
+    CollisionLayerEditor importEditor;
+    assert(importEditor.Initialize(imported, importFile));
+    assert(importEditor.Settings().matrix == importedMatrix);
+    assert(CollisionLayerSettings::Load(importFile)->matrix == importedMatrix);
+    ImGui::DestroyContext();
+    std::cout << "PASS: project collision settings, compact named matrix clicks, persistence, undo/redo, delete redirects, level switch, raycast and Play\n";
+}
+/** 実際のViewport描画経路で選択/全体/非表示、色、Play World追従と表示状態の復元を確認する。 */
+void ColliderViewportTests() {
+    Fixture f;
+    auto* level = f.session.GetLevel();
+    auto entity = level->CreateEntity("Visible collider");
+    auto* collider = entity.AddComponent<ColliderComponent>();
+    entity.GetComponent<TransformComponent>()->translation = {0, 0, 3};
+    f.session.Select(Id(entity));
+    f.session.MarkSaved();
+    ViewportTools tools(f.session, f.properties);
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.DisplaySize = {800, 600};
+    io.DeltaTime = 1.f / 60;
+    io.IniFilename = nullptr;
+    unsigned char* pixels;
+    int width, height;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    io.Fonts->SetTexID(1);
+    ImGuizmo::SetImGuiContext(ImGui::GetCurrentContext());
+    const auto settings = [&](int mode, bool disabled) {
+        auto state = tools.CaptureForReinstancing();
+        auto& fields = std::get<ReflectionValue::Object>(state.data);
+        fields["colliderDisplay"] = CaptureReflection(mode);
+        fields["disabledColliders"] = CaptureReflection(disabled);
+        fields["guides"] = CaptureReflection(false);
+        fields["gizmo"] = CaptureReflection(false);
+        tools.RestoreAfterReinstancing(state);
+    };
+    RenderScene render;
+    render.camera = RenderCamera{};
+    std::vector<ImDrawVert> vertices;
+    const auto frame = [&]() {
+        tools.Prepare(render, 4.f / 3);
+        ImGui::NewFrame();
+        ImGuizmo::BeginFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({800, 600});
+        ImGui::Begin("Collider overlay test", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        ImGui::SetCursorScreenPos({100, 100});
+        ImGui::Dummy({400, 300});
+        auto* draw = ImGui::GetWindowDrawList();
+        const int start = draw->VtxBuffer.Size;
+        tools.DrawOverlay(100, 100, 400, 300);
+        vertices.assign(draw->VtxBuffer.begin() + start, draw->VtxBuffer.end());
+        for(const auto& vertex : vertices) {
+            assert(std::isfinite(vertex.pos.x) && std::isfinite(vertex.pos.y));
+        }
+        ImGui::End();
+        ImGui::Render();
+    };
+    // 新規Viewportは未選択でもColliderを描く。従来の選択のみモードは任意設定として残す。
+    f.session.Selection().Clear();
+    frame();
+    assert(!vertices.empty());
+    f.session.Select(Id(entity));
+    settings(1, false);
+    frame();
+    assert(!vertices.empty());
+    const auto selected = vertices;
+    settings(0, false);
+    frame();
+    assert(vertices.empty());
+    settings(1, false);
+    f.session.Selection().Clear();
+    frame();
+    assert(vertices.empty());
+    settings(2, false);
+    frame();
+    assert(!vertices.empty());
+    collider->enabled = false;
+    frame();
+    assert(vertices.empty());
+    settings(2, true);
+    frame();
+    assert(!vertices.empty());
+    const auto gray = ImGui::GetColorU32(ImVec4{.55f, .55f, .55f, .8f});
+    bool grayLine = false;
+    for(const auto& vertex : vertices) {
+        grayLine |= vertex.col == gray;
+    }
+    assert(grayLine);
+    collider->enabled = true;
+    collider->sensor = true;
+    frame();
+    const auto orange = ImGui::GetColorU32(ImVec4{1, .7f, .15f, 1});
+    bool triggerLine = false;
+    for(const auto& vertex : vertices) {
+        triggerLine |= vertex.col == orange;
+    }
+    assert(triggerLine);
+    auto snapshot = tools.CaptureForReinstancing();
+    ViewportTools restored(f.session, f.properties);
+    restored.RestoreAfterReinstancing(snapshot);
+    auto persisted = restored.CaptureForReinstancing();
+    int mode = 0;
+    bool disabled = false;
+    RestoreReflection(persisted.At("colliderDisplay"), mode);
+    RestoreReflection(persisted.At("disabledColliders"), disabled);
+    assert(mode == 2 && disabled);
+    auto& oldFields = std::get<ReflectionValue::Object>(snapshot.data);
+    oldFields.erase("colliderDisplay");
+    oldFields.erase("disabledColliders");
+    ViewportTools legacy(f.session, f.properties);
+    legacy.RestoreAfterReinstancing(snapshot);
+    persisted = legacy.CaptureForReinstancing();
+    RestoreReflection(persisted.At("colliderDisplay"), mode);
+    assert(mode == 2);
+    collider->sensor = false;
+    f.session.Select(Id(entity));
+    settings(1, false);
+    assert(f.session.StartPlay());
+    auto playing = f.session.GetPlayLevel()->FindEntity(Id(entity));
+    playing.GetComponent<TransformComponent>()->translation.x = 3;
+    frame();
+    assert(!vertices.empty());
+    bool moved = vertices.size() != selected.size();
+    for(size_t index = 0; index < std::min(vertices.size(), selected.size()); ++index) {
+        moved |= vertices[index].pos.x != selected[index].pos.x;
+    }
+    assert(moved && entity.GetComponent<TransformComponent>()->translation.x == 0);
+    f.session.StopPlay();
+    assert(!f.session.IsDirty());
+    ImGui::DestroyContext();
+    std::cout << "PASS: collider viewport overlays, visibility/color settings, snapshot compatibility and Play pose isolation\n";
+}
+}
+
 #include "DetailsCategoryTests.inl"
+#include "InputConfigurationPanelTests.inl"
+#include "OutputLogTests.inl"
+#include "ContentSourceCreationTests.inl"
+#include "ComponentBrowserTests.inl"
+#include "ComponentRemovalTests.inl"
 #include "PrimitiveShapeTests.inl"
 #include "StartupPathTests.inl"
 #include "EntityConsoleTests.inl"
@@ -792,7 +1282,7 @@ void AxisWidgetInteraction() {
     unsigned char* pixels; int width, height;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height); io.Fonts->SetTexID(1);
     UI::ApplyEditorStyle();
-    for(float fieldWidth : {360.0f, 95.0f}) {
+    for(float fieldWidth : {360.0f, 180.0f, 95.0f}) {
         std::array<float,3> values{1,2,3};
         UI::ItemOptions options; options.id = UI::ItemId::FromString("axis-test"); options.size.x = fieldWidth;
         bool enabled = true;
@@ -803,6 +1293,13 @@ void AxisWidgetInteraction() {
             ImGui::Begin("Axis test", nullptr, ImGuiWindowFlags_NoSavedSettings);
             origin = ImGui::GetCursorScreenPos(); options.enabled = enabled;
             auto result = UI::PropertyVector(options, values, 0.1f);
+            // 以前は縦になった中間幅でも1行を保ち、極端に狭い幅だけ縦へ切り替える。
+            const bool horizontal = fieldWidth >= ImGui::GetFontSize() * 3.f * 3.6f;
+            if (horizontal) {
+                assert(ImGui::GetItemRectSize().y <= ImGui::GetFrameHeight() + 1.f);
+            } else {
+                assert(ImGui::GetItemRectSize().y > ImGui::GetFrameHeight() * 2.f);
+            }
             ImGui::End(); ImGui::Render(); return result;
         };
         frame({-100,-100}, false); frame({-100,-100}, false);
@@ -854,6 +1351,12 @@ void ExecutionModeRouting() {
         assert(commands.Execute("play.mode.editor"));
         assert(commands.Execute("play.start") && f.session.IsPlaying() && starts == 1);
         assert(commands.Execute("play.stop"));
+        // C#付きのEditor内Playは、事前ビルドの完了まで起動を待つ。
+        bool pending = false;
+        commands.Register("project.prepareCSharpPlay", {[&] { pending = true; }});
+        commands.Register("project.cancelCSharpPlay", {[&] { pending = false; }, [&] { return pending; }});
+        assert(commands.Execute("play.start") && pending && !f.session.IsPlaying());
+        assert(commands.Execute("play.stop"));
         workspace.Shutdown();
     }
     ImGui::DestroyContext();
@@ -861,34 +1364,84 @@ void ExecutionModeRouting() {
 }
 void RunGameRuntimeTests();
 void RunReflectedComponentTests();
-int main() {
+namespace NexusEngine::Tests { void RunAnimationStudioTests(); void RunNodeEditorTests(); void RunCurveDocumentTests(); }
+#include "ContentBrowserTests.inl"
+#include "InspectorClipboardTests.inl"
+#include "PropertyWidgetTests.inl"
+#include "ViewportInteractionTests.inl"
+namespace NexusEngine::Tests { void RunContentBrowserExtendedTests(); }
+int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    if (argc == 2 && std::string_view(argv[1]) == "--viewport-interactions") {
+        ViewportPickingAndValidation();
+        ViewportInteractionTests();
+        ViewportSceneGuidesTests();
+        OutlinerRowScopeTests();
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--details-widgets") {
+        AxisWidgetInteraction();
+        BoolWidgetInteraction();
+        PropertyWidgetPreview();
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--details-content-actions") {
+        InspectorClipboardTests();
+        ContentBrowserServiceTests();
+        return 0;
+    }
+    InspectorClipboardTests();
+    try {
+        std::cerr << "Running RunCurveDocumentTests\n" << std::flush;
+        NexusEngine::Tests::RunCurveDocumentTests();
+        std::cerr << "Running RunNodeEditorTests\n" << std::flush;
+        NexusEngine::Tests::RunNodeEditorTests();
+        std::cerr << "Running RunAnimationStudioTests\n" << std::flush;
+        NexusEngine::Tests::RunAnimationStudioTests();
+    } catch(const std::exception& error) {
+        std::cerr << "Animation Studio tests failed: " << error.what() << std::endl;
+        return 1;
+    }
+    NexusEngine::Tests::RunContentBrowserExtendedTests();
+    ContentBrowserServiceTests();
+    ContentBrowserIconTests();
+    ContentBrowserViewIntegration();
     PostProcessGraphTests();
     RunReinstancingTests();
     RunGameRuntimeTests();
     RunReflectedComponentTests();
     ExecutionModeRouting();
     EditorToolbarTests();
+    EditorTitleMenuTests();
     EditorToolbarSettingsTests();
     AxisWidgetInteraction();
     ComponentAndAssetEditing();
     SkyEntityEditing(); AnimationPlayerEditing();
+    FixedAtmosphereEditing();
     FogComponentEditing();
     EntityConsoleTests();
     TerminalSuggestionTests();
     PrimitiveShapeTests();
     StartupPathTests();
     DetailsCategoryIntegration();
+    InputConfigurationPanelIntegration();
+    OutputLogSearchAndCopy();
+    ContentSourceCreationIntegration();
+    ComponentBrowserIntegration();
+    ComponentRemovalTransactions();
     AssetDropInteraction();
     GizmoWorldTransactions(); ImGuizmoInteraction();
     OffsetMeshGizmoInteraction();
     PropertyTransactions(); StructuralHistory(); DocumentsAndPlay(); HistoryBoundsAndCommands(); LazyPanelLifecycle();
     ViewportPickingAndValidation();
+    ColliderViewportTests();
+    CollisionSettingsEditingTests();
     ViewportSceneGuidesTests();
+    EnvironmentViewportIconsTests();
     ViewportPreviewTests(); ViewportPreviewOverlayTests();
     CameraFarPlaneWorldProjectionTests();
-    CacheAndWorkspaceIntegration();
+    ScriptDetachTransactions(); SourceAttachmentTransactions(); CacheAndWorkspaceIntegration();
     std::cout << "PASS: unified Details categories/header, component fallback/extensions, material source/undo/save, selection lifetime, offset-mesh pivot/rotation/scale, gizmo click capture over background, ImGuizmo mouse interaction, parent/multi-selection transforms, gizmo undo/cancel, component addition, asset round-trip/undo, model/texture variants, thumbnails, property transactions, rollback, structural undo, save protection, play isolation, history bounds, shortcuts, lazy panels, viewport picking, rotation/camera/light validation\n";
 }

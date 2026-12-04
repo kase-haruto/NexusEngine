@@ -1,8 +1,25 @@
 #include "EditorSession.h"
-
+#include "Foundation/Logging/Logger.h"
 #include "Runtime/Scene/Components/TransformComponent.h"
 #include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
 #include "Runtime/Scene/Components/CameraComponent.h"
+
+/** \brief CLR非依存のMetadataを検証してからPlay設定へ接続する。失敗時は旧Catalogを維持する */
+bool NexusEngine::EditorSession::SetCSharpRuntime(CSharpRuntimeSettings settings) {
+    std::shared_ptr<const ManagedScriptMetadata> metadata;
+    if(!settings.gameAssembly.empty()) {
+        auto file = settings.gameAssembly; file.replace_extension(".metadata.json");
+        auto loaded = ManagedScriptMetadata::Load(file);
+        if(!loaded) {
+            NEXUS_LOG_ERROR("Editor", "Managed metadata: " + loaded.error().GetMessageText() + " Rebuild GameScripts before opening the Editor.");
+            return false;
+        }
+        metadata = std::move(*loaded);
+    }
+    // Runtimeが設定を受け入れた場合だけCatalogを置換し、失敗時は現在の編集状態を保つ。
+    if(!playRuntime_.SetCSharpRuntime(std::move(settings))) return false;
+    managedMetadata_ = std::move(metadata); return true;
+}
 
 bool NexusEngine::EditorSession::SetCameraPreview(PersistentId id) {
 	auto* level = GetLevel();
@@ -46,16 +63,58 @@ bool NexusEngine::EditorSession::SetStaticLighting(PersistentId id, bool enabled
 }
 
 
+NexusEngine::Result<void> NexusEngine::EditorSession::SetCollisionConfiguration(const std::filesystem::path& file) {
+    if(IsPlaying()) {
+        return std::unexpected(Error(ErrorCategory::Resource, 274, "Stop Play before editing collision settings."));
+    }
+    if(GetLevel()) {
+        auto configured = GetLevel()->SetCollisionConfiguration(file);
+        if(!configured) {
+            return configured;
+        }
+    }
+    collisionConfiguration_ = file;
+    return {};
+}
+NexusEngine::Result<void> NexusEngine::EditorSession::SetInputConfiguration(const std::filesystem::path& file, const std::filesystem::path& assets) {
+    if(IsPlaying()) {
+        return std::unexpected(Error(ErrorCategory::Resource, 280, "Stop Play before changing Input configuration."));
+    }
+    if(GetLevel()) {
+        auto configured = GetLevel()->SetInputConfiguration(file, assets);
+        if(!configured) {
+            return configured;
+        }
+    }
+    inputConfiguration_ = file;
+    inputAssetRoot_ = assets;
+    return {};
+}
 NexusEngine::Result<void> NexusEngine::EditorSession::Create() {
 	auto document = std::make_unique<LevelDocument>(reflection_);
 	auto result = document->Create("EditorLevel");
 	if(!result) return result;
+    if(!document->GetLevel()->SetPhysicsModelSource(physicsModels_)) return std::unexpected(Error(ErrorCategory::Resource,260,"Cannot configure document collision assets."));
+    if(!resourceRoot_.empty()) { auto resources=document->GetLevel()->SetResourceRoot(resourceRoot_); if(!resources) return resources; }
+    if(!inputConfiguration_.empty()) {
+        auto configured = document->GetLevel()->SetInputConfiguration(inputConfiguration_, inputAssetRoot_);
+        if(!configured) {
+            return configured;
+        }
+    }
+    if(!collisionConfiguration_.empty()) {
+        auto configured = document->GetLevel()->SetCollisionConfiguration(collisionConfiguration_);
+        if(!configured) {
+            return configured;
+        }
+    }
 	Close();
 	levelDocument_ = std::move(document);
 	return {};
 }
 
 void NexusEngine::EditorSession::Close() noexcept {
+    EndAnimationPreview();
 	StopPlay();
 	selection_.Clear();
 	ClearCameraPreview(); diagnostics_.Clear();
@@ -65,29 +124,102 @@ void NexusEngine::EditorSession::Close() noexcept {
 }
 
 bool NexusEngine::EditorSession::StartPlay() {
+    EndAnimationPreview();
 	playError_.reset();
 	if(IsPlaying() || !GetLevel() || !GetLevel()->GetScene()) return false;
+    ++playEpoch_;
 	auto scene = GetLevel()->GetScene()->Clone();
 	if(!scene) return false;
 	auto level = std::make_unique<Level>(GetLevel()->GetName(), reflection_);
+    if(!level->SetPhysicsModelSource(GetLevel()->PhysicsModels())) return false;
+    if(!GetLevel()->ResourceRoot().empty()) {
+        auto resources=level->SetResourceRoot(GetLevel()->ResourceRoot());
+        if(!resources) { playError_=resources.error(); return false; }
+    }
+    level->Animations().SetRoot(GetLevel()->Animations().Root());
 	level->Lighting() = GetLevel()->Lighting();
+    if(!level->SetCollisionLayers(GetLevel()->CollisionLayers())) {
+        return false;
+    }
+    if(!inputConfiguration_.empty()) {
+        auto configured = level->SetInputConfiguration(inputConfiguration_, inputAssetRoot_);
+        if(!configured) {
+            playError_ = configured.error();
+            return false;
+        }
+    }
+    if(!collisionConfiguration_.empty()) {
+        auto configured = level->SetCollisionConfiguration(collisionConfiguration_);
+        if(!configured) {
+            playError_ = configured.error();
+            return false;
+        }
+    }
 	level->ExchangeScene(std::move(scene));
 	auto result = playRuntime_.Start(std::move(level));
 	if(!result) { playError_ = std::move(result.error()); return false; }
 	return true;
 }
+NexusEngine::Result<void> NexusEngine::EditorSession::ReloadCSharp(const std::filesystem::path& assembly) {
+    auto file = assembly; file.replace_extension(".metadata.json");
+    auto metadata = ManagedScriptMetadata::Load(file); if(!metadata) return std::unexpected(metadata.error());
+    auto result = playRuntime_.ReloadCSharp(assembly);
+    if(result) managedMetadata_ = std::move(*metadata);
+    return result;
+}
 
+NexusEngine::Result<void> NexusEngine::EditorSession::BeginAnimationPreview() {
+    if(IsPlaying() || !GetLevel()) {
+        return std::unexpected(Error(ErrorCategory::Scene, 392, "Animation preview requires an editing Level."));
+    }
+    auto scene = GetLevel()->GetScene()->Clone();
+    if(!scene) {
+        return std::unexpected(Error(ErrorCategory::Scene, 392, "Cannot clone the preview scene."));
+    }
+    auto preview = std::make_unique<Level>("Animation Preview", reflection_);
+    auto root = preview->SetResourceRoot(GetLevel()->ResourceRoot().empty() ? std::filesystem::current_path() : GetLevel()->ResourceRoot());
+    if(!root) {
+        return root;
+    }
+    preview->Animations().SetRoot(GetLevel()->Animations().Root());
+    preview->ExchangeScene(std::move(scene));
+    animationPreview_ = std::move(preview);
+    return {};
+}
+void NexusEngine::EditorSession::EndAnimationPreview() noexcept {
+    animationPreview_.reset();
+}
+bool NexusEngine::EditorSession::HasAnimationPreview() const noexcept {
+    return animationPreview_ != nullptr;
+}
 NexusEngine::Result<void> NexusEngine::EditorSession::UpdatePreview(float deltaTime) {
 	if(IsPlaying()) return playRuntime_.Update(deltaTime);
 	if(!std::isfinite(deltaTime) || deltaTime < 0)
 		return std::unexpected(Error(ErrorCategory::Framework, 43, "Preview delta time must be finite and non-negative."));
-	return GetLevel() ? GetLevel()->Update(0.0f) : Result<void>{};
+    if(GetLevel()) {
+        GetLevel()->Animations().SetEnabled(false);
+    }
+	return GetPreviewLevel() ? GetPreviewLevel()->Update(0.0f) : Result<void>{};
 }
 
 NexusEngine::Result<void> NexusEngine::EditorSession::Open(const std::filesystem::path& path) {
 	auto document = std::make_unique<LevelDocument>(reflection_);
 	auto result = document->Open(path);
 	if(!result) return result;
+    if(!document->GetLevel()->SetPhysicsModelSource(physicsModels_)) return std::unexpected(Error(ErrorCategory::Resource,260,"Cannot configure document collision assets."));
+    if(!resourceRoot_.empty()) { auto resources=document->GetLevel()->SetResourceRoot(resourceRoot_); if(!resources) return resources; }
+    if(!inputConfiguration_.empty()) {
+        auto configured = document->GetLevel()->SetInputConfiguration(inputConfiguration_, inputAssetRoot_);
+        if(!configured) {
+            return configured;
+        }
+    }
+    if(!collisionConfiguration_.empty()) {
+        auto configured = document->GetLevel()->SetCollisionConfiguration(collisionConfiguration_);
+        if(!configured) {
+            return configured;
+        }
+    }
 	Close();
 	levelDocument_ = std::move(document);
 	return {};

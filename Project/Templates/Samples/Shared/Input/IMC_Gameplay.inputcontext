@@ -1,0 +1,160 @@
+{
+  "version": 1,
+  "name": "Gameplay",
+  "mappings": [
+    {
+      "action": "Input/IA_Jump.inputaction",
+      "source": 0,
+      "code": 32,
+      "slot": 0,
+      "scale": [
+        1,
+        0
+      ],
+      "modifiers": []
+    },
+    {
+      "action": "Input/IA_Jump.inputaction",
+      "source": 1,
+      "code": 4096,
+      "slot": 0,
+      "scale": [
+        1,
+        0
+      ],
+      "modifiers": []
+    },
+    {
+      "action": "Input/IA_Attack.inputaction",
+      "source": 0,
+      "code": 1,
+      "slot": 0,
+      "scale": [
+        1,
+        0
+      ],
+      "modifiers": []
+    },
+    {
+      "action": "Input/IA_Attack.inputaction",
+      "source": 1,
+      "code": 16384,
+      "slot": 0,
+      "scale": [
+        1,
+        0
+      ],
+      "modifiers": []
+    },
+    {
+      "action": "Input/IA_Move.inputaction",
+      "source": 0,
+      "code": 65,
+      "slot": 0,
+      "scale": [
+        -1,
+        0
+      ],
+      "modifiers": []
+    },
+    {
+      "action": "Input/IA_Move.inputaction",
+      "source": 0,
+      "code": 68,
+      "slot": 0,
+      "scale": [
+        1,
+        0
+      ],
+      "modifiers": []
+    },
+    {
+      "action": "Input/IA_Move.inputaction",
+      "source": 0,
+      "code": 87,
+      "slot": 0,
+      "scale": [
+        0,
+        1
+      ],
+      "modifiers": []
+    },
+    {
+      "action": "Input/IA_Move.inputaction",
+      "source": 0,
+      "code": 83,
+      "slot": 0,
+      "scale": [
+        0,
+        -1
+      ],
+      "modifiers": []
+    },
+    {
+      "action": "Input/IA_Move.inputaction",
+      "source": 2,
+      "code": 0,
+      "slot": 0,
+      "scale": [
+        1,
+        0
+      ],
+      "modifiers": []
+    },
+    {
+      "action": "Input/IA_Move.inputaction",
+      "source": 3,
+      "code": 0,
+      "slot": 0,
+      "scale": [
+        0,
+        1
+      ],
+      "modifiers": []
+    },
+    {
+      "action": "Input/IA_Look.inputaction",
+      "source": 4,
+      "code": 0,
+      "slot": 0,
+      "scale": [
+        1,
+        0
+      ],
+      "modifiers": []
+    },
+    {
+      "action": "Input/IA_Look.inputaction",
+      "source": 5,
+      "code": 0,
+      "slot": 0,
+      "scale": [
+        0,
+        1
+      ],
+      "modifiers": []
+    },
+    {
+      "action": "Input/IA_Look.inputaction",
+      "source": 8,
+      "code": 0,
+      "slot": 0,
+      "scale": [
+        0.1,
+        0
+      ],
+      "modifiers": []
+    },
+    {
+      "action": "Input/IA_Look.inputaction",
+      "source": 9,
+      "code": 0,
+      "slot": 0,
+      "scale": [
+        0,
+        -0.1
+      ],
+      "modifiers": []
+    }
+  ]
+}

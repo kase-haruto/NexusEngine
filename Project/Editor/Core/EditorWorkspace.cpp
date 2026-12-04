@@ -1,31 +1,119 @@
+#include "Editor/Gui/Panels/InputConfigurationPanel.h"
 #include "EditorWorkspace.h"
+#include "Editor/Services/ContentBrowserServices.h"
 #include "Editor/ImGui/ImGuiStyle.h"
 #include "Editor/Gui/EditorChrome.h"
+#include "Editor/Gui/Widgets/EditorIconButton.h"
 #include "Editor/Gui/Panels/OutlinerPanel.h"
 #include "Editor/Gui/Panels/DetailsPanel.h"
 #include "Editor/Gui/Panels/UtilityPanels.h"
 #include "Editor/Gui/Panels/PostProcessGraphPanel.h"
+#include "Editor/Gui/Panels/AnimationStudioPanel.h"
 #include "Editor/Services/EntityConsoleCommands.h"
 #include "Foundation/Logging/Logger.h"
 #include "Foundation/Utility/String/ConvertString.h"
 #include "ThirdParty/imgui/imgui.h"
+#include "Editor/Gui/Panels/CurveEditorPanel.h"
+#include "Editor/Gui/Panels/AnimationRigPanel.h"
+#include "Editor/Services/AnimationCurvePreview.h"
+#include "Runtime/Scene/Components/SkeletalAnimationComponent.h"
+#include "Platform/FileSystem/AtomicFile.h"
 #include "Runtime/Reflection/ReflectedInspector.h"
+#include "Platform/Development/LiveCodingAgent.h"
+#include "Tools/Project/SourceCodeEditor.h"
+#include "Editor/Services/SourceFileActions.h"
+#include <stdexcept>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <Windows.h>
 
 namespace NexusEngine {
+bool EditorWorkspace::AttachGeneratedScript(std::string_view type, std::span<const PersistentId> targets,
+                                             size_t generation) {
+    // 別Level、Play中、または削除済みEntityには非同期完了を適用しない。
+    if(session_.Generation() != generation || session_.IsPlaying()) {
+        return false;
+    }
+    return sceneEdits_.AttachGeneratedScript(type, targets);
+}
+
+SourceCreationService& EditorWorkspace::SourceCreation() {
+    if(!sourceCreation_) {
+        sourceCreation_ = std::make_shared<SourceCreationService>();
+    }
+    return *sourceCreation_;
+}
+CurveEditDocument& EditorWorkspace::CurveDocument() noexcept {
+    return curveDocument_;
+}
+AnimationRigDocument& EditorWorkspace::AnimationRig() noexcept {
+    return rigDocument_;
+}
 EditorWorkspace::EditorWorkspace(EditorSession& session)
     : session_(session), properties_(types_), sceneEdits_(session, properties_), documents_(session, properties_), viewportTools_(session, properties_) {}
+AnimationStudioDocument& EditorWorkspace::AnimationStudio() noexcept {
+    return animationStudio_;
+}
 EditorWorkspace::~EditorWorkspace() noexcept {
+    animationStudio_.StopPreview(session_);
     // 部分初期化時も、Panel/Factoryが借用するAsset・Viewport・編集サービスより先に破棄する。
-    panels_.Clear(); properties_.Reset(nullptr);
+    reloadPoller_ = {}; framePollers_.clear(); toolbar_.Clear(); commands_.Clear(); panels_.Clear(); properties_.Reset(nullptr);
+    sourceCreation_.reset();
+    contentBrowser_.reset();
     if(logSink_) Logger::Get().RemoveSink(logSink_);
+}
+Result<void> EditorWorkspace::StartPreparedCSharp(CSharpRuntimeSettings settings) {
+    // ビルド候補が既存の登録型と競合しないことを、現在の登録を変える前に確認する。
+    auto file = settings.gameAssembly;
+    file.replace_extension(".metadata.json");
+    auto metadata = ManagedScriptMetadata::Load(file);
+    if(!metadata) {
+        return std::unexpected(metadata.error());
+    }
+    auto candidate = types_;
+    if(const auto& old = session_.GetManagedScriptMetadata()) {
+        old->Unregister(candidate);
+    }
+    if(!(*metadata)->Register(candidate) || !session_.SetCSharpRuntime(std::move(settings))) {
+        return std::unexpected(Error(ErrorCategory::Framework, 235, "Could not apply the compiled C# scripts."));
+    }
+    properties_.Commit();
+    if(properties_.IsDirty()) {
+        session_.MarkDirty();
+    }
+    properties_.Reset(session_.GetLevel());
+    types_ = std::move(candidate);
+    if(!session_.StartPlay()) {
+        if(session_.GetPlayError()) {
+            return std::unexpected(*session_.GetPlayError());
+        }
+        return std::unexpected(Error(ErrorCategory::Framework, 235, "Could not start Play."));
+    }
+    return {};
+}
+
+Result<void> EditorWorkspace::ReloadCSharp(const std::filesystem::path& assembly, ManagedReloadState* outcome) {
+    // Metadata検証でRuntimeへ到達しない失敗も、前回の結果と取り違えない。
+    if(outcome) *outcome = ManagedReloadState::CompatibilityError;
+    auto file = assembly; file.replace_extension(".metadata.json");
+    auto metadata = ManagedScriptMetadata::Load(file); if(!metadata) return std::unexpected(metadata.error());
+    auto candidate = types_;
+    if(const auto& old = session_.GetManagedScriptMetadata()) old->Unregister(candidate);
+    if(!(*metadata)->Register(candidate)) return std::unexpected(Error(ErrorCategory::Framework, 235, "Reload Metadata conflicts with an existing type."));
+    auto result = session_.ReloadCSharp(assembly);
+    if(outcome) *outcome = session_.CSharpReloadState();
+    if(!result) return result;
+    // 旧schemaのPropertyHandle履歴を新型へ適用させない。編集Documentの未保存状態は維持する。
+    if(properties_.IsDirty()) session_.MarkDirty();
+    properties_.Reset(session_.GetLevel()); types_ = std::move(candidate);
+    return {};
 }
 void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::vector<std::function<void(EditorWorkspace&)>>& extensions,
                                  const std::filesystem::path& engineRoot, const ProjectContext* project) {
     settings_.Load(root, project); recent_ = settings_.user.recentLevels;
+    const auto collisionFile = (project ? project->Config() : std::filesystem::absolute(root) / "Config") / "PhysicsLayers.settings";
+    Report(collisionLayers_.Initialize(session_, collisionFile));
     renderGraph_.Initialize(root,project ? project->Config() : root/"Config");
     documents_.SetProjectRoot(std::filesystem::absolute(root));
     // 旧Propertiesだけを開いていた利用者も、統合先のDetailsへ移行する。
@@ -38,28 +126,194 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
     if(!text_.Load((engineRoot.empty() ? root : engineRoot) / "Resources/Editor/Localization")) NEXUS_LOG_WARNING("Editor", "Localization dictionary unavailable.");
     text_.SetLanguage(settings_.user.language);
     RegisterSceneTypes(types_);
-    if(const auto registration = session_.GetReflectionRegistration(); registration.inspector) registration.inspector(types_);
+    session_.GetReflectionRegistration().RegisterInspector(types_);
+    if(const auto& metadata = session_.GetManagedScriptMetadata(); metadata && !metadata->Register(types_))
+        throw std::runtime_error("Managed Script metadata collides with a registered Reflection type.");
     drawers_.RegisterDefaults();
     RegisterPropertyPages(categories_);
     properties_.Reset(session_.GetLevel()); generation_ = session_.Generation();
     assets_ = std::make_unique<AssetCatalog>(root / std::filesystem::path{ConvertString(settings_.project.assetPath)});
+    animationStudio_.Initialize(assets_->Root());
+    curveDocument_.Initialize(assets_->Root());
+    ConnectAnimationCurvePreview(curveDocument_, animationStudio_, session_);
+    curveDocument_.changed = [this](const std::string& reference, std::shared_ptr<const FloatCurve> curve) {
+        if(!curve && session_.GetLevel()) {
+            // mini previewの保存済みcacheも保存/再読込で失効させる。draftは編集Worldへ適用しない。
+            session_.GetLevel()->Animations().Curves().RemoveOverride(reference, true);
+        }
+        // 編集Worldにはoverrideを入れない。previewの寿命はsessionが所有する。
+        if(session_.HasAnimationPreview() || session_.IsPlaying()) {
+            if(auto* level = session_.GetPreviewLevel()) {
+                if(curve) {
+                    Report(level->Animations().Curves().Override(reference, *curve));
+                } else {
+                    level->Animations().Curves().RemoveOverride(reference, true);
+                }
+            }
+        }
+    };
+    panels_.RegisterFactory("CurveEditor", "panel.curveEditor", [this] {
+        return std::make_unique<CurveEditorPanel>(curveDocument_, assets_->Root());
+    }, false);
+    commands_.Register("curve.open", {[this] { panels_.Open("CurveEditor"); }, {}});
+    menu_.RegisterTool({"panel.curveEditor", "curve.open"});
+    rigDocument_.Initialize(assets_->Root());
+    panels_.RegisterFactory("AnimationRig", "panel.animationRig", [this] {
+        return std::make_unique<AnimationRigPanel>(rigDocument_, assets_->Root());
+    }, false);
+    commands_.Register("animation.rig.open", {[this] { panels_.Open("AnimationRig"); }, {}});
+    menu_.RegisterTool({"panel.animationRig", "animation.rig.open"});
+    if(session_.GetLevel()) {
+        session_.GetLevel()->Animations().SetRoot(assets_->Root());
+    }
+    panels_.RegisterFactory("AnimationStudio", "panel.animationStudio", [this] {
+        return std::make_unique<AnimationStudioPanel>(animationStudio_);
+    }, false);
+    commands_.Register("animation.open", {[this] { panels_.Open("AnimationStudio"); }, {}});
+    menu_.RegisterTool({"panel.animationStudio", "animation.open"});
+    for(const auto* type : {"KeyframeAnimation", "SkeletalAnimation", "CurveBinding"}) {
+        const std::string id = type;
+        const std::string curveProperty = id == "CurveBinding" ? "curveAsset" : "speedCurveAsset";
+        commands_.Register("curve.editSelection." + id, {[this, id, curveProperty] {
+            const auto value = properties_.Read({session_.GetSelection(), id, curveProperty, {}});
+            if(value && std::holds_alternative<std::string>(*value)) {
+                auto path = ResolveFileWithinRoot(assets_->Root(), std::get<std::string>(*value));
+                if(path) {
+                    pendingCurve_ = *path;
+                }
+            }
+            panels_.Open("CurveEditor");
+        }, {}});
+        commands_.Register("curve.newSelection." + id, {[this, id, curveProperty] {
+            panels_.Open("CurveEditor");
+            if(curveDocument_.IsDirty()) {
+                notifications_.Push("編集中のCurveを保存または破棄してから新規作成してください。", true);
+                return;
+            }
+            std::string reference;
+            for(size_t index = 1; index < 10000; ++index) {
+                reference = "Curves/Curve" + std::to_string(index) + ".curve";
+                auto path = ResolveFileWithinRoot(assets_->Root(), reference);
+                if(path && !std::filesystem::exists(*path)) {
+                    break;
+                }
+                reference.clear();
+            }
+            if(reference.empty()) {
+                return;
+            }
+            curveDocument_.New();
+            auto saved = curveDocument_.Save(reference);
+            Report(saved);
+            if(saved) {
+                const PropertyHandle handle{session_.GetSelection(), id, curveProperty, {}};
+                properties_.Begin(handle);
+                if(!properties_.Preview(handle, curveDocument_.AssetReference())) {
+                    properties_.Cancel();
+                }
+                properties_.Commit();
+            }
+        }, {}});
+        commands_.Register("animation.previewSelection." + id, {[this, id] {
+            panels_.Open("AnimationStudio");
+            if(animationStudio_.dirty) {
+                notifications_.Push("編集中のアニメーションを保存または破棄してからプレビューしてください。", true);
+                return;
+            }
+            const auto value = properties_.Read({session_.GetSelection(), id, "clipAsset", {}});
+            if(value && std::holds_alternative<std::string>(*value)) {
+                auto path = ResolveFileWithinRoot(assets_->Root(), std::get<std::string>(*value));
+                if(path) {
+                    auto opened = animationStudio_.Open(*path);
+                    Report(opened);
+                    if(opened) {
+                        animationStudio_.preview = true;
+                    }
+                }
+            }
+        }, {}});
+    }
+    commands_.Register("animation.previewCrossfade.SkeletalAnimation", {[this] {
+        auto started = session_.BeginAnimationPreview();
+        Report(started);
+        if(!started) {
+            return;
+        }
+        auto target = session_.GetPreviewLevel()->FindEntity(session_.GetSelection());
+        if(auto* component = target.GetComponent<SkeletalAnimationComponent>()) {
+            component->CrossFade(component->blendClipAsset, component->crossfadeDuration, component->blendSpeed, component->blendLoop);
+            animationStudio_.preview = false;
+            componentPreview_ = true;
+        }
+    }, {}});
+    commands_.Register("animation.stopComponentPreview", {[this] {
+        componentPreview_ = false;
+        animationStudio_.StopPreview(session_);
+    }, {}});
+    menu_.RegisterTool({"animation.stopPreview", "animation.stopComponentPreview"});
     levels_ = std::make_unique<AssetCatalog>(project ? project->Levels() : assets_->Root() / "Levels");
+    sources_ = std::make_unique<AssetCatalog>(project ? project->Source() : root / "Source");
     logs_ = std::make_shared<BufferedLogBuffer>();
     auto sink = std::make_unique<BufferedLogSink>(logs_); logSink_ = sink.get();
     if(!Logger::Get().AddSink(std::move(sink))) logSink_ = nullptr;
     panels_.RegisterFactory("Outliner", "panel.outliner", [] { return std::make_unique<OutlinerPanel>(); });
-    panels_.RegisterFactory("Details", "panel.details", [this] { return std::make_unique<DetailsPanel>(categories_); });
+    panels_.RegisterFactory("Details", "panel.details", [this, project] {
+        return std::make_unique<DetailsPanel>(categories_, &settings_, project);
+    });
+    panels_.RegisterFactory("CollisionLayers", "physics.settings", [this] {
+        return std::make_unique<CollisionLayersPanel>(collisionLayers_);
+    }, false);
+    commands_.Register("physics.open", {[this] { panels_.Open("CollisionLayers"); }, {}});
+    const auto inputFile = (project ? project->Config() : std::filesystem::absolute(root) / "Config") / "Input.settings";
+    Report(session_.SetInputConfiguration(inputFile, assets_->Root()));
+    panels_.RegisterFactory("InputConfiguration", "input.title", [this, inputFile] {
+        return std::make_unique<InputConfigurationPanel>(inputFile, assets_->Root());
+    }, false);
+    commands_.Register("input.open", {[this] { panels_.Open("InputConfiguration"); }, {}});
+    menu_.RegisterTool({"input.title", "input.open"});
     panels_.RegisterFactory("Viewport", "panel.viewport", [this] { return std::make_unique<ViewportPanel>(viewport_, viewportTools_, logs_); }, settings_.editor.viewport);
     panels_.RegisterFactory("OutputLog", "panel.log", [this] { return std::make_unique<OutputLogPanel>(logs_); });
     panels_.RegisterFactory("PostProcessGraph", "panel.postProcessGraph", [this] { return std::make_unique<PostProcessGraphPanel>(renderGraph_); }, false);
     commands_.Register("viewport.openLog", {[this] { panels_.Open("OutputLog"); }, {}});
     panels_.RegisterFactory("Terminal", "panel.terminal", [this] { return std::make_unique<TerminalPanel>(console_); });
-    panels_.RegisterFactory("ContentBrowser", "panel.content", [this] {
-        return std::make_unique<ContentBrowserPanel>(*assets_, [this](const auto& path) {
-            if((path.extension() == ".json" || path.extension() == ".level") && path.parent_path() == levels_->Root()) OpenLevel(path);
-            else notifications_.Push(AssetCatalog::Utf8(path));
-        });
-    });
+    const auto iconGuide = (engineRoot.empty() ? root : engineRoot) / "Resources/Editor/Icons/README.md";
+    panels_.RegisterFactory("EditorIconGuide", "help.iconGuide", [iconGuide] {
+        return std::make_unique<EditorIconGuidePanel>(iconGuide);
+    }, false);
+    InitializeContentServices(root, engineRoot, project);
+    for (int index = 1; index <= 4; ++index) {
+        const auto browserId = index == 1 ? std::string("ContentBrowser") : "ContentBrowser" + std::to_string(index);
+        const auto title = index == 1 ? std::string("panel.content") : "panel.content" + std::to_string(index);
+        panels_.RegisterFactory(
+            browserId, title,
+            [this, browserId, project] {
+                return std::make_unique<ContentBrowserPanel>(
+                    *assets_,
+                    [this, project](const auto &path) {
+                        if ((path.extension() == ".json" || path.extension() == ".level") &&
+                            path.parent_path() == levels_->Root()) {
+                            OpenLevel(path);
+                        } else if (path.extension() == ".nxanim" || path.extension() == ".nxcontroller" ||
+                                   path.extension() == ".nxtimeline") {
+                            animationStudio_.pendingOpen = path;
+                            panels_.Open("AnimationStudio");
+                        } else if (path.extension() == ".inputaction" || path.extension() == ".inputcontext") {
+                            pendingInputAsset_ = path;
+                            panels_.Open("InputConfiguration");
+                        } else if (path.extension() == ".curve") {
+                            // panel生成前でもdocument交換を保留し、未保存確認を経由する。
+                            pendingCurve_ = path;
+                            panels_.Open("CurveEditor");
+                        } else if (SourceFileActions::Contains(sources_->Root(), path)) {
+                            Report(SourceCodeEditor::OpenFile(path, project));
+                        } else {
+                            notifications_.Push(AssetCatalog::Utf8(path));
+                        }
+                    },
+                    sources_.get(), &SourceCreation(), &settings_, levels_.get(), contentBrowser_, browserId);
+            },
+            index == 1);
+    }
     panels_.RegisterFactory("Preferences", "edit.preferences", [this] {
         return std::make_unique<PreferencesPanel>(settings_, [this] {
             settingsChanged_ = true;
@@ -73,6 +327,7 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
 
     // 拡張機能のセクションを登録した後、同じ安定IDへ保存済みの位置調整を適用する。
     toolbar_.SetOffsets(settings_.user.toolbarOffsets);
+    toolbar_.SetPlacements(settings_.user.toolbarPlacements);
     toolbarLayoutRevision_ = toolbar_.LayoutRevision();
     for(auto& entry : panels_.Entries()) {
         auto it = settings_.user.panels.find(std::string(entry.Id()));
@@ -104,8 +359,14 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
     initialized_ = true;
     NEXUS_LOG_SUCCESS("Editor", "Editor workspace initialized.");
 }
-void EditorWorkspace::Report(const Result<void>& result) {
-    if(!result) { NEXUS_LOG_ERROR("Editor", result.error().GetMessageText()); notifications_.Push(result.error().GetMessageText(), true); }
+void EditorWorkspace::Report(const Result<void>& result, bool notify) {
+    if(!result) {
+        const auto message = result.error().GetMessageText();
+        NEXUS_LOG_ERROR("Editor", message);
+        if(notify) {
+            notifications_.Push(message, true);
+        }
+    }
 }
 void EditorWorkspace::ReportDocumentError() {
     if(documents_.Error().empty()) { lastDocumentError_.clear(); return; }
@@ -115,7 +376,12 @@ void EditorWorkspace::ReportDocumentError() {
 }
 void EditorWorkspace::SynchronizeDocument() {
     if(generation_ == session_.Generation()) return;
+    animationStudio_.StopPreview(session_);
+    if(session_.GetLevel() && assets_) {
+        session_.GetLevel()->Animations().SetRoot(assets_->Root());
+    }
     properties_.Reset(session_.GetLevel()); generation_ = session_.Generation();
+    static_cast<void>(collisionLayers_.BindLevel());
     previousSelection_ = {}; revision_ = properties_.Revision();
 }
 void EditorWorkspace::OpenLevel(const std::filesystem::path& path) {
@@ -124,12 +390,46 @@ void EditorWorkspace::OpenLevel(const std::filesystem::path& path) {
     if(auto* document = session_.GetLevelDocument(); document && document->GetFilePath() == path) RememberLevel(path);
 }
 void EditorWorkspace::RememberLevel(const std::filesystem::path& path) {
+    // 保存・作成を通知したときだけ候補を無効化する。Level一覧の定期走査は行わない。
+    if(levels_) {
+        levels_->Refresh();
+    }
     auto value = AssetCatalog::Utf8(path); std::erase(recent_, value); recent_.insert(recent_.begin(), value);
     if(recent_.size() > 10) recent_.resize(10);
     settings_.user.recentLevels = recent_;
     if(!settings_.SaveUser()) notifications_.Push(text_.Text("settings.saveFailed"), true);
 }
+// 保存と終了を扱う描画ループに、Workspace所有の文書サービスを渡す。
+EditorDocumentService& EditorWorkspace::Documents() noexcept {
+    return documents_;
+}
+
 void EditorWorkspace::RequestExit() {
+    for(const auto& entry : panels_.Entries()) {
+        if(entry.Id() == "InputConfiguration" && entry.panel &&
+            static_cast<InputConfigurationPanel*>(entry.panel.get())->HasUnsavedChanges()) {
+            panels_.Open("InputConfiguration");
+            notifications_.Push("Save or discard Input Asset changes before exiting.", true);
+            return;
+        }
+    }
+    if(curveDocument_.IsDirty() && !curveExitApproved_) {
+        curveExitRequested_ = true;
+        panels_.Open("CurveEditor");
+        return;
+    }
+    if(rigDocument_.IsDirty() && !rigExitApproved_) {
+        rigExitRequested_ = true;
+        panels_.Open("AnimationRig");
+        return;
+    }
+    if(animationStudio_.dirty) {
+        animationStudio_.exitRequested = true;
+        panels_.Open("AnimationStudio");
+        return;
+    }
+    curveExitApproved_ = false;
+    rigExitApproved_ = false;
     session_.StopPlay(); documents_.Request(EditorDocumentService::Action::Exit);
 }
 void EditorWorkspace::RegisterToolbar() {
@@ -137,7 +437,6 @@ void EditorWorkspace::RegisterToolbar() {
     toolbar_.RegisterButton("file.save", "file.save", "file.save", 10);
     toolbar_.RegisterButton("edit.undo", "edit.undo", "edit.undo", 20);
     toolbar_.RegisterButton("edit.redo", "edit.redo", "edit.redo", 30);
-    toolbar_.RegisterButton("scene.entity", "edit.create", "scene.entity", 40);
     toolbar_.RegisterSection({"play.mode",90,12,[this](const auto& text,const auto&) {
         ImGui::TextDisabled("%s",text.Text(playMode_ == PlayMode::Editor ? "play.mode.editor" : "play.mode.window").c_str());
     }});
@@ -148,7 +447,7 @@ void EditorWorkspace::RegisterToolbar() {
     toolbar_.RegisterSection({"play.pause", 110, 7, [this](const auto& text, const auto& commands) {
         const auto label = session_.IsPaused() ? "play.resume" : "play.pause";
         ImGui::BeginDisabled(!commands.CanExecute("play.pause"));
-        if(ImGui::Button(text.Label(label, "button").c_str())) {
+        if(UI::EditorIconButton(label, text.Label(label, "button").c_str())) {
             commands.Execute("play.pause");
         }
         ImGui::EndDisabled();
@@ -160,17 +459,19 @@ void EditorWorkspace::RegisterToolbar() {
         }
     }});
     toolbar_.RegisterButton("play.stop", "play.stop", "play.stop", 120);
+    toolbar_.RegisterButton("project.reloadCpp", "Reload C++", "project.reloadCpp", 125);
 
-    // Viewportの設定UIもPlay/Stopと同じ描画領域へ登録する。
-    // ツールバー自体はViewportToolsの型やカメラ・ギズモの内部状態を参照しない。
-    toolbar_.RegisterSection({"viewport.tools", 300, 24, [this](const auto& text, const auto&) {
-        ImGui::BeginDisabled(!viewport_.IsLocalPreview());
-        viewportTools_.DrawToolbar(text);
-        ImGui::EndDisabled();
-    }});
+    // ギズモ・視点・表示の操作はViewport内のオプションへ配置する。
 }
 
 void EditorWorkspace::RegisterCommands() {
+    EditorCommandRegistry::Command nativeReload{[this] {
+        if(!LiveCodingAgent::RequestReload()) Report(std::unexpected(Error(ErrorCategory::Framework, 239, "Native Reload unavailable or busy. Module-only mode requires an opt-in development build and an active Native Game Module session.")));
+    }, [this] { return LiveCodingAgent::CanReload() && !IsProjectOperationActive() && !commands_.IsChecked("project.runStandalone"); }};
+    // Compile要求からpatch完了までを公開し、Managed Compileや通常Buildとの競合を防ぐ。
+    nativeReload.isChecked = [] { const auto state = LiveCodingAgent::State(); return state == NativeReloadState::Queued || state == NativeReloadState::Reloading; };
+    commands_.Register("project.reloadCpp", std::move(nativeReload));
+    menu_.RegisterTool({"Reload C++", "project.reloadCpp"});
     const auto editing = [this] { return !session_.IsPlaying() && !documents_.ConfirmationRequired() && !documents_.NeedsSaveAs(); };
     const auto sceneResult = [this](bool result) { if(!result) notifications_.Push(text_.Text("edit.rejected"), true); };
     commands_.Register("file.new", {[this] { documents_.Request(EditorDocumentService::Action::New); }, editing});
@@ -181,10 +482,36 @@ void EditorWorkspace::RegisterCommands() {
     }, [this, editing] { return editing() && session_.GetLevelDocument(); }});
     commands_.Register("file.saveAs", {[this] { fileOperation_ = "saveAs"; filePath_.fill(0); }, editing});
     commands_.Register("file.exit", {[this] { RequestExit(); }, {}});
-    commands_.Register("edit.undo", {[this] { if(!properties_.Undo()) notifications_.Push(text_.Text("edit.rejected"), true); },
-        [this, editing] { return editing() && properties_.CanUndo(); }});
-    commands_.Register("edit.redo", {[this] { if(!properties_.Redo()) notifications_.Push(text_.Text("edit.rejected"), true); },
-        [this, editing] { return editing() && properties_.CanRedo(); }});
+    commands_.Register("edit.undo", {[this] {
+        if(curveDocument_.focused) {
+            curveDocument_.Undo();
+            return;
+        }
+        const bool success = collisionLayers_.focused ? collisionLayers_.Undo() : properties_.Undo();
+        if(!success) {
+            notifications_.Push(text_.Text("edit.rejected"), true);
+        }
+    }, [this, editing] {
+        if(curveDocument_.focused) {
+            return curveDocument_.CanUndo();
+        }
+        return editing() && (collisionLayers_.focused ? collisionLayers_.CanUndo() : properties_.CanUndo());
+    }});
+    commands_.Register("edit.redo", {[this] {
+        if(curveDocument_.focused) {
+            curveDocument_.Redo();
+            return;
+        }
+        const bool success = collisionLayers_.focused ? collisionLayers_.Redo() : properties_.Redo();
+        if(!success) {
+            notifications_.Push(text_.Text("edit.rejected"), true);
+        }
+    }, [this, editing] {
+        if(curveDocument_.focused) {
+            return curveDocument_.CanRedo();
+        }
+        return editing() && (collisionLayers_.focused ? collisionLayers_.CanRedo() : properties_.CanRedo());
+    }});
     commands_.Register("edit.delete", {[this, sceneResult] { sceneResult(sceneEdits_.DeleteSelection()); },
         [this, editing] { return editing() && session_.GetSelectedEntity().IsAlive(); }});
     commands_.Register("scene.entity", {[this, sceneResult] { sceneResult(sceneEdits_.Create("Entity")); }, editing});
@@ -192,7 +519,7 @@ void EditorWorkspace::RegisterCommands() {
     commands_.Register("scene.model", {[this, sceneResult] { sceneResult(sceneEdits_.Create("Model")); }, editing});
     commands_.Register("scene.light", {[this, sceneResult] { sceneResult(sceneEdits_.Create("DirectionalLight")); }, editing});
     commands_.Register("scene.sky", {[this, sceneResult] { sceneResult(sceneEdits_.Create("Sky")); }, editing});
-    const auto canChangeMode = [this] { return !session_.IsPlaying() && !commands_.IsChecked("project.runStandalone"); };
+    const auto canChangeMode = [this] { return !session_.IsPlaying() && !IsProjectOperationActive() && !commands_.IsChecked("project.runStandalone"); };
     EditorCommandRegistry::Command editorMode{[this] { playMode_ = PlayMode::Editor; },canChangeMode};
     editorMode.isChecked = [this] { return playMode_ == PlayMode::Editor; };
     commands_.Register("play.mode.editor",std::move(editorMode));
@@ -203,22 +530,30 @@ void EditorWorkspace::RegisterCommands() {
     commands_.Register("play.mode.window",std::move(windowMode));
     commands_.Register("play.start", {[this, sceneResult] {
         if(playMode_ == PlayMode::SeparateWindow) { commands_.Execute("project.runStandalone"); return; }
+        if(commands_.Execute("project.prepareCSharpPlay")) {
+            return;
+        }
         properties_.Commit();
         if(!session_.StartPlay()) {
             if(session_.GetPlayError()) notifications_.Push(session_.GetPlayError()->GetMessageText(), true);
             else sceneResult(false);
         }
     }, [this,editing] {
-        return editing() && !commands_.IsChecked("project.runStandalone") &&
+        return editing() && !IsProjectOperationActive() && !commands_.IsChecked("project.runStandalone") &&
             (playMode_ == PlayMode::Editor || commands_.CanExecute("project.runStandalone"));
     }});
-    EditorCommandRegistry::Command pause{[this] { session_.TogglePause(); },[this] { return session_.IsPlaying(); }};
+    EditorCommandRegistry::Command pause{[this] { session_.TogglePause(); },[this] { return session_.IsPlaying() && !session_.IsCSharpSuspended(); }};
     pause.isChecked = [this] { return session_.IsPaused(); };
     commands_.Register("play.pause",std::move(pause));
     commands_.Register("play.stop", {[this] {
         if(session_.IsPlaying()) session_.StopPlay();
-        else commands_.Execute("project.stopStandalone");
-    }, [this] { return session_.IsPlaying() || commands_.CanExecute("project.stopStandalone"); }});
+        else if(!commands_.Execute("project.cancelCSharpPlay")) {
+            commands_.Execute("project.stopStandalone");
+        }
+    }, [this] {
+        return session_.IsPlaying() || commands_.CanExecute("project.cancelCSharpPlay") ||
+            commands_.CanExecute("project.stopStandalone");
+    }});
     commands_.Register("edit.preferences", {[this] { panels_.Open("Preferences"); }, {}});
     commands_.Register("focus.details", {[this] { panels_.Open("Details"); ImGui::SetWindowFocus(text_.Label("panel.details", "Details").c_str()); }, {}});
     commands_.Register("window.reset", {[this] { layout_.Reset(); }, {}});
@@ -230,6 +565,7 @@ void EditorWorkspace::RegisterCommands() {
     }
     commands_.Register("viewport.focus", {[this] { viewportTools_.FocusSelection(); }, [this, editing] { return editing() && session_.GetSelectedEntity().IsAlive(); }});
     commands_.Register("help.about", {[this] { showAbout_ = true; }, {}});
+    commands_.Register("help.iconGuide", {[this] { panels_.Open("EditorIconGuide"); }, {}});
     commands_.Bind("file.new", ImGuiKey_N, true, false, false, "Ctrl+N");
     commands_.Bind("file.open", ImGuiKey_O, true, false, false, "Ctrl+O");
     commands_.Bind("file.save", ImGuiKey_S, true, false, false, "Ctrl+S");
@@ -284,7 +620,13 @@ void EditorWorkspace::DrawFileDialog() {
         ImGui::EndPopup();
     }
 }
-void EditorWorkspace::PrepareFrame() { if(initialized_ && settingsChanged_) ApplyUserSettings(); }
+void EditorWorkspace::PrepareFrame() {
+    if(!initialized_) return;
+    if(reloadPoller_) reloadPoller_();
+    // ToolbarやPanelの表示有無で完了通知と子Runtime起動の進行を変えない。
+    for(const auto& poll : framePollers_) poll();
+    if(settingsChanged_) ApplyUserSettings();
+}
 void EditorWorkspace::Draw() {
     if(!initialized_) return;
     SynchronizeDocument();
@@ -305,18 +647,139 @@ void EditorWorkspace::Draw() {
 
     // ドラッグの途中はメモリ上の位置だけを更新し、操作が終わってから設定を書き込む。
     // 変更番号で判定するため、操作していないフレームではディスクへアクセスしない。
-    if(toolbarLayoutRevision_ != toolbar_.LayoutRevision() && !ImGui::IsAnyItemActive()) {
+    if(toolbarLayoutRevision_ != toolbar_.LayoutRevision() && !ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         settings_.user.toolbarOffsets = toolbar_.GetOffsets();
+        settings_.user.toolbarPlacements = toolbar_.GetPlacements();
         if(!settings_.SaveUser()) {
             notifications_.Push(text_.Text("settings.saveFailed"), true);
         }
         toolbarLayoutRevision_ = toolbar_.LayoutRevision();
     }
     layout_.Draw();
-    const EditorContext context{session_, session_.Selection(), properties_, types_, drawers_, text_, commands_, sceneEdits_, &assetEditor_};
+    const EditorContext context{
+        session_,        session_.Selection(), properties_,   types_,         drawers_,          text_,
+        commands_,       sceneEdits_,          &assetEditor_, sources_.get(), &collisionLayers_, assets_.get(),
+        &curveDocument_, contentBrowser_.get(), &SourceCreation()};
+    // Panelを閉じた後にProject履歴へUndoを送り続けないよう、実際のfocusを毎frame確認する。
+    collisionLayers_.focused = false;
     viewport_.SetCameraPreviewVisible(false);
+    animationStudio_.focused = false;
+    curveDocument_.focused = false;
     renderGraph_.capturesKeyboard = false;
-    panels_.Draw(context, session_.IsPlaying());
+    if (contentBrowser_) {
+        contentBrowser_->UpdateSourceTypes(types_, sources_->Root());
+        contentBrowser_->Poll();
+    }
+    panels_.Draw(context, session_.IsPlaying() || session_.HasAnimationPreview());
+    if(pendingInputAsset_) {
+        for(auto& entry : panels_.Entries()) {
+            if(entry.Id() == "InputConfiguration" && entry.panel) {
+                Report(static_cast<InputConfigurationPanel*>(entry.panel.get())->RequestOpen(*pendingInputAsset_));
+                pendingInputAsset_.reset();
+                break;
+            }
+        }
+    }
+    if(pendingCurve_) {
+        for(auto& entry : panels_.Entries()) {
+            if(entry.Id() == "CurveEditor" && entry.panel) {
+                static_cast<CurveEditorPanel*>(entry.panel.get())->RequestOpen(*pendingCurve_);
+                pendingCurve_.reset();
+                break;
+            }
+        }
+    }
+    if(curveExitRequested_) {
+        ImGui::OpenPopup("Curveを保存して終了");
+    }
+    if(ImGui::BeginPopupModal("Curveを保存して終了", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("Curveに未保存の変更があります。");
+        bool proceed = false;
+        if(ImGui::Button("保存")) {
+            auto saved = curveDocument_.Save(curveDocument_.Reference());
+            Report(saved);
+            proceed = saved.has_value();
+        }
+        ImGui::SameLine();
+        if(ImGui::Button("破棄")) {
+            proceed = true;
+        }
+        ImGui::SameLine();
+        if(ImGui::Button("キャンセル")) {
+            curveExitRequested_ = false;
+            ImGui::CloseCurrentPopup();
+        }
+        if(proceed) {
+            curveExitRequested_ = false;
+            curveExitApproved_ = true;
+            ImGui::CloseCurrentPopup();
+            RequestExit();
+        }
+        ImGui::EndPopup();
+    }
+    if(rigExitRequested_) {
+        ImGui::OpenPopup("Rig/Layerを保存して終了");
+    }
+    if(ImGui::BeginPopupModal("Rig/Layerを保存して終了", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("Rig/Layerに未保存の変更があります。");
+        bool proceed = false;
+        if(ImGui::Button("保存")) {
+            const auto saved = rigDocument_.Save(rigDocument_.Reference());
+            Report(saved);
+            proceed = saved.has_value();
+        }
+        ImGui::SameLine();
+        if(ImGui::Button("破棄")) {
+            proceed = true;
+        }
+        ImGui::SameLine();
+        if(ImGui::Button("キャンセル")) {
+            rigExitRequested_ = false;
+            curveExitApproved_ = false;
+            ImGui::CloseCurrentPopup();
+        }
+        if(proceed) {
+            rigExitRequested_ = false;
+            rigExitApproved_ = true;
+            ImGui::CloseCurrentPopup();
+            RequestExit();
+        }
+        ImGui::EndPopup();
+    }
+    if(animationStudio_.exitReady) {
+        animationStudio_.exitReady = false;
+        RequestExit();
+    }
+    curveDocument_.RefreshLocation();
+    rigDocument_.RefreshLocation();
+    if(rigSavedRevision_ != rigDocument_.SavedRevision()) {
+        // 保存したLayer/profileを次の評価から使う。EditorだけのdraftをRuntimeへ直結しない。
+        if(auto* level = session_.GetLevel()) {
+            level->Animations().Invalidate();
+        }
+        if(auto* preview = session_.GetPreviewLevel(); preview && preview != session_.GetLevel()) {
+            preview->Animations().Invalidate();
+        }
+        rigSavedRevision_ = rigDocument_.SavedRevision();
+    }
+    animationStudio_.RefreshLocation();
+    if((session_.HasAnimationPreview() || session_.IsPlaying()) && (curveDocument_.HasSavedFile() || curveDocument_.IsDirty())) {
+        if(auto* level = session_.GetPreviewLevel()) {
+            // previewの作り直し・接続し直し後も現在draftを再公開する。
+            // CurveAssets側で同一内容のsnapshot再作成を省略する。
+            Report(level->Animations().Curves().Override(curveDocument_.AssetReference(), curveDocument_.Value()));
+        }
+    }
+    const bool studioOpen = std::ranges::any_of(panels_.Entries(), [](const auto& entry) {
+        return entry.Id() == "AnimationStudio" && entry.isOpen;
+    });
+    if(componentPreview_ && session_.HasAnimationPreview() && !session_.IsPlaying()) {
+        Report(session_.GetPreviewLevel()->Update(ImGui::GetIO().DeltaTime));
+    } else if(!studioOpen || session_.IsPlaying()) {
+        animationStudio_.StopPreview(session_);
+    } else {
+        animationStudio_.Report(animationStudio_.Preview(session_, ImGui::GetIO().DeltaTime));
+    }
     viewportTools_.CompleteInteraction();
     if(previousSelection_ != session_.GetSelection()) { properties_.Commit(); previousSelection_ = session_.GetSelection(); }
     if(!ImGui::IsAnyItemActive() && !viewportTools_.IsManipulating()) properties_.Commit();
@@ -325,7 +788,7 @@ void EditorWorkspace::Draw() {
     const auto& io = ImGui::GetIO();
     if(!io.WantTextInput && !ImGui::IsAnyItemActive() && !viewportTools_.IsManipulating() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
         commands_.Dispatch(io.KeyCtrl, io.KeyShift, io.KeyAlt, [this](int key) {
-            return (!renderGraph_.capturesKeyboard || key==ImGuiKey_F5) && ImGui::IsKeyPressed(static_cast<ImGuiKey>(key), false);
+            return ((!renderGraph_.capturesKeyboard && !animationStudio_.focused && !curveDocument_.focused && !rigDocument_.focused) || key==ImGuiKey_F5) && ImGui::IsKeyPressed(static_cast<ImGuiKey>(key), false);
         });
     if(showAbout_) { ImGui::OpenPopup("###About"); showAbout_ = false; }
     if(ImGui::BeginPopupModal(text_.Label("help.about", "About").c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -334,7 +797,6 @@ void EditorWorkspace::Draw() {
         ImGui::EndPopup();
     }
     DrawEditorNotifications(notifications_);
-    if(documents_.ExitRequested()) PostQuitMessage(0);
 }
 void EditorWorkspace::Shutdown() {
     if(!initialized_) return;
@@ -343,12 +805,15 @@ void EditorWorkspace::Shutdown() {
 
     // 編集中に終了した場合も、最後に表示したオフセットを保存対象へ反映する。
     settings_.user.toolbarOffsets = toolbar_.GetOffsets();
+    settings_.user.toolbarPlacements = toolbar_.GetPlacements();
     if(!settings_.SaveUser()) NEXUS_LOG_WARNING("Editor", "Failed to save user settings.");
     layout_.Save(settings_.user.autoSaveLayout);
 
     // 借用先のサービスを切断する前に、ツールバーの描画コールバックを解除する。
-    toolbar_.Clear();
+    reloadPoller_ = {}; framePollers_.clear(); toolbar_.Clear(); commands_.Clear();
     panels_.Clear();
+    sourceCreation_.reset();
+    contentBrowser_.reset();
     viewport_.Detach();
     properties_.Reset(nullptr);
     if(logSink_) { Logger::Get().RemoveSink(logSink_); logSink_ = nullptr; }

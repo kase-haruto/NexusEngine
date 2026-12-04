@@ -7,10 +7,17 @@
 
 // engine
 #include "Runtime/Scene/Components/CameraComponent.h"
+#include "Runtime/Scene/Components/CameraEffectComponent.h"
 #include "Runtime/Scene/Components/AnimationPlayerComponent.h"
+#include "Runtime/Scene/Components/SkeletalAnimationComponent.h"
+#include "Runtime/Scene/Components/KeyframeAnimationComponent.h"
 #include "Runtime/Scene/Components/DirectionalLightComponent.h"
 #include "Runtime/Scene/Components/SkyRendererComponent.h"
 #include "Runtime/Scene/Components/FogComponent.h"
+#include "Runtime/Scene/Components/SkyAtmosphereComponent.h"
+#include "Runtime/Scene/Components/SkyLightComponent.h"
+#include "Runtime/Scene/Components/ExponentialHeightFogComponent.h"
+
 #include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
 #include "Runtime/Scene/Components/PersistentIdComponent.h"
 #include "Runtime/Scene/Components/TransformComponent.h"
@@ -43,7 +50,11 @@ namespace NexusEngine {
 
 		// clearはcapacityを保持するので、安定したEntity数なら毎frameの再確保は発生しない。
 		result.primitives.clear();
+        scene.CopyDebugLines(result.debugLines);
 		result.camera.reset();
+        result.screenEffects.clear();
+        result.atmosphere = {};
+        result.skyLight.reset();
         result.fog = {};
         bool invalidFog = false;
         scene.ForEach<FogComponent>([&](Entity, const FogComponent& fog) {
@@ -86,14 +97,66 @@ namespace NexusEngine {
 				for(float& value : result.directionalLight.direction) value /= std::sqrt(lengthSquared);
 			});
 		if(lightError) return std::unexpected(std::move(*lightError));
+        bool invalidEnvironment = false;
+        scene.ForEach<SkyAtmosphereComponent>([&](Entity, const auto& sky) {
+            if(!sky.enabled) return;
+            if(!sky.IsValid() || result.atmosphere.enabled) { invalidEnvironment = true; return; }
+            result.atmosphere = sky;
+        });
+        // Sky Atmosphere takes precedence over the legacy background without changing saved entities.
+        if(result.atmosphere.enabled) {
+            result.skyIntensity = 1.0f;
+            if(!result.atmosphere.driveSun && lightFound) result.atmosphere.sunDirectionOverride = result.directionalLight.direction;
+            if(result.atmosphere.driveSun) {
+                result.directionalLight.direction = result.atmosphere.SunDirection();
+                result.directionalLight.color = result.atmosphere.SunTransmittance();
+                result.directionalLight.intensity = result.atmosphere.sunIntensity;
+            }
+        }
+        scene.ForEach<SkyLightComponent>([&](Entity, const auto& sky) {
+            if(!sky.IsValid() || result.skyLight.has_value()) { invalidEnvironment = true; return; }
+            result.skyLight = sky;
+        });
+        bool heightFogFound = false;
+        scene.ForEach<TransformComponent, ExponentialHeightFogComponent>([&](Entity, const auto& transform, const auto& fog) {
+            if(!fog.enabled) return;
+            if(!fog.IsValid() || heightFogFound) { invalidEnvironment = true; return; }
+            heightFogFound = true;
+            // Height fog replaces legacy distance fog when both exist in an old level.
+            result.fog = fog.GetSettings(transform.worldMatrix.At(3, 1));
+            if(!result.fog.IsValid()) { invalidEnvironment = true; return; }
+            if(result.atmosphere.enabled && fog.atmosphereContribution > 0) {
+                auto sun = result.atmosphere.SunTransmittance();
+                const float elevation = result.atmosphere.SunDirection()[1];
+                const float daylight = std::clamp((elevation + .12f) / .3f, 0.0f, 1.0f);
+                for(size_t i = 0; i < 3; ++i) result.fog.color[i] *=
+                    fog.atmosphereContribution * (daylight * (.15f + sun[i]) + result.atmosphere.nightIntensity);
+            }
+        });
+        if(invalidEnvironment) return std::unexpected(Error(ErrorCategory::Scene, 18,
+            "Expected valid, unique Sky Atmosphere, Sky Light and Exponential Height Fog components."));
+
 		scene.ForEach<TransformComponent, PrimitiveRenderComponent>(
 			[&](Entity entity, TransformComponent& transform, PrimitiveRenderComponent& primitive) {
 				if(primitive.enabled) {
 					result.primitives.push_back({ MakeRenderObjectId(entity.GetId()), transform.worldMatrix, primitive.tint, primitive.nodeIndex });
 					auto& item = result.primitives.back();
 					item.staticLighting = primitive.staticLighting;
-                    if(const auto* player = entity.GetComponent<AnimationPlayerComponent>(); player && player->IsValid()) {
-                        item.animation = PrimitiveRenderItem::AnimationSample{player->animationIndex, player->time, player->loop};
+                    if(const auto* player = entity.GetComponent<AnimationPlayerComponent>(); player && player->IsValid() && (!player->runtimeDriven || !player->samples.empty())) {
+                        item.animation = PrimitiveRenderItem::AnimationSample{player->animationIndex, player->time, player->loop,
+                            player->blendAnimationIndex, player->blendTime, player->blendLoop, player->blendWeight,
+                            player->animationAsset, player->blendAnimationAsset, player->samples};
+                        item.staticLighting = false;
+                    }
+                    if(const auto* keyframe = entity.GetComponent<KeyframeAnimationComponent>(); keyframe && keyframe->IsValid() &&
+                        (!keyframe->clipAsset.empty() || !keyframe->controllerAsset.empty())) {
+                        // propertyで移動する物体を、保存時の静的照明対象へ固定しない。
+                        item.staticLighting = false;
+                    }
+                    if(const auto* skeletal = entity.GetComponent<SkeletalAnimationComponent>(); skeletal && skeletal->IsValid() && (skeletal->timelineDriven || !skeletal->samples.empty())) {
+                        PrimitiveRenderItem::AnimationSample animation;
+                        animation.layers = skeletal->samples;
+                        item.animation = skeletal->samples.empty() ? std::nullopt : std::optional(std::move(animation));
                         item.staticLighting = false;
                     }
                     item.meshAsset = primitive.meshAsset;
@@ -101,6 +164,7 @@ namespace NexusEngine {
                     if(primitive.shape == PrimitiveShape::Asset && primitive.meshAsset.empty()) item.nodeEnd = 0;
                     item.baseColorTexture = primitive.baseColorTexture;
                     item.material = primitive.material;
+                    item.uvTransform = {primitive.uvScale[0], primitive.uvScale[1], primitive.uvOffset[0], primitive.uvOffset[1]};
 					if(const auto* id = entity.GetComponent<PersistentIdComponent>()) {
 						// ECSの世代番号に依存せず、Levelの永続IDから照合キーを作る。
 						item.lightingId = id->value.high ^ (id->value.low * 1099511628211ull);
@@ -137,6 +201,18 @@ namespace NexusEngine {
 				result.camera = RenderCamera {
 					MakeRenderObjectId(entity.GetId()), *viewMatrix, projection, Multiply(*viewMatrix, projection)
 				};
+                if(const auto* effect = entity.GetComponent<CameraEffectComponent>(); effect && effect->enabled && effect->IsValid()) {
+                    ScreenEffect output;
+                    const auto& text = effect->shader;
+                    output.shaderPath = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
+                    for(size_t channel = 0; channel < 4; ++channel) {
+                        output.parameters[channel] = effect->parameters0[channel];
+                        output.parameters[4 + channel] = effect->parameters1[channel];
+                        output.parameters[8 + channel] = effect->parameters2[channel];
+                        output.parameters[12 + channel] = effect->parameters3[channel];
+                    }
+                    result.screenEffects.push_back(std::move(output));
+                }
 			});
 
 		if(cameraError.has_value()) {

@@ -1,13 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
-    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
-    <ProjectConfiguration Include="Develop|x64"><Configuration>Develop</Configuration><Platform>x64</Platform></ProjectConfiguration>
-    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Develop|x64">
+      <Configuration>Develop</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
   </ItemGroup>
-  <PropertyGroup Label="Globals"><ProjectGuid>{FF6FB6AA-684C-49FE-84C2-CB99C67D131A}</ProjectGuid><WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion></PropertyGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{258E52D5-AD34-35AB-5B7A-D8DA45C7A1EA}</ProjectGuid>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
-  <PropertyGroup Label="Configuration"><ConfigurationType>Application</ConfigurationType><PlatformToolset>v145</PlatformToolset><CharacterSet>Unicode</CharacterSet><UseDebugLibraries Condition="'$(Configuration)'!='Release'">true</UseDebugLibraries><UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries></PropertyGroup>
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)'!='Release'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+  </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <Import Project="Nexus.Common.props" />
   <ItemGroup>
@@ -19,6 +37,17 @@
     <ClCompile Include="..\Tools\Project\ProjectRegistry.cpp" />
     <ProjectReference Include="NexusRuntime.vcxproj" />
   </ItemGroup>
-<Target Name="CopyShaderCompiler" AfterTargets="Build"><Copy SourceFiles="$(WindowsSdkDir)Redist\D3D\x64\dxcompiler.dll;$(WindowsSdkDir)Redist\D3D\x64\dxil.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" /></Target>
+  <Target Name="CopyShaderCompiler" AfterTargets="Build">
+    <Copy SourceFiles="$(WindowsSdkDir)Redist\D3D\x64\dxcompiler.dll;$(WindowsSdkDir)Redist\D3D\x64\dxil.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-<ItemGroup><ClCompile Include="..\Tools\Engine\EngineRegistry.cpp" /></ItemGroup><ItemGroup><ClCompile Include="..\Tools\Project\ProjectTemplates.cpp" /></ItemGroup><ItemGroup><ClCompile Include="..\Tools\Project\ProjectBuild.cpp" /></ItemGroup></Project>
+  <ItemGroup>
+    <ClCompile Include="..\Tools\Engine\EngineRegistry.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Tools\Project\ProjectTemplates.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\Tools\Project\ProjectBuild.cpp" />
+  </ItemGroup>
+</Project>

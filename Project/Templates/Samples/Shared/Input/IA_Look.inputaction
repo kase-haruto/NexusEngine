@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "Look",
+  "type": 2,
+  "consumeInput": true,
+  "modifiers": [],
+  "trigger": {
+    "kind": 0,
+    "threshold": 0,
+    "seconds": 0.5,
+    "chord": ""
+  }
+}

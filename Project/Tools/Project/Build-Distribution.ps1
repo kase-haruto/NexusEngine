@@ -2,12 +2,16 @@
 param(
     [uri]$CatalogUrl,
     [string]$CatalogFile,
+    [uri]$LauncherCatalogUrl,
+    [ValidatePattern('^\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?$')][string]$LauncherVersion = '1.4.2',
+    [string]$LauncherChangesFile,
     [string]$ProjectToolDirectory,
     [string]$OutputDirectory = (Join-Path $PSScriptRoot ('../../../Generated/LauncherDistribution/' + [guid]::NewGuid().ToString('N'))),
     [switch]$FrameworkDependent
 )
 $ErrorActionPreference = 'Stop'
 if($CatalogUrl -and $CatalogUrl.Scheme -ne 'https') { throw 'CatalogUrl must be HTTPS.' }
+if($LauncherCatalogUrl -and $LauncherCatalogUrl.Scheme -ne 'https') { throw 'LauncherCatalogUrl must be HTTPS.' }
 if($CatalogFile) { $CatalogFile = (Resolve-Path -LiteralPath $CatalogFile).Path }
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $launcherSource = Join-Path $repository 'Project/Launcher'
@@ -27,10 +31,25 @@ $launcherOutput = Join-Path $output 'Launcher'
 $setupOutput = Join-Path $output 'Setup'
 $selfContained = if($FrameworkDependent) { 'false' } else { 'true' }
 New-Item -ItemType Directory -Path $output | Out-Null
-& dotnet publish (Join-Path $launcherSource 'Standalone/Launcher.csproj') -c Release -r win-x64 --self-contained $selfContained -o $launcherOutput
+& dotnet publish (Join-Path $launcherSource 'Standalone/Launcher.csproj') -c Release -r win-x64 --self-contained $selfContained "-p:Version=$LauncherVersion" -o $launcherOutput
 if($LASTEXITCODE -ne 0) { throw 'Launcher publish failed.' }
+$launcherDependencies = Get-Content -LiteralPath (Join-Path $launcherOutput 'NexusLauncher.deps.json') -Raw
+$launcherProject = [xml](Get-Content -LiteralPath (Join-Path $launcherSource 'Standalone/Launcher.csproj') -Raw)
+$setupProject = [xml](Get-Content -LiteralPath (Join-Path $launcherSource 'Setup/LauncherSetup.csproj') -Raw)
+# 公開用パッケージで、WPF移行前のランチャー・セットアップへの差し戻りを検出する。
+if($launcherProject.Project.PropertyGroup.UseWPF -cnotcontains 'true' -or
+    $setupProject.Project.PropertyGroup.UseWPF -cnotcontains 'true' -or
+    (-not $FrameworkDependent -and $launcherDependencies -notmatch '"PresentationFramework\.dll"')) {
+    throw 'Launcher distribution requires the WPF launcher and setup.'
+}
 $catalogAddress = if($CatalogUrl) { $CatalogUrl.AbsoluteUri } else { '' }
-@{catalogUrl=$catalogAddress;catalogFile=$CatalogFile;projectTool='Tools/NexusProjectTool.exe'} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $launcherOutput 'launcher.json') -Encoding UTF8
+$launcherCatalogAddress = if($LauncherCatalogUrl) { $LauncherCatalogUrl.AbsoluteUri } elseif($CatalogUrl) { [uri]::new($CatalogUrl, 'launcher-releases.json').AbsoluteUri } else { '' }
+$launcherSettings = @{catalogUrl=$catalogAddress;catalogFile=$CatalogFile;projectTool='Tools/NexusProjectTool.exe';launcherCatalogUrl=$launcherCatalogAddress;launcherVersion=$LauncherVersion}
+if($LauncherChangesFile) {
+    # Get-Contentの付加propertyをJSONへ混入させず、変更履歴を純粋な文字列として保存する。
+    $launcherSettings.launcherChanges = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $LauncherChangesFile).Path, [Text.Encoding]::UTF8)
+}
+$launcherSettings | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $launcherOutput 'launcher.json') -Encoding UTF8
 $tools = Join-Path $launcherOutput 'Tools'
 New-Item -ItemType Directory -Path $tools | Out-Null
 Copy-Item -LiteralPath (Join-Path $toolRoot 'NexusProjectTool.exe') -Destination $tools
@@ -39,7 +58,7 @@ $payload = Join-Path $output 'payload.zip'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 try {
     [IO.Compression.ZipFile]::CreateFromDirectory($launcherOutput, $payload)
-    & dotnet publish (Join-Path $launcherSource 'Setup/LauncherSetup.csproj') -c Release -r win-x64 --self-contained $selfContained "-p:PayloadZip=$payload" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o $setupOutput
+    & dotnet publish (Join-Path $launcherSource 'Setup/LauncherSetup.csproj') -c Release -r win-x64 --self-contained $selfContained "-p:Version=$LauncherVersion" "-p:PayloadZip=$payload" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o $setupOutput
     if($LASTEXITCODE -ne 0) { throw 'Setup publish failed.' }
 } finally {
     if(Test-Path -LiteralPath $payload) { Remove-Item -LiteralPath $payload }

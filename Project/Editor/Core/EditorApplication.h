@@ -1,6 +1,7 @@
 #pragma once
 
 #include "EditorWorkspace.h"
+#include "Editor/Services/ProjectThumbnailService.h"
 #include "Core/Framework/FrameworkUpdateClient.h"
 #include "Editor/Gui/Core/GuiContext.h"
 #include "Editor/ImGui/ImGuiRenderer.h"
@@ -44,6 +45,13 @@ namespace NexusEngine {
 		void AddEditorExtension(std::function<void(EditorWorkspace&)> extension) { editorExtensions_.push_back(std::move(extension)); }
 		/** \brief Play開始時にGame側の共通System構成を生成する。再生中の変更は拒否する */
 		[[nodiscard]] bool SetGameLevelSetup(GameLevelSetup setup) { return session_.SetGameLevelSetup(std::move(setup)); }
+        /** \brief Native ModuleのlifecycleはPlayのGameRuntimeへ委譲する */
+        [[nodiscard]] bool SetNativeGameModule(NativeGameModuleSettings settings) { return session_.SetNativeGameModule(std::move(settings)); }
+        /** \brief DLLはPlayのGameRuntimeが所有し、Editorは設定だけを渡す */
+        [[nodiscard]] bool SetNativeGameModules(std::vector<NativeGameModuleSettings> settings) { return session_.SetNativeGameModules(std::move(settings)); }
+        void SetFrameInput(const InputFrame& input) override { frameInput_ = input; }
+        /** \brief Managed bootstrapの起動・停止はPlay用GameRuntimeへ委譲する */
+        [[nodiscard]] bool SetCSharpRuntime(CSharpRuntimeSettings settings) { return session_.SetCSharpRuntime(std::move(settings)); }
 		/** \brief 既存Renderer診断画面を必要時だけ描く */
 		void ShowLegacyDiagnostics();
 		/** \brief Application所有Rendererの設定窓口を非所有接続する */
@@ -96,7 +104,9 @@ namespace NexusEngine {
 			intptr_t  lParam) noexcept;
 
 	private:
+        ProjectThumbnailService projectThumbnail_; //< 保存と終了に連動するPreview処理
 		ApplicationPaths paths_; //< ホストが選択したGame / Engineのルート
+        InputFrame frameInput_; //< Platform値の借用コピー。Editorのfocus判定後だけPlayへ渡す
 		ModelAssetLibrary::ReloadStartup startupLoader_; //< 旧Level互換用。具体的なSample処理はホストから注入する
 		struct PreparedAssets {
 			std::unique_ptr<ModelAssetLibrary> library;
@@ -127,21 +137,26 @@ namespace NexusEngine {
 		void ReleaseReinstancing() noexcept;
 		void RestoreReinstancing(const ReflectionValue& snapshot);
 		size_t sceneGeneration_ = 0;
-        std::unique_ptr<ModelAssetLibrary> modelLibrary_; //< CPU Sourceと材質Variantの所有者
-        std::unique_ptr<PrimitiveRenderer> cameraPreviewRenderer_; //< プレビュー専用GPU資源。GraphicsSystem停止まで保持する
-        RenderScene cameraPreviewScene_;
-        size_t previewAssetRevision_ = 0;
-        bool previewInitializationFailed_ = false;
-        size_t uploadedAssetRevision_ = 1; //< GPUへ反映済みsnapshot
-        std::set<std::string> reportedAssetErrors_; //< 同じ欠損参照による毎Frameのログ連打を防ぐ
-		std::array<char, 1024> environmentPath_ {}; //< Editor入力。RendererはScene設定だけを参照する
-		std::array<char, 1024> bakedPath_ {}; //< ベイク成果物の入力パス。GPU参照は保持しない
-		GraphicsSystem* graphicsSystem_ = nullptr; //< Non-owning post-process controls.
-		ShadowSystem*	   shadows_			   = nullptr; //< Runtime設定/診断のみ参照する。ImGuiはEditor内に限定
-		OpticalSystem*	   optics_			   = nullptr; //< Optical Passの設定のみを編集する非所有参照
-		PrimitiveRenderer* materialRenderer_   = nullptr; //< 光学Materialの設定窓口、非所有
+                std::unique_ptr<ModelAssetLibrary> previewLibrary_; //< 外部変更後の遅延thumbnail専用CPU cache
+                std::unique_ptr<ModelAssetLibrary> modelLibrary_;   //< CPU Sourceと材質Variantの所有者
+                std::unique_ptr<PrimitiveRenderer>
+                    cameraPreviewRenderer_; //< プレビュー専用GPU資源。GraphicsSystem停止まで保持する
+                RenderScene cameraPreviewScene_;
+                size_t previewAssetRevision_ = 0;
+                size_t animationStudioRevision_ = 0, animationSavedRevision_ = 0;
+                size_t rigSavedRevision_ = 0;
+                bool animationPreviewWasActive_ = false;
+                bool previewInitializationFailed_ = false;
+                size_t uploadedAssetRevision_ = 1;              //< GPUへ反映済みsnapshot
+                std::set<std::string> reportedAssetErrors_;     //< 同じ欠損参照による毎Frameのログ連打を防ぐ
+                std::array<char, 1024> environmentPath_{};      //< Editor入力。RendererはScene設定だけを参照する
+                std::array<char, 1024> bakedPath_{};            //< ベイク成果物の入力パス。GPU参照は保持しない
+                GraphicsSystem *graphicsSystem_ = nullptr;      //< Non-owning post-process controls.
+                ShadowSystem *shadows_ = nullptr;               //< Runtime設定/診断のみ参照する。ImGuiはEditor内に限定
+                OpticalSystem *optics_ = nullptr;               //< Optical Passの設定のみを編集する非所有参照
+                PrimitiveRenderer *materialRenderer_ = nullptr; //< 光学Materialの設定窓口、非所有
 
-		ImGuiRenderer imguiRenderer_;		   //< imgui描画
+                ImGuiRenderer imguiRenderer_;		   //< imgui描画
 		UI::Context	  guiContext_;			   //< gui
 		bool		  showDemoWindow_ = false; //< ImGui Demo Windowの表示フラグ
 

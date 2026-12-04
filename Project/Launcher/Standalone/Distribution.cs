@@ -9,16 +9,20 @@ namespace NexusLauncher;
 
 public sealed record Release(string Id, string Version, string Configuration, string Changes, string Url, string Sha256, long Bytes)
 {
-    public override string ToString() => $"NexusEngine {Version} ({Configuration})";
+    public override string ToString() => $"{(Id == "nexus-launcher" ? "Launcher" : "NexusEngine")} {Version} ({Configuration})";
 }
 public sealed record Catalog(int SchemaVersion, Release[] Releases);
-public sealed record Settings(string CatalogUrl, string ProjectTool, string? CatalogFile = null);
+public sealed record Settings(string CatalogUrl, string ProjectTool, string? CatalogFile = null, string? LauncherCatalogUrl = null, string LauncherVersion = "1.0.0");
 public sealed record Installed(string Manifest, string Id, string Version, string Configuration, string Association = "installed")
 {
     public override string ToString() => $"{Version} ({Configuration}) — {Manifest}";
 }
 public sealed record ProjectEntry(string File, string Name, string Version, string Configuration, string EngineId = "nexus", string Association = "installed")
 {
+    public string? TemplateId { get; init; }
+    public string? Languages { get; init; }
+    public string? ResolvedEngineVersion { get; init; }
+    public DateTimeOffset? LastLaunch { get; init; }
     public override string ToString() => $"{Name}  /  {Version} ({Configuration})  /  {File}";
 }
 
@@ -26,6 +30,16 @@ public static class Distribution
 {
     public static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true, WriteIndented = true };
     private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
+    // NativeのProject ToolとEditorと同じ、現在のプロセスの保存場所を使用する。
+    internal static string LocalAppData
+    {
+        get
+        {
+            var path = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+            return Path.IsPathFullyQualified(path ?? "") ? path! :
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        }
+    }
     public static string DataRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NexusEngine", "Launcher");
     public static Settings LoadSettings() => JsonSerializer.Deserialize<Settings>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "launcher.json")), Json) ?? throw new InvalidDataException("launcher.json が不正です。");
     public static Uri Https(string value)
@@ -34,9 +48,25 @@ public static class Distribution
             throw new InvalidDataException("配布URLには認証情報を含まないHTTPS URLを指定してください。");
         return uri;
     }
+    internal static async Task<HttpResponseMessage> DownloadHttps(string url, CancellationToken token, HttpClient? client = null)
+    {
+        var address = Https(url);
+        for (var redirects = 0; ; redirects++)
+        {
+            var response = await (client ?? Http).GetAsync(address, HttpCompletionOption.ResponseHeadersRead, token);
+            if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308)) return response;
+            try
+            {
+                if (redirects >= 5) throw new InvalidDataException("配布URLの転送回数が上限を超えました。");
+                var location = response.Headers.Location ?? throw new InvalidDataException("配布URLの転送先がありません。");
+                address = Https(new Uri(address, location).AbsoluteUri);
+            }
+            finally { response.Dispose(); }
+        }
+    }
     public static async Task<Release[]> LoadCatalog(string url, CancellationToken token, HttpClient? client = null)
     {
-        using var response = await (client ?? Http).GetAsync(Https(url), HttpCompletionOption.ResponseHeadersRead, token);
+        using var response = await DownloadHttps(url, token, client);
         response.EnsureSuccessStatusCode();
         await using var stream = await response.Content.ReadAsStreamAsync(token);
         using var buffer = new MemoryStream();
@@ -84,11 +114,13 @@ public static class Distribution
         if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("展開先の範囲外です。");
         return path;
     }
-    public static void Extract(string zip, string root, long maximumBytes, CancellationToken token)
+    public static void Extract(string zip, string root, long maximumBytes, CancellationToken token, IProgress<int>? progress = null)
     {
         using var archive = ZipFile.OpenRead(zip);
         if (archive.Entries.Count > 200000) throw new InvalidDataException("ZIP内のファイルが多すぎます。");
         long total = 0;
+        var block = new byte[131072];
+        int completed = 0, lastPercent = -1;
         foreach (var entry in archive.Entries)
         {
             token.ThrowIfCancellationRequested();
@@ -96,15 +128,27 @@ public static class Distribution
             if (((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000 || (entry.ExternalAttributes & 0x400) != 0) throw new InvalidDataException("リンクは展開できません。");
             total = checked(total + entry.Length);
             if (total > maximumBytes) throw new InvalidDataException("ZIP展開サイズの上限を超えました。");
-            if (entry.FullName.EndsWith('/')) { Directory.CreateDirectory(destination); continue; }
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            using var input = entry.Open();
-            using var output = new FileStream(destination, FileMode.CreateNew);
-            var block = new byte[131072]; int read;
-            while ((read = input.Read(block)) > 0) { token.ThrowIfCancellationRequested(); output.Write(block, 0, read); }
+            if (entry.FullName.EndsWith('/')) Directory.CreateDirectory(destination);
+            else
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                using var input = entry.Open();
+                using var output = new FileStream(destination, FileMode.CreateNew);
+                int read;
+                while ((read = input.Read(block)) > 0) { token.ThrowIfCancellationRequested(); output.Write(block, 0, read); }
+            }
+            int percent = ++completed * 100 / archive.Entries.Count;
+            if (percent != lastPercent) { progress?.Report(percent); lastPercent = percent; }
         }
     }
-    public static async Task<string> Install(Release release, string parent, string tool, IProgress<int> progress, CancellationToken token, HttpClient? client = null, string? engineRegistry = null, string? localCatalogRoot = null)
+    public enum InstallPhase { Download, Verify, Extract, Register, Complete }
+    public sealed record InstallStatus(InstallPhase Phase, int? Percent, long Bytes = 0, long TotalBytes = 0);
+    sealed class ExtractProgress(IProgress<InstallStatus> progress) : IProgress<int>
+    {
+        public void Report(int value) => progress.Report(new(InstallPhase.Extract, value));
+    }
+
+    public static async Task<string> Install(Release release, string parent, string tool, IProgress<int>? progress, CancellationToken token, HttpClient? client = null, string? engineRegistry = null, string? localCatalogRoot = null, IProgress<InstallStatus>? phases = null)
     {
         Validate(release, localCatalogRoot);
         parent = Path.GetFullPath(parent);
@@ -117,25 +161,34 @@ public static class Distribution
         var content = Path.Combine(staging, "content");
         try
         {
-            using var response = localCatalogRoot is null ? await (client ?? Http).GetAsync(Https(release.Url), HttpCompletionOption.ResponseHeadersRead, token) : null;
+            phases?.Report(new(InstallPhase.Download, 0, 0, release.Bytes));
+            using var response = localCatalogRoot is null ? await DownloadHttps(release.Url, token, client) : null;
             response?.EnsureSuccessStatusCode();
             await using (var source = localCatalogRoot is null ? await response!.Content.ReadAsStreamAsync(token) : File.OpenRead(Within(localCatalogRoot, release.Url)))
             await using (var output = new FileStream(archive, FileMode.CreateNew, FileAccess.Write, FileShare.None, 131072, true))
             {
-                long total = 0; var block = new byte[131072]; int read;
+                long total = 0; var block = new byte[131072]; int read, lastPercent = 0;
                 while ((read = await source.ReadAsync(block, token)) > 0)
                 {
                     total = checked(total + read);
                     if (total > release.Bytes) throw new InvalidDataException("ZIPサイズが配布情報と一致しません。");
                     await output.WriteAsync(block.AsMemory(0, read), token);
-                    progress.Report((int)(total * 100.0 / release.Bytes));
+                    int percent = (int)(total * 100.0 / release.Bytes);
+                    if (percent != lastPercent)
+                    {
+                        progress?.Report(percent);
+                        phases?.Report(new(InstallPhase.Download, percent, total, release.Bytes));
+                        lastPercent = percent;
+                    }
                 }
                 if (total != release.Bytes) throw new InvalidDataException("ダウンロードが不完全です。");
             }
+            phases?.Report(new(InstallPhase.Verify, null));
             await using (var input = File.OpenRead(archive))
                 if (!Convert.ToHexString(await SHA256.HashDataAsync(input, token)).Equals(release.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("SHA-256が一致しません。");
             Directory.CreateDirectory(content);
-            Extract(archive, content, 100L * 1024 * 1024 * 1024, token);
+            phases?.Report(new(InstallPhase.Extract, 0));
+            Extract(archive, content, 100L * 1024 * 1024 * 1024, token, phases is null ? null : new ExtractProgress(phases));
             var manifest = Path.Combine(content, "NexusEngine.nxengine");
             using (var doc = JsonDocument.Parse(await File.ReadAllTextAsync(manifest, token)))
             {
@@ -143,6 +196,7 @@ public static class Distribution
                 if (root.GetProperty("association").GetString() != "installed" || root.GetProperty("id").GetString() != release.Id || root.GetProperty("version").GetString() != release.Version || root.GetProperty("configuration").GetString() != release.Configuration) throw new InvalidDataException("エンジンの識別情報が一致しません。");
             }
             token.ThrowIfCancellationRequested();
+            phases?.Report(new(InstallPhase.Register, null));
             Directory.Move(content, destination);
             var finalManifest = Path.Combine(destination, "NexusEngine.nxengine");
             var receipt = InstallationFiles.Capture(destination, "engine", $"{release.Id}|{release.Version}|{release.Configuration}");
@@ -150,6 +204,7 @@ public static class Distribution
             // ネイティブツールで全ファイルのinventoryを検証し、ロックとRegistry更新を委譲する。
             try { await Run(tool, engineRegistry is null ? ["engine-register", finalManifest] : ["engine-register", finalManifest, engineRegistry], token); }
             catch (Exception ex) { throw new IOException($"展開済みですが登録できませんでした。エンジン登録から再試行してください: {finalManifest}", ex); }
+            phases?.Report(new(InstallPhase.Complete, 100));
             return finalManifest;
         }
         finally { Directory.Delete(staging, true); }
@@ -169,23 +224,51 @@ public static class Distribution
         InstallationFiles.NoLinks(root);
         var receiptFile = EngineReceipt(manifest, engineRegistry);
         OwnedInstallation receipt;
-        if (File.Exists(receiptFile)) receipt = InstallationFiles.Load(receiptFile, root, "engine");
+        bool legacy = !File.Exists(receiptFile);
+        if (!legacy) receipt = InstallationFiles.Load(receiptFile, root, "engine");
         else
         {
             // 旧ランチャーで導入した版は、専用の版別フォルダーとSDK全体のinventory検証で確認する。
             if (!Path.GetFileName(root).Equals($"{engine.Id}-{engine.Version}-{engine.Configuration}", StringComparison.OrdinalIgnoreCase))
                 throw new IOException("ランチャーの版別保存先として確認できません。登録のみ解除し、実ファイルは手動で管理してください。");
-            await Run(tool, ["template-list", manifest], token);
-            receipt = InstallationFiles.Capture(root, "engine", $"{engine.Id}|{engine.Version}|{engine.Configuration}");
+            receipt = ReadLegacyOwnership(engine, manifest, root, token);
         }
         if (receipt.Identity != $"{engine.Id}|{engine.Version}|{engine.Configuration}") throw new IOException("削除対象とインストール記録が一致しません。");
         token.ThrowIfCancellationRequested();
-        using var deletion = InstallationFiles.Prepare(receipt);
+        using var deletion = InstallationFiles.Prepare(receipt, token: token, requireComplete: legacy);
+        token.ThrowIfCancellationRequested();
         // 全ファイルをロック済みのため、登録解除から削除完了までは中断しない。
         await Run(tool, engineRegistry is null ? ["engine-remove", manifest] : ["engine-remove", manifest, engineRegistry], CancellationToken.None);
         try { deletion.Delete(); }
         catch (Exception ex) { throw new IOException($"登録は解除しましたが、一部のファイルを削除できませんでした。配置を確認してください: {root}", ex); }
         if (File.Exists(receiptFile)) File.Delete(receiptFile);
+    }
+    static OwnedInstallation ReadLegacyOwnership(Installed engine, string manifest, string root, CancellationToken token)
+    {
+        InstallationFiles.NoLinks(manifest);
+        token.ThrowIfCancellationRequested();
+        var bytes = File.ReadAllBytes(manifest);
+        using var document = JsonDocument.Parse(bytes);
+        var data = document.RootElement;
+        if (data.GetProperty("schemaVersion").GetInt32() != 1 || data.GetProperty("association").GetString() != "installed" ||
+            data.GetProperty("id").GetString() != engine.Id || data.GetProperty("version").GetString() != engine.Version ||
+            data.GetProperty("configuration").GetString() != engine.Configuration)
+            throw new InvalidDataException("旧版SDKの識別情報が一致しません。");
+        // SDKのinventoryをそのまま検証に使う。旧版だけ発生していた複数回の全ファイル読み込みを省く。
+        var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        { ["NexusEngine.nxengine"] = Convert.ToHexString(SHA256.HashData(bytes)) };
+        var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in data.GetProperty("inventory").EnumerateObject())
+        {
+            var relative = Path.GetRelativePath(root, Within(root, entry.Name));
+            var hash = entry.Value.GetString();
+            if (hash is null || hash.Length != 64 || !hash.All(Uri.IsHexDigit) || !files.TryAdd(relative, hash))
+                throw new InvalidDataException("旧版SDKのファイル一覧が不正です。");
+            for (var directory = Path.GetDirectoryName(relative); !string.IsNullOrEmpty(directory); directory = Path.GetDirectoryName(directory))
+                directories.Add(directory);
+        }
+        if (files.Count < 2) throw new InvalidDataException("旧版SDKのファイル一覧が空です。");
+        return new(1, "engine", root, $"{engine.Id}|{engine.Version}|{engine.Configuration}", files, directories.ToArray());
     }
     public static async Task<string> Run(string executable, IEnumerable<string> arguments, CancellationToken token)
     {

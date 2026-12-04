@@ -1,6 +1,7 @@
 #include "StandaloneSession.h"
 #include "Platform/FileSystem/AtomicFile.h"
 #include "Runtime/Application/ApplicationPaths.h"
+#include "Runtime/Project/ProjectService.h"
 #include "Foundation/Utility/String/ConvertString.h"
 
 namespace NexusEngine {
@@ -33,7 +34,16 @@ Result<void> StandaloneSession::Start(const ProjectLaunchOptions& options) {
     if(!project_) return std::unexpected(Error(ErrorCategory::Framework,205,"Standalone project is not configured."));
     auto state = State(); if(!state) return std::unexpected(state.error());
     if(state->running || state->building) return std::unexpected(Failed("This Editor already owns a running Runtime or Runtime build."));
-    auto launched = ProjectBuild::Launch(*project_,engine_,ProjectHostKind::Runtime,options);
+    auto launchOptions = options;
+    if(launchOptions.curvePreviewPipe.empty()) {
+        const auto identity = CreateUuid();
+        if(!identity) {
+            return std::unexpected(identity.error());
+        }
+        launchOptions.curvePreviewPipe = *identity;
+        curvePreview_ = std::make_shared<CurvePreviewSender>(*identity);
+    }
+    auto launched = ProjectBuild::Launch(*project_,engine_,ProjectHostKind::Runtime,launchOptions);
     if(!launched) return std::unexpected(launched.error());
     child_ = std::move(*launched); runtimeLog_ = options.log;
     stopping_ = closeSent_ = exitReported_ = false; error_.clear(); return {};
@@ -47,6 +57,11 @@ Result<void> StandaloneSession::RequestStart(const ProjectLaunchOptions& options
     if(state->running || state->building) return std::unexpected(Failed("A Runtime or Runtime build is already active."));
     if(options.frames > 10000 || (options.checkOnly && options.frames) || (!options.log.empty() && !options.log.is_absolute()))
         return std::unexpected(Failed("Invalid Runtime launch options."));
+    // Module追加後の別Runtimeは最新定義からBuildする。既存Hostの古いsnapshotを持ち越さない。
+    // このsnapshotをBuildからLaunchまで共有し、Build途中の外部変更は既存stamp検証で拒否する。
+    auto current = ProjectService::Open(project_->File());
+    if(!current) return std::unexpected(current.error());
+    project_ = std::make_shared<const ProjectContext>(std::move(*current));
     auto uuid = CreateUuid(); if(!uuid) return std::unexpected(uuid.error());
     auto logs = ResolveProjectPath(project_->Root(),"Build/Logs/Standalone");
     if(!logs) return std::unexpected(logs.error());
@@ -54,6 +69,8 @@ Result<void> StandaloneSession::RequestStart(const ProjectLaunchOptions& options
     if(error) return std::unexpected(Failed("Cannot create Runtime log directory: " + error.message()));
     buildLog_ = *logs / (*uuid + ".build.log");
     pendingOptions_ = options;
+    pendingOptions_.curvePreviewPipe = *uuid;
+    curvePreview_ = std::make_shared<CurvePreviewSender>(*uuid);
     if(pendingOptions_.log.empty()) pendingOptions_.log = *logs / (*uuid + ".runtime.log");
     runtimeLog_ = pendingOptions_.log; error_.clear(); child_.reset();
     stopping_ = closeSent_ = exitReported_ = false;
@@ -63,8 +80,8 @@ Result<void> StandaloneSession::RequestStart(const ProjectLaunchOptions& options
     if(!hasTargets) return Start(pendingOptions_);
     cancelBuild_ = std::stop_source{};
     try {
-        build_ = std::async(std::launch::async,[project = project_,engine = engine_,log = buildLog_,stop = cancelBuild_.get_token()]() -> Result<std::filesystem::path> {
-            try { return ProjectBuild::Build(*project,engine,ProjectHostKind::Runtime,log,stop); }
+        build_ = std::async(std::launch::async,[project = project_,engine = engine_,log = buildLog_,stop = cancelBuild_.get_token(), build = options.build]() -> Result<std::filesystem::path> {
+            try { return ProjectBuild::Build(*project,engine,ProjectHostKind::Runtime,log,stop,build); }
             catch(const std::exception& exception) { return std::unexpected(Failed(exception.what())); }
         });
     } catch(const std::exception& exception) { return std::unexpected(Failed(exception.what())); }
@@ -112,5 +129,8 @@ Result<void> StandaloneSession::Stop() {
         closeDeadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     }
     return Poll();
+}
+std::shared_ptr<CurvePreviewSender> StandaloneSession::CurvePreview() const noexcept {
+    return curvePreview_;
 }
 }

@@ -1,9 +1,11 @@
 #include "PropertyCategoryRegistry.h"
 #include "MaterialPage.h"
+#include "AnimationPage.h"
 #include "Editor/Core/EditorSession.h"
 #include "Editor/Gui/ReflectedPropertyEditor.h"
 #include "Runtime/Reflection/TypeRegistry.h"
 #include "Editor/Services/LocalizationService.h"
+#include "Editor/Gui/Widgets/EditorIconButton.h"
 #include <algorithm>
 #include <initializer_list>
 
@@ -16,9 +18,38 @@ bool HasType(const EditorContext& context, const char* id) {
 void DrawType(const EditorContext& context, const char* id, std::initializer_list<std::string_view> excluded = {}) {
     const auto* type = context.types.Find(id);
     if(!type) return;
-    if(ImGui::CollapsingHeader(context.text.Label(type->labelKey, id).c_str(), ImGuiTreeNodeFlags_DefaultOpen))
-        for(const auto& property : type->properties)
-            if(std::ranges::find(excluded, property.id) == excluded.end()) DrawReflectedProperty(context, id, property.id);
+    if(type->instances) {
+        const auto instances=type->instances(context.session.GetSelectedEntity());
+        for(size_t index=0;index<instances.size();++index) {
+            const auto slot=instances[index];
+            const auto key=std::string(id)+":"+std::to_string(slot.high)+":"+std::to_string(slot.low);
+            const auto label=context.text.Text(type->labelKey)+" #"+std::to_string(index+1)+"##"+key;
+            ImGui::PushID(key.c_str());
+            UI::EditorInlineIcon(type->editor.icon.empty() ? "component.Default" : type->editor.icon);
+            const bool open = ImGui::CollapsingHeader(label.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+            DrawComponentContextMenu(context, id, slot);
+            if (open) {
+                for (const auto& property : type->properties) {
+                    if (std::ranges::find(excluded, property.id) == excluded.end()) {
+                        DrawReflectedProperty(context, id, property.id, false, slot);
+                    }
+                }
+            }
+            ImGui::PopID();
+        }
+        return;
+    }
+    // Engine/Game/Pluginで同じMetadataを使用し、具体型をここで判定しない。
+    UI::EditorInlineIcon(type->editor.icon.empty() ? "component.Default" : type->editor.icon);
+    const bool open = ImGui::CollapsingHeader(context.text.Label(type->labelKey, id).c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+    DrawComponentContextMenu(context, id);
+    if (open) {
+        for (const auto& property : type->properties) {
+            if (std::ranges::find(excluded, property.id) == excluded.end()) {
+                DrawReflectedProperty(context, id, property.id);
+            }
+        }
+    }
 }
 // 名前は共通ヘッダが担当する。専用カテゴリのない型はReflectionから自動的に拾う。
 bool IsOtherType(const EditorContext& context, const PropertyCategoryRegistry& registry, const std::string& id, const TypeDescriptor& type) {
@@ -59,6 +90,7 @@ void OtherIcon(ImDrawList& list, ImVec2 p, float side, ImU32 color) {
 // 具体的なページの構成だけを登録する。PanelへComponent分岐や生成Factoryを追加しない。
 ////////////////////////////////////////////////////////////////////////////////////////////
 void RegisterPropertyPages(PropertyCategoryRegistry& registry) {
+    RegisterAnimationPage(registry);
     registry.Register({"Object", "properties.object", 100,
         [](const auto& context) { return HasType(context, "Transform"); },
         [](const auto& context) { DrawType(context, "Transform"); }, ObjectIcon, {"Transform"}});
@@ -66,7 +98,7 @@ void RegisterPropertyPages(PropertyCategoryRegistry& registry) {
         [](const auto& context) { return HasType(context, "PrimitiveRender"); },
         [](const auto& context) {
             // 材質の既知項目だけを除外し、今後追加される描画プロパティも自動表示する。
-            DrawType(context, "PrimitiveRender", {"baseColorTexture", "tint", "materialEnabled", "materialSlot", "materialBaseColor",
+            DrawType(context, "PrimitiveRender", {"baseColorTexture", "tint", "uvScale", "uvOffset", "materialEnabled", "materialSlot", "materialBaseColor",
                 "materialMetallic", "materialRoughness", "materialNormalScale", "materialEmissive", "materialOcclusion"});
         }, RenderingIcon, {"PrimitiveRender"}});
     registry.Register({"Material", "properties.material", 300, MaterialPage::IsAvailable, MaterialPage::Draw, MaterialIcon, {"PrimitiveRender"}});
@@ -91,6 +123,15 @@ void RegisterPropertyPages(PropertyCategoryRegistry& registry) {
     registry.Register({"Fog", "component.fog", 560,
         [](const auto& context) { return HasType(context, "Fog"); },
         [](const auto& context) { DrawType(context, "Fog"); }, RenderingIcon, {"Fog"}});
+    registry.Register({"SkyAtmosphere", "component.skyAtmosphere", 551,
+        [](const auto& context) { return HasType(context, "SkyAtmosphere"); },
+        [](const auto& context) { DrawType(context, "SkyAtmosphere"); }, LightIcon, {"SkyAtmosphere"}});
+    registry.Register({"SkyLight", "component.skyLight", 552,
+        [](const auto& context) { return HasType(context, "SkyLight"); },
+        [](const auto& context) { DrawType(context, "SkyLight"); }, LightIcon, {"SkyLight"}});
+    registry.Register({"ExponentialHeightFog", "component.heightFog", 561,
+        [](const auto& context) { return HasType(context, "ExponentialHeightFog"); },
+        [](const auto& context) { DrawType(context, "ExponentialHeightFog"); }, RenderingIcon, {"ExponentialHeightFog"}});
     registry.Register({"Other", "properties.other", 10000,
         [&registry](const auto& context) {
             return std::ranges::any_of(context.types.Types(), [&](const auto& item) { return IsOtherType(context, registry, item.first, item.second); });

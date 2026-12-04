@@ -5,6 +5,30 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
+if (args.Length == 4 && args[0] == "--verify-project-creation")
+{
+    await ProjectCreationTests.Run(args[1], args[2], args[3]);
+    return;
+}
+
+if (args.Length == 1 && args[0] == "--verify-public-download")
+{
+    var catalog = await Distribution.LoadCatalog("https://nexus-engine.nexus-engine-website.workers.dev/releases.json", default);
+    // 版数は公開のたびに増えるため、旧版の保持と最新の安定版を動的に検査する。
+    if (catalog.Length == 0 || new[] { "1.0.0", "1.1.0", "1.1.1" }.Any(version => !catalog.Any(item => item.Version == version)))
+    {
+        throw new Exception("Public version catalog is incomplete.");
+    }
+    var latest = catalog.Where(item => Version.TryParse(item.Version, out _)).OrderByDescending(item => Version.Parse(item.Version)).First();
+    using var response = await Distribution.DownloadHttps(latest.Url, default);
+    response.EnsureSuccessStatusCode();
+    using var body = await response.Content.ReadAsStreamAsync();
+    var sha256 = Convert.ToHexString(await SHA256.HashDataAsync(body));
+    if (!sha256.Equals(latest.Sha256, StringComparison.OrdinalIgnoreCase)) throw new Exception("Public SDK checksum mismatch.");
+    Console.WriteLine($"PASS: Launcher loaded {catalog.Length} public versions and downloaded verified SDK {latest.Version} through GitHub HTTPS redirects.");
+    return;
+}
+
 // 子プロセス用の代役で引数の扱いを検証し、個人のRegistryには触れない。
 if (args.Length == 3 && args[0] is "engine-register" or "engine-remove")
 {
@@ -23,6 +47,8 @@ var root = Path.Combine(AppContext.BaseDirectory, "TestRuns", Guid.NewGuid().ToS
 Directory.CreateDirectory(root);
 try
 {
+    passed += ProjectRemovalTests.Run(root);
+    passed += await LauncherUpdateTests.Run(root);
     Reject(() => Distribution.Https("http://example.com/releases.json"));
     Reject(() => Distribution.Https("https://user:secret@example.com/releases.json"));
     Reject(() => Distribution.Within(root, "../escape.txt"));
@@ -53,6 +79,18 @@ try
     {
         try { await action(); } catch (InvalidDataException) { passed++; return; }
         throw new Exception("Expected asynchronous rejection");
+    }
+    using (var redirects = new HttpClient(new RedirectFixtureHandler((request, count) => count == 1
+        ? new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("https://release-assets.githubusercontent.com/signed.zip") } }
+        : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("package") })))
+    {
+        using var response = await Distribution.DownloadHttps("https://github.com/package.zip", default, redirects);
+        if (await response.Content.ReadAsStringAsync() != "package") throw new Exception("HTTPS CDN redirect failed"); passed++;
+    }
+    foreach (var destination in new[] { "http://example.com/package.zip", "https://user:secret@example.com/package.zip", "https://example.com/loop" })
+    {
+        using var redirects = new HttpClient(new RedirectFixtureHandler((request, count) => new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri(destination) } }));
+        await RejectAsync(() => Distribution.DownloadHttps("https://github.com/package.zip", default, redirects));
     }
     using var handler = new FixtureHandler();
     using var client = new HttpClient(handler);
@@ -133,12 +171,12 @@ try
     Reject(() => Distribution.Validate(downloadable, localFolder));
     handler.Content = Encoding.UTF8.GetBytes("{\"schemaVersion\":1,\"releases\":[null]}");
     await RejectAsync(() => Distribution.LoadCatalog("https://example.com/releases.json", default, client));
-    if (args.Length >= 1)
+    if (args.Length >= 1 && args[0] != "--native-only")
     {
         var assembly = System.Reflection.Assembly.LoadFile(Path.GetFullPath(args[0]));
         using var payload = assembly.GetManifestResourceStream("payload.zip") ?? throw new Exception("Setup payload missing");
         using var package = new ZipArchive(payload);
-        foreach (var required in new[] { "NexusLauncher.exe", "launcher.json", "Tools/NexusProjectTool.exe", "Tools/dxcompiler.dll", "Tools/dxil.dll", "coreclr.dll", "System.Windows.Forms.dll", "Remove-Launcher.ps1" })
+        foreach (var required in new[] { "NexusLauncher.exe", "launcher.json", "Tools/NexusProjectTool.exe", "Tools/dxcompiler.dll", "Tools/dxil.dll", "coreclr.dll", "PresentationFramework.dll", "Remove-Launcher.ps1" })
         {
             if (!package.Entries.Any(e => e.FullName.Replace('\\', '/') == required)) throw new Exception("Missing payload file: " + required);
             passed++;
@@ -161,6 +199,14 @@ try
         passed++;
         var inspected = await Distribution.Run(native, ["inspect", projectFile], default);
         if (!inspected.Contains("日本語プロジェクト")) throw new Exception("Native UTF-8 output corrupted"); passed++;
+        var entry = new ProjectEntry(projectFile, "日本語プロジェクト", "", "Release");
+        ProjectRemoval.Validate(entry, [entry], []); passed++;
+        // ごみ箱移動後と同じくdescriptorが元の場所にない状態で、登録解除を検証する。
+        var moved = Path.Combine(root, "MovedProject"); Directory.Move(newProject, moved);
+        await Distribution.Run(native, ["remove", projectFile, recent], default);
+        using (var removed = JsonDocument.Parse(File.ReadAllText(recent)))
+            if (removed.RootElement.GetProperty("projects").GetArrayLength() != 0 || !File.Exists(Path.Combine(moved, Path.GetFileName(projectFile)))) throw new Exception("Project unregister after relocation failed");
+        passed++;
         handler.Content = engineBytes;
         var nativeRegistry = Path.Combine(root, "NativeEngines.json");
         var invalidRoot = Path.Combine(root, "native-inventory");
@@ -213,4 +259,11 @@ sealed class FixtureHandler : HttpMessageHandler
     public byte[] Content { get; set; } = [];
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Content) });
+}
+
+sealed class RedirectFixtureHandler(Func<HttpRequestMessage, int, HttpResponseMessage> respond) : HttpMessageHandler
+{
+    int calls;
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        => Task.FromResult(respond(request, ++calls));
 }

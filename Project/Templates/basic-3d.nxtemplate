@@ -1,48 +1,76 @@
 {
+  "schemaVersion": 1,
+  "id": "basic-3d",
+  "name": "Basic Level",
+  "description": "CameraとDirectional Lightだけを配置したLevelから開始します。",
+  "category": "project",
+  "generateModule": false,
+  "initialLevel": "@LEVELS@/Startup.level",
+  "requiresCamera": true,
+  "preview": {
+    "kind": "image",
+    "source": "Basic3D/Preview.png"
+  },
   "files": [
     {
-      "replace": false,
-      "target": "@SOURCE@/Game/GameModule.h",
-      "source": "Shared/GameModule.h.in"
-    },
-    {
-      "replace": false,
-      "target": "@SOURCE@/Game/Main.cpp",
-      "source": "Shared/Main.cpp.in"
-    },
-    {
-      "replace": false,
-      "target": "@SOURCE@/Game/HealthComponent.h",
-      "source": "Shared/HealthComponent.h.in"
-    },
-    {
-      "replace": true,
-      "target": "GameRuntime.vcxproj",
-      "source": "Shared/GameRuntime.vcxproj.in"
-    },
-    {
-      "replace": true,
-      "target": "GameEditor.vcxproj",
-      "source": "Shared/GameEditor.vcxproj.in"
-    },
-    {
-      "replace": true,
-      "target": "Game.slnx",
-      "source": "Shared/Game.slnx.in"
-    },
-    {
-      "replace": false,
-      "target": "@CONFIG@/BuildTargets.json",
-      "source": "Shared/BuildTargets.json.in"
-    },
-    {
-      "replace": false,
+      "source": "Basic3D/Startup.level",
       "target": "@LEVELS@/Startup.level",
-      "source": "Basic3D/Startup.level"
+      "replace": false
+    },
+    {
+      "source": "Samples/Shared/Input/IA_Attack.inputaction",
+      "target": "@ASSETS@/Input/IA_Attack.inputaction",
+      "replace": false
+    },
+    {
+      "source": "Samples/Shared/Input/IA_Cancel.inputaction",
+      "target": "@ASSETS@/Input/IA_Cancel.inputaction",
+      "replace": false
+    },
+    {
+      "source": "Samples/Shared/Input/IA_Confirm.inputaction",
+      "target": "@ASSETS@/Input/IA_Confirm.inputaction",
+      "replace": false
+    },
+    {
+      "source": "Samples/Shared/Input/IA_Jump.inputaction",
+      "target": "@ASSETS@/Input/IA_Jump.inputaction",
+      "replace": false
+    },
+    {
+      "source": "Samples/Shared/Input/IA_Look.inputaction",
+      "target": "@ASSETS@/Input/IA_Look.inputaction",
+      "replace": false
+    },
+    {
+      "source": "Samples/Shared/Input/IA_Move.inputaction",
+      "target": "@ASSETS@/Input/IA_Move.inputaction",
+      "replace": false
+    },
+    {
+      "source": "Samples/Shared/Input/IA_Pause.inputaction",
+      "target": "@ASSETS@/Input/IA_Pause.inputaction",
+      "replace": false
+    },
+    {
+      "source": "Samples/Shared/Input/IMC_Common.inputcontext",
+      "target": "@ASSETS@/Input/IMC_Common.inputcontext",
+      "replace": false
+    },
+    {
+      "source": "Samples/Shared/Input/IMC_Gameplay.inputcontext",
+      "target": "@ASSETS@/Input/IMC_Gameplay.inputcontext",
+      "replace": false
+    },
+    {
+      "source": "Samples/Shared/Input/IMC_Menu.inputcontext",
+      "target": "@ASSETS@/Input/IMC_Menu.inputcontext",
+      "replace": false
+    },
+    {
+      "source": "Samples/Shared/Input/Input.settings",
+      "target": "@CONFIG@/Input.settings",
+      "replace": false
     }
-  ],
-  "id": "basic-3d",
-  "schemaVersion": 1,
-  "description": "Camera、Directional Light、Cubeを備えた3Dプロジェクト。",
-  "name": "Basic 3D Project"
+  ]
 }

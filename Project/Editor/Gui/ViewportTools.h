@@ -1,4 +1,5 @@
 #pragma once
+#include "Editor/Services/ViewportToolRegistry.h"
 #include "Editor/Core/EditorSession.h"
 #include "Editor/Services/LocalizationService.h"
 #include "Editor/Services/PropertyEditService.h"
@@ -17,19 +18,29 @@ namespace NexusEngine {
 	 *---------------------------------------------------------------------------------------*/
 	class ViewportTools final {
 	public:
-		ViewportTools(EditorSession& session, PropertyEditService& properties) : session_(session), properties_(properties), gizmo_(session, properties) {}
+		ViewportTools(EditorSession& session, PropertyEditService& properties);
 		/** \brief CPU Geometryの寿命を借用し、meshの境界を一度だけ計算する */
 		void SetModel(const ModelAssetData& model, const ModelInstance& pose);
 		/** \brief 編集時だけCameraを上書きする。Runtime再生Cameraは保持する */
 		void Prepare(RenderScene& frame, float aspect);
-		/** \brief 正規化Viewport座標から最近傍の三角形を選択する */
-		bool Pick(float x, float y, bool toggle);
+        /** \brief 現在の編集Cameraから行列を求める。位置・回転には触れない */
+        std::optional<RenderCamera> ResolveEditCamera(float aspect) const;
+		/** \brief 正規化Viewport座標からCamera/Light/環境アイコン、または最近傍の三角形を選択する */
+		bool Pick(float x, float y, bool toggle, bool additive = false);
+        /** 選択を変えずに対象を調べる。右クリックで既存の複数選択を維持するために使う。 */
+        PersistentId HitTest(float x, float y) const;
+        bool SelectRectangle(float left, float top, float right, float bottom, bool additive = false, bool toggle = false);
+        std::optional<std::array<float, 2>> TakeContextClick();
 		/** \brief 選択の境界へ編集Cameraを寄せる */
 		void FocusSelection();
 		/** \brief 主選択の表示形状の中心とEntityの軸/scaleからGizmo行列を作る。形状がなければEntity原点 */
 		std::optional<Matrix4x4> GetSelectionPivot() const;
-		/** 共通ツールバーに登録するViewport操作UIを描画する。配置領域はWorkspaceが用意する。 */
-		void DrawToolbar(const LocalizationService& text);
+		/** \brief Toolの記述と既存Commandの登録先。拡張側もPanelを変更せず追加できる */
+		ViewportToolRegistry& ToolRegistry() noexcept { return toolRegistry_; }
+		/** \brief 独自Toolを登録する。選択確定・ギズモ停止はControllerが行い、その後activateを呼ぶ */
+		bool RegisterTool(ViewportToolDescriptor tool, std::function<void()> activate = {});
+		/** \brief 座標系・Snap・視点・表示だけをHeaderへ描画する */
+		void DrawHeader(const LocalizationService& text);
 		/** Viewport画像の後に、入力処理・ガイド・ギズモを描画する。 */
 		void DrawOverlay(float x, float y, float width, float height, bool inputBlocked = false);
 		int	 PreviewSize() const noexcept { return previewSize_; }
@@ -43,6 +54,17 @@ namespace NexusEngine {
 		void			RestoreAfterReinstancing(const ReflectionValue& snapshot);
 
 	private:
+        void DrawColliderGuides(float x, float y, float width, float height);
+        int colliderDisplay_ = 2; //< 0:非表示、1:選択のみ、2:全体(既定)。Levelの保存値は変更しない。
+        bool disabledColliders_ = false;
+        std::vector<EntityId> colliderSelection_;
+        std::vector<DebugDrawLine> colliderLines_; //< ImGuiへ投影する値snapshot。Scene/Joltを借用しない。
+        std::string colliderLimitText_ = "Collider preview: line limit reached";
+        std::string colliderSkippedText_ = "Collider preview: invalid shape or missing collision mesh";
+		void DrawSetting(const LocalizationService& text, int item);
+		void ActivateTool(const std::string& id, int transformMode);
+		ViewportToolRegistry toolRegistry_;
+		std::string activeTool_ = "viewport.translate"; //< Tool選択とTransformモードの対応はControllerが管理する
 		struct CameraGuide {
 			EntityId			   entity;
 			Matrix4x4			   world;
@@ -74,6 +96,13 @@ namespace NexusEngine {
 		float					  cameraSpeed_ = 10, fieldOfView_ = 60;
 		int						  previewSize_	= 1;	 //< 小・中・大の表示サイズ。描画解像度と構図は固定
 		bool					  navigating_	= false; //< RMB dragのcapture状態
+        bool rightPressed_ = false, rightDragged_ = false, panning_ = false;
+        bool marqueePending_ = false, marqueeSelecting_ = false, marqueeAdditive_ = false, marqueeToggle_ = false;
+        std::array<float, 2> marqueeStart_{};
+        std::vector<PersistentId> marqueeBefore_;
+        size_t marqueeGeneration_ = 0;
+        int selectionFrame_ = -1;
+        std::optional<std::array<float, 2>> contextClick_;
 		bool					  gizmoVisible_ = true;
 		TransformGizmoTransaction gizmo_;						//< ImGuizmoの一操作とLocal TRS履歴の接続
 		bool					  blockedUntilRelease_ = false; //< Escape取消直後の同じmouse pressで再開しない

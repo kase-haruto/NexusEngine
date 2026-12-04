@@ -66,8 +66,19 @@ foreach($sourceRoot in $(if($Module -eq 'Game') { @('Game') } else { @('Foundati
                 $memberIds[$memberId] = $true
                 $members += [pscustomobject]@{ Name = $member; Id = $memberId }
             }
+            # 描画・翻訳には依存せず、宣言元の値ヒントを共通TypeDescriptorへ渡す。
+            $editor = $null
+            foreach($editorMatch in [regex]::Matches($source, 'NEXUS_COMPONENT_EDITOR\s*\(([^)]*)\)')) {
+                $editorArgs = @($editorMatch.Groups[1].Value.Split(',') | ForEach-Object { $_.Trim() })
+                if($editorArgs[0] -cne $type) { continue }
+                if($editor -or $kind -ne 'COMPONENT' -or $editorArgs.Count -ne 4) { throw "Invalid Editor metadata: $type" }
+                foreach($argument in $editorArgs[1..3]) {
+                    if($argument -notmatch '^"[A-Za-z0-9_.-]+"$') { throw "Invalid Editor metadata string: $type" }
+                }
+                $editor = $editorArgs[1..3]
+            }
             $relative = $header.FullName.Substring($scanRoot.Length).TrimStart('\', '/').Replace('\', '/')
-            $schemas += [pscustomobject]@{ Kind = $kind; Type = $type; Id = $id; Label = $label; Header = $relative; Members = $members }
+            $schemas += [pscustomobject]@{ Kind = $kind; Type = $type; Id = $id; Label = $label; Header = $relative; Members = $members; Editor = $editor }
         }
     }
 }
@@ -100,7 +111,19 @@ $lines.Add("void $componentFunction(ComponentReflection& registry) {")
 foreach($schema in $schemas | Where-Object Kind -eq 'COMPONENT') { $lines.Add("    registry.Register<$($schema.Type)>();") }
 $lines.Add('}')
 $lines.Add("void $inspectorFunction(TypeRegistry& registry) {")
-foreach($schema in $schemas | Where-Object Kind -eq 'COMPONENT') { $lines.Add("    RegisterReflectedInspector<$($schema.Type)>(registry);") }
+foreach($schema in $schemas | Where-Object Kind -eq 'COMPONENT') {
+    # 宣言headerと同名の実装を共通型情報へ渡す。Editorは使用時に現在Project内か再検証する。
+    $sourceHeader = (Join-Path $scanRoot $schema.Header).Replace('\', '/')
+    $sourceFiles = @($sourceHeader)
+    foreach($extension in @('.cpp', '.cc', '.cxx')) {
+        $implementation = [IO.Path]::ChangeExtension($sourceHeader, $extension)
+        if([IO.File]::Exists($implementation)) { $sourceFiles += $implementation }
+    }
+    $sourceArguments = ($sourceFiles | ForEach-Object { '"' + $_.Replace('"', '\"') + '"' }) -join ', '
+    $origin = if($Module -eq 'Game') { 'Game' } else { 'Engine' }
+    $editorArguments = if($schema.Editor) { '"", ' + ($schema.Editor -join ', ') + ', "' + $origin + '", {"' + $schema.Type + '"}' } else { '"", "Other", "componentBrowser.description.default", "component.Default", "' + $origin + '", {"' + $schema.Type + '"}' }
+    $lines.Add("    RegisterReflectedInspector<$($schema.Type)>(registry, {$sourceArguments}, {$editorArguments});")
+}
 $lines.Add('}'); $lines.Add('}')
 $sourceText = ($lines -join "`n") + "`n"
 $schemaText = ConvertTo-Json -InputObject @($schemas | Select-Object Kind, Type, Id) -Depth 4

@@ -1,13 +1,45 @@
+#include "Editor/Gui/Widgets/EditorIconButton.h"
 #include "ViewportTools.h"
+#include "ViewportChrome.h"
 #include "ThirdParty/imgui/imgui.h"
 #include "ThirdParty/ImGuizmo/ImGuizmo.h"
 #include "Runtime/Scene/Components/CameraComponent.h"
 #include "Runtime/Scene/Components/DirectionalLightComponent.h"
+#include "Runtime/Scene/Components/SkyAtmosphereComponent.h"
+#include "Runtime/Scene/Components/SkyLightComponent.h"
+#include "Runtime/Scene/Components/ExponentialHeightFogComponent.h"
+#include "Runtime/Scene/Components/SkyRendererComponent.h"
+#include "Runtime/Scene/Components/FogComponent.h"
 #include <algorithm>
 #include <cstring>
 #include <limits>
 
 namespace NexusEngine {
+ViewportTools::ViewportTools(EditorSession& session, PropertyEditService& properties)
+    : session_(session), properties_(properties), gizmo_(session, properties) {
+    const auto add = [&](const char* id, const char* label, ViewportToolGlyph glyph, int mode, int key, const char* shortcut, const char* group) {
+        EditorCommandRegistry::Command command;
+        command.execute = [this,id,mode] { ActivateTool(id,mode); };
+        command.canExecute = [this] { return !session_.IsPlaying() && !IsManipulating() && !navigating_; };
+        command.isChecked = [this,id] { return activeTool_ == id; };
+        toolRegistry_.Register({id,label,id,group,glyph,key,shortcut,{}},std::move(command));
+    };
+    add("viewport.select","viewport.select",ViewportToolGlyph::Select,-1,0,"","selection");
+    add("viewport.translate","viewport.translate",ViewportToolGlyph::Translate,0,ImGuiKey_W,"W","transform");
+    add("viewport.rotate","viewport.rotate",ViewportToolGlyph::Rotate,1,ImGuiKey_E,"E","transform");
+    add("viewport.scale","viewport.scale",ViewportToolGlyph::Scale,2,ImGuiKey_R,"R","transform");
+}
+void ViewportTools::ActivateTool(const std::string& id, int transformMode) {
+    properties_.Commit(); activeTool_ = id; mode_ = transformMode;
+}
+bool ViewportTools::RegisterTool(ViewportToolDescriptor tool, std::function<void()> activate) {
+    const auto id = tool.id;
+    EditorCommandRegistry::Command command;
+    command.execute = [this,id,activate=std::move(activate)] { ActivateTool(id,-1); if(activate) activate(); };
+    command.canExecute = [this] { return !session_.IsPlaying() && !IsManipulating() && !navigating_; };
+    command.isChecked = [this,id] { return activeTool_ == id; };
+    return toolRegistry_.Register(std::move(tool),std::move(command));
+}
 ReflectionValue ViewportTools::CaptureForReinstancing() {
     gizmo_.Commit();
     ImGuizmo::Enable(false); ImGuizmo::Enable(true);
@@ -18,12 +50,18 @@ ReflectionValue ViewportTools::CaptureForReinstancing() {
         {"localSpace", CaptureReflection(localSpace_)}, {"snapping", CaptureReflection(snapping_)},
         {"guides", CaptureReflection(guidesVisible_)}, {"diagnostics", CaptureReflection(showDiagnostics_)},
         {"previewSize", CaptureReflection(previewSize_)},
-        {"mode", CaptureReflection(mode_)}, {"gizmo", CaptureReflection(gizmoVisible_)}});
+        {"colliderDisplay", CaptureReflection(colliderDisplay_)}, {"disabledColliders", CaptureReflection(disabledColliders_)},
+        {"activeTool", CaptureReflection(activeTool_)}, {"mode", CaptureReflection(mode_)}, {"gizmo", CaptureReflection(gizmoVisible_)}});
 }
 void ViewportTools::RestoreAfterReinstancing(const ReflectionValue& snapshot) {
     std::array<float, 5> camera{}; RestoreReflection(snapshot.At("camera"), camera);
     position_ = {camera[0], camera[1], camera[2]}; yaw_ = camera[3]; pitch_ = camera[4];
-    RestoreReflection(snapshot.At("mode"), mode_); RestoreReflection(snapshot.At("gizmo"), gizmoVisible_);
+    RestoreReflection(snapshot.At("mode"), mode_);
+    activeTool_ = mode_ < 0 ? "viewport.select" : mode_ == 1 ? "viewport.rotate" : mode_ == 2 ? "viewport.scale" : "viewport.translate";
+    if(const auto& values = std::get<ReflectionValue::Object>(snapshot.data); values.contains("activeTool")) RestoreReflection(values.at("activeTool"),activeTool_);
+    // 再登録されなかった拡張Toolを選択状態のまま残さない。
+    if(std::ranges::none_of(toolRegistry_.Tools(),[&](const auto& tool) { return tool.id == activeTool_; })) { activeTool_ = "viewport.select"; mode_ = -1; }
+    RestoreReflection(snapshot.At("gizmo"), gizmoVisible_);
     // 古いコードで取得したスナップショットからも復元できるよう、新規項目は存在を確認する。
     const auto& fields = std::get<ReflectionValue::Object>(snapshot.data);
     if(fields.contains("viewSettings")) {
@@ -33,6 +71,13 @@ void ViewportTools::RestoreAfterReinstancing(const ReflectionValue& snapshot) {
         RestoreReflection(snapshot.At("localSpace"), localSpace_); RestoreReflection(snapshot.At("snapping"), snapping_);
         RestoreReflection(snapshot.At("guides"), guidesVisible_); RestoreReflection(snapshot.At("diagnostics"), showDiagnostics_);
         RestoreReflection(snapshot.At("previewSize"), previewSize_);
+    }
+    if(fields.contains("colliderDisplay")) {
+        RestoreReflection(fields.at("colliderDisplay"), colliderDisplay_);
+        colliderDisplay_ = std::clamp(colliderDisplay_, 0, 2);
+    }
+    if(fields.contains("disabledColliders")) {
+        RestoreReflection(fields.at("disabledColliders"), disabledColliders_);
     }
     generation_ = session_.Generation();
 }
@@ -67,17 +112,49 @@ void GuideLine(ImDrawList& draw, Vector3 a, Vector3 b, const Matrix4x4& vp,
         ca.z+(cb.z-ca.z)*t,ca.w+(cb.w-ca.w)*t}; };
     draw.AddLine(Screen(at(low),x,y,width,height),Screen(at(high),x,y,width,height),color,1.5f);
 }
-struct SceneIcon { Entity entity; ClipPoint clip; bool camera, enabled; };
+enum class SceneIconKind { Camera, DirectionalLight, Atmosphere, SkyLight, HeightFog, Sky, Fog };
+struct SceneIcon { Entity entity; ClipPoint clip; SceneIconKind kind; bool enabled; };
+const char* IconName(SceneIconKind kind) {
+    switch(kind) {
+    case SceneIconKind::Camera: return "Camera";
+    case SceneIconKind::DirectionalLight: return "Directional Light";
+    case SceneIconKind::Atmosphere: return "Sky Atmosphere";
+    case SceneIconKind::SkyLight: return "Sky Light";
+    case SceneIconKind::HeightFog: return "Exponential Height Fog";
+    case SceneIconKind::Sky: return "Sky Renderer";
+    case SceneIconKind::Fog: return "Distance Fog";
+    }
+    return "";
+}
+ImU32 IconColor(SceneIconKind kind) {
+    switch(kind) {
+    case SceneIconKind::Camera: return IM_COL32(100,205,255,220);
+    case SceneIconKind::DirectionalLight: return IM_COL32(255,225,110,220);
+    case SceneIconKind::Atmosphere: case SceneIconKind::Sky: return IM_COL32(110,185,255,220);
+    case SceneIconKind::SkyLight: return IM_COL32(150,235,225,220);
+    case SceneIconKind::HeightFog: case SceneIconKind::Fog: return IM_COL32(195,180,235,220);
+    }
+    return IM_COL32_WHITE;
+}
 std::vector<SceneIcon> SceneIcons(Scene& scene, const Matrix4x4& vp) {
     std::vector<SceneIcon> icons;
     scene.ForEach<TransformComponent>([&](Entity entity, TransformComponent& transform) {
-        const auto* camera=entity.GetComponent<CameraComponent>();
-        const auto* light=entity.GetComponent<DirectionalLightComponent>();
-        if(!camera && !light) return;
+        // One representative icon per Entity, including the combined Create Sky setup.
+        // Picking the Entity exposes all of its components in Properties.
+        SceneIconKind kind;
+        bool enabled;
+        if(const auto* camera=entity.GetComponent<CameraComponent>()) { kind=SceneIconKind::Camera; enabled=camera->enabled; }
+        else if(const auto* light=entity.GetComponent<DirectionalLightComponent>()) { kind=SceneIconKind::DirectionalLight; enabled=light->enabled; }
+        else if(const auto* atmosphere=entity.GetComponent<SkyAtmosphereComponent>()) { kind=SceneIconKind::Atmosphere; enabled=atmosphere->enabled; }
+        else if(const auto* skyLight=entity.GetComponent<SkyLightComponent>()) { kind=SceneIconKind::SkyLight; enabled=skyLight->enabled; }
+        else if(const auto* heightFog=entity.GetComponent<ExponentialHeightFogComponent>()) { kind=SceneIconKind::HeightFog; enabled=heightFog->enabled; }
+        else if(const auto* sky=entity.GetComponent<SkyRendererComponent>()) { kind=SceneIconKind::Sky; enabled=sky->enabled; }
+        else if(const auto* fog=entity.GetComponent<FogComponent>()) { kind=SceneIconKind::Fog; enabled=fog->enabled; }
+        else return;
         const auto clip=ToClip({transform.worldMatrix.At(3,0),transform.worldMatrix.At(3,1),transform.worldMatrix.At(3,2)},vp);
         if(!Finite(clip) || clip.w<=1e-5f || clip.z<0 || clip.z>clip.w ||
             std::abs(clip.x)>clip.w || std::abs(clip.y)>clip.w) return;
-        icons.push_back({entity,clip,camera!=nullptr,camera ? camera->enabled : light->enabled});
+        icons.push_back({entity,clip,kind,enabled});
     });
     std::stable_sort(icons.begin(),icons.end(),[](const auto& a,const auto& b) { return a.clip.z/a.clip.w>b.clip.z/b.clip.w; });
     return icons;
@@ -142,7 +219,11 @@ void ViewportTools::SetModel(const ModelAssetData& model, const ModelInstance& p
 }
 void ViewportTools::Prepare(RenderScene& frame, float aspect) {
     frame_ = &frame;
-    if(session_.IsPlaying()) return;
+    if(session_.IsPlaying() || (session_.HasAnimationPreview() && frame.camera)) {
+        return;
+    }
+    // CameraのないSceneのanimation previewでもEditor Cameraを供給する。
+    // scene Cameraがある場合は上で保持し、アニメーションしたFOVを上書きしない。
     PrepareCameraGuides(aspect);
     if(generation_ != session_.Generation()) {
         generation_ = session_.Generation(); position_ = {0,2,-10}; yaw_ = pitch_ = 0;
@@ -163,15 +244,48 @@ void ViewportTools::Prepare(RenderScene& frame, float aspect) {
             yaw_ = std::atan2(forward.x,forward.z); pitch_ = -std::asin(std::clamp(forward.y,-1.0f,1.0f));
         }
     }
+    frame.camera = ResolveEditCamera(aspect);
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// 現在の編集Cameraを読み取る。Play/Preview中にも視点を動かさず利用できる
+////////////////////////////////////////////////////////////////////////////////
+std::optional<RenderCamera> ViewportTools::ResolveEditCamera(float aspect) const {
     const auto world = MakeAffineMatrix(Vector3::One(), Quaternion::FromEulerRadians({pitch_,yaw_,0}), position_);
     const auto view = TryInverse(world);
-    if(!view || aspect <= 0) return;
+    if(!view || aspect <= 0) {
+        return {};
+    }
     const auto projection = MakePerspectiveFovMatrix(fieldOfView_*0.01745329252f,aspect,0.05f,100000.0f);
-    frame.camera = RenderCamera{{}, *view, projection, Multiply(*view,projection)};
+    return RenderCamera{{}, *view, projection, Multiply(*view,projection)};
 }
-bool ViewportTools::Pick(float x, float y, bool toggle) {
-    if(session_.IsPlaying() || IsManipulating() || gizmoOwnsMouse_ || blockedUntilRelease_ || !frame_ || !frame_->camera ||
-        !std::isfinite(x) || !std::isfinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return false;
+bool ViewportTools::Pick(float x, float y, bool toggle, bool additive) {
+    if (session_.IsPlaying() || session_.HasAnimationPreview() || IsManipulating() || gizmoOwnsMouse_ ||
+        blockedUntilRelease_ || !frame_ || !frame_->camera || !std::isfinite(x) || !std::isfinite(y) ||
+        x < 0 || x > 1 || y < 0 || y > 1) {
+        return false;
+    }
+    const auto id = HitTest(x, y);
+    properties_.Commit();
+    if (id.IsValid()) {
+        if (!additive || toggle || !session_.Selection().Contains(id)) {
+            session_.Selection().Select(id, toggle || additive);
+        }
+        return true;
+    }
+    if (!toggle && !additive) {
+        session_.Selection().Clear();
+    }
+    return false;
+}
+std::optional<std::array<float, 2>> ViewportTools::TakeContextClick() {
+    const auto click = contextClick_;
+    contextClick_.reset();
+    return click;
+}
+PersistentId ViewportTools::HitTest(float x, float y) const {
+    if(session_.IsPlaying() || session_.HasAnimationPreview() || IsManipulating() || gizmoOwnsMouse_ || blockedUntilRelease_ || !frame_ || !frame_->camera ||
+        !std::isfinite(x) || !std::isfinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return {};
     auto* level = session_.GetLevel();
     if(guidesVisible_ && level && level->GetScene() && viewportWidth_>0 && viewportHeight_>0) {
         auto icons=SceneIcons(*level->GetScene(),frame_->camera->viewProjectionMatrix);
@@ -182,17 +296,17 @@ bool ViewportTools::Pick(float x, float y, bool toggle) {
             if(dx*dx+dy*dy>kIconRadius*kIconRadius) continue;
             if(auto* id=it->entity.GetComponent<PersistentIdComponent>()) {
                 const auto value=id->value;
-                properties_.Commit(); session_.Selection().Select(value,toggle); return true;
+                return value;
             }
         }
     }
     if(!model_ || !pose_) {
-        properties_.Commit(); if(!toggle) session_.Selection().Clear(); return false;
+        return {};
     }
     auto inverse = TryInverse(frame_->camera->viewProjectionMatrix);
-    if(!inverse) return false;
+    if(!inverse) return {};
     auto near = Unproject({2*x-1,1-2*y,0},*inverse), far = Unproject({2*x-1,1-2*y,1},*inverse);
-    if(!near || !far) return false;
+    if(!near || !far) return {};
     const auto direction = (*far-*near).Normalized();
     float closest = std::numeric_limits<float>::max(); EntityId picked;
     for(const auto& object : frame_->primitives) {
@@ -259,100 +373,193 @@ bool ViewportTools::Pick(float x, float y, bool toggle) {
         }
     }
     }
-    properties_.Commit();
     auto entity = level && level->GetScene() ? level->GetScene()->GetEntity(picked) : Entity{};
-    if(auto* persistent = entity.GetComponent<PersistentIdComponent>()) { session_.Selection().Select(persistent->value,toggle); return true; }
-    if(!toggle) session_.Selection().Clear(); return false;
-}
-void ViewportTools::DrawToolbar(const LocalizationService& text) {
-    // ギズモの操作中はモード変更を止め、進行中の編集トランザクションを保護する。
-    ImGui::BeginDisabled(IsManipulating());
-    const float toolbarRight = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-    static constexpr const char* keys[]{"viewport.translate","viewport.rotate","viewport.scale"};
-    static constexpr const char* labels[]{"T", "R", "S"};
-    for(int i = 0; i < 3; ++i) {
-        if(i != 0) {
-            ImGui::SameLine();
-        }
-
-        // 有効な操作だけを強調する。ボタンのクリックでモードが変わってもStyleの対応を保つ。
-        const bool active = mode_ == i;
-        if(active) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
-        }
-        if(ImGui::Button(labels[i], {ImGui::GetFrameHeight()*1.25f, 0})) {
-            properties_.Commit();
-            mode_ = i;
-        }
-        if(active) {
-            ImGui::PopStyleColor();
-        }
-        if(ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", text.Text(keys[i]).c_str());
-        }
+    if (const auto* persistent = entity.GetComponent<PersistentIdComponent>()) {
+        return persistent->value;
     }
-
-    // セクション内も利用可能な幅に応じて折り返し、狭いウィンドウで操作を失わないようにする。
-    const auto next = [&](const std::string& label) {
-        const float spacing = ImGui::GetStyle().ItemSpacing.x*2;
-        const float buttonWidth = ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().FramePadding.x*2;
-        if(ImGui::GetItemRectMax().x + spacing + buttonWidth <= toolbarRight) {
-            ImGui::SameLine(0, spacing);
+    return {};
+}
+bool ViewportTools::SelectRectangle(float left, float top, float right, float bottom, bool additive, bool toggle) {
+    if (session_.IsPlaying() || session_.HasAnimationPreview() || !frame_ || !frame_->camera || !session_.GetLevel() ||
+        !std::isfinite(left) || !std::isfinite(top) || !std::isfinite(right) || !std::isfinite(bottom)) {
+        return false;
+    }
+    const float lowX = std::clamp(std::min(left, right), 0.f, 1.f);
+    const float lowY = std::clamp(std::min(top, bottom), 0.f, 1.f);
+    const float highX = std::clamp(std::max(left, right), 0.f, 1.f);
+    const float highY = std::clamp(std::max(top, bottom), 0.f, 1.f);
+    auto* scene = session_.GetLevel()->GetScene();
+    if (!scene || lowX >= highX || lowY >= highY) {
+        return false;
+    }
+    std::vector<PersistentId> hits;
+    const auto append = [&](Entity entity) {
+        if (const auto* id = entity.GetComponent<PersistentIdComponent>(); id && std::ranges::find(hits, id->value) == hits.end()) {
+            hits.push_back(id->value);
         }
     };
-    next(text.Text(localSpace_ ? "viewport.local" : "viewport.world"));
-    if(ImGui::Button(text.Text(localSpace_ ? "viewport.local" : "viewport.world").c_str())) {
-        localSpace_ = !localSpace_;
-    }
-
-    // スナップの有効状態と刻みは、ギズモの入力処理が参照する同じ値を編集する。
-    next(text.Text("viewport.snap"));
-    if(ImGui::Button(text.Text("viewport.snap").c_str())) {
-        ImGui::OpenPopup("ViewportSnap");
-    }
-    if(ImGui::BeginPopup("ViewportSnap")) {
-        ImGui::Checkbox(text.Text("viewport.snapEnabled").c_str(), &snapping_);
-        for(int i=0;i<3;++i) {
-            ImGui::SetNextItemWidth(ImGui::GetFontSize()*8);
-            ImGui::DragFloat(text.Text(keys[i]).c_str(), &snapSteps_[i], i==1 ? 1.0f : .05f, .001f, i==1 ? 180.0f : 1000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-            snapSteps_[i] = std::clamp(snapSteps_[i], .001f, i==1 ? 180.0f : 1000.0f);
+    const auto& vp = frame_->camera->viewProjectionMatrix;
+    // 描画済みPrimitiveの投影境界を使う。非表示Objectを全Scene走査から拾い直さない。
+    for (const auto& object : frame_->primitives) {
+        const EntityId local{static_cast<uint32_t>(object.sourceObject.value), static_cast<uint32_t>(object.sourceObject.value >> 32)};
+        auto entity = scene->GetEntity(local);
+        if (!entity.IsAlive()) {
+            continue;
         }
-        ImGui::EndPopup();
-    }
-
-    // 主Viewportの編集用カメラに対する設定であり、プレビュー対象のCameraComponentは変更しない。
-    next(text.Text("viewport.cameraTools"));
-    if(ImGui::Button(text.Text("viewport.cameraTools").c_str())) {
-        ImGui::OpenPopup("ViewportCamera");
-    }
-    if(ImGui::BeginPopup("ViewportCamera")) {
-        ImGui::SetNextItemWidth(ImGui::GetFontSize()*12);
-        ImGui::SliderFloat(text.Text("viewport.cameraSpeed").c_str(), &cameraSpeed_, .1f, 100, "%.1f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SetNextItemWidth(ImGui::GetFontSize()*12);
-        ImGui::SliderFloat(text.Text("viewport.fov").c_str(), &fieldOfView_, 10, 150, "%.0f", ImGuiSliderFlags_AlwaysClamp);
-        if(ImGui::MenuItem(text.Text("viewport.focus").c_str(), "F")) {
-            FocusSelection();
+        const auto bounds = GetEntityLocalBounds(entity);
+        float minX = std::numeric_limits<float>::max(), minY = minX;
+        float maxX = -minX, maxY = -minX;
+        bool projected = false;
+        for (int corner = 0; corner < (bounds ? 8 : 1); ++corner) {
+            const auto point = bounds ? Vector3{corner & 1 ? bounds->high.x : bounds->low.x,
+                corner & 2 ? bounds->high.y : bounds->low.y, corner & 4 ? bounds->high.z : bounds->low.z} : Vector3{};
+            const auto clip = ToClip(Point(point, object.worldMatrix), vp);
+            if (!Finite(clip) || clip.w <= 1e-5f || clip.z < 0 || clip.z > clip.w) {
+                continue;
+            }
+            const auto screen = Screen(clip, 0, 0, 1, 1);
+            minX = std::min(minX, screen.x);
+            minY = std::min(minY, screen.y);
+            maxX = std::max(maxX, screen.x);
+            maxY = std::max(maxY, screen.y);
+            projected = true;
         }
-        ImGui::EndPopup();
+        if (projected && minX <= highX && maxX >= lowX && minY <= highY && maxY >= lowY) {
+            append(entity);
+        }
     }
-
-    // オーバーレイの表示状態も共通ツールバーから編集する。描画自体はViewportPanelが担当する。
-    next(text.Text("viewport.show"));
-    if(ImGui::Button(text.Text("viewport.show").c_str())) {
-        ImGui::OpenPopup("ViewportShow");
-    }
-    if(ImGui::BeginPopup("ViewportShow")) {
-        ImGui::Checkbox(text.Text("settings.gizmo").c_str(), &gizmoVisible_);
-        ImGui::Checkbox(text.Text("viewport.guides").c_str(), &guidesVisible_);
-        ImGui::Checkbox(text.Text("viewport.diagnostics").c_str(), &showDiagnostics_);
-        ImGui::SeparatorText(text.Text("viewport.previewSize").c_str());
-        static constexpr const char* sizeKeys[]{"viewport.small", "viewport.medium", "viewport.large"};
-        for(int i = 0; i < 3; ++i) {
-            if(ImGui::RadioButton(text.Text(sizeKeys[i]).c_str(), previewSize_ == i)) {
-                previewSize_ = i;
+    if (guidesVisible_) {
+        for (const auto& icon : SceneIcons(*scene, vp)) {
+            const auto screen = Screen(icon.clip, 0, 0, 1, 1);
+            if (screen.x >= lowX && screen.x <= highX && screen.y >= lowY && screen.y <= highY) {
+                append(icon.entity);
             }
         }
-        ImGui::EndPopup();
+    }
+    properties_.Commit();
+    std::vector<PersistentId> selected;
+    if (additive || toggle) {
+        const auto previous = session_.Selection().All();
+        selected.assign(previous.begin(), previous.end());
+    }
+    for (const auto id : hits) {
+        const auto found = std::ranges::find(selected, id);
+        if (toggle && found != selected.end()) {
+            selected.erase(found);
+        } else if (found == selected.end()) {
+            selected.push_back(id);
+        }
+    }
+    session_.Selection().Replace(selected);
+    return true;
+}
+void ViewportTools::DrawHeader(const LocalizationService& text) {
+    colliderLimitText_ = text.Text("viewport.colliderLimit");
+    colliderSkippedText_ = text.Text("viewport.colliderSkipped");
+    const auto style = UI::CurrentEditorTheme().viewportTools;
+    const float side = style.button * ImGui::GetFontSize()/18;
+    const float pairWidth = side + style.detailArrowWidth*ImGui::GetFontSize()/18;
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    for(int i = 3; i < 7; ++i) {
+        if(i > 3 && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + pairWidth <= right) ImGui::SameLine();
+        ImGui::PushID(i); ImGui::BeginGroup();
+        DrawSetting(text,i);
+        ImGui::EndGroup(); ImGui::PopID();
+    }
+}
+void ViewportTools::DrawSetting(const LocalizationService& text, int item) {
+    ImGui::BeginDisabled(IsManipulating() || (session_.IsPlaying() && item != 6));
+    const float side = UI::CurrentEditorTheme().viewportTools.button * ImGui::GetFontSize()/18;
+    static constexpr const char* keys[]{"viewport.translate","viewport.rotate","viewport.scale"};
+    if(item < 0 || item == 3) {
+        if(ViewportGlyphButton(localSpace_ ? "viewport.local" : "viewport.world", "##Space", {side,side}, ViewportToolGlyph::Coordinate,
+            nullptr,localSpace_)) {
+            localSpace_ = !localSpace_;
+        }
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s",text.Text(localSpace_ ? "viewport.local" : "viewport.world").c_str());
+        ImGui::SameLine(0,0); ViewportDetailArrow("##SpaceDetails","ViewportSpace",side);
+        if(ImGui::BeginPopup("ViewportSpace")) {
+            if(ImGui::MenuItem(text.Text("viewport.local").c_str(),nullptr,localSpace_)) localSpace_ = true;
+            if(ImGui::MenuItem(text.Text("viewport.world").c_str(),nullptr,!localSpace_)) localSpace_ = false;
+            ImGui::EndPopup();
+        }
+    }
+    // スナップの有効状態と刻みは、ギズモの入力処理が参照する同じ値を編集する。
+    if(item < 0 || item == 4) {
+        const bool snapClicked = ViewportGlyphButton("viewport.snap", "##Snap", {side,side}, ViewportToolGlyph::Snap,nullptr,snapping_);
+        if(snapClicked) {
+            snapping_ = !snapping_;
+        }
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s: %s",text.Text("viewport.snap").c_str(),
+            text.Text(snapping_ ? "viewport.stateOn" : "viewport.stateOff").c_str());
+        ImGui::SameLine(0,0); ViewportDetailArrow("##SnapDetails","ViewportSnap",side);
+        if(ImGui::BeginPopup("ViewportSnap")) {
+            ImGui::Checkbox(text.Text("viewport.snapEnabled").c_str(), &snapping_);
+            for(int i=0;i<3;++i) {
+                ImGui::SetNextItemWidth(ImGui::GetFontSize()*8);
+                ImGui::DragFloat(text.Text(keys[i]).c_str(), &snapSteps_[i], i==1 ? 1.0f : .05f, .001f, i==1 ? 180.0f : 1000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                snapSteps_[i] = std::clamp(snapSteps_[i], .001f, i==1 ? 180.0f : 1000.0f);
+            }
+            ImGui::EndPopup();
+        }
+
+    }
+    // 主Viewportの編集用カメラに対する設定であり、プレビュー対象のCameraComponentは変更しない。
+    if(item < 0 || item == 5) {
+        ViewportGlyphButton("viewport.cameraTools", "##View", {side,side}, ViewportToolGlyph::View,nullptr,ImGui::IsPopupOpen("ViewportCamera"));
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s",text.Text("viewport.cameraTools").c_str());
+        ImGui::SameLine(0,0); ViewportDetailArrow("##ViewDetails","ViewportCamera",side);
+        if(ImGui::BeginPopup("ViewportCamera")) {
+            ImGui::SetNextItemWidth(ImGui::GetFontSize()*12);
+            ImGui::SliderFloat(text.Text("viewport.cameraSpeed").c_str(), &cameraSpeed_, .1f, 100, "%.1f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize()*12);
+            ImGui::SliderFloat(text.Text("viewport.fov").c_str(), &fieldOfView_, 10, 150, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+            if(ImGui::MenuItem(text.Text("viewport.focus").c_str(), "F")) {
+                FocusSelection();
+            }
+            ImGui::EndPopup();
+        }
+
+    }
+    // 表示設定はHeaderから編集する。診断・プレビューの描画自体はViewportPanelが担当する。
+    if(item < 0 || item == 6) {
+        if(ViewportGlyphButton("viewport.show", "##Display", {side,side}, ViewportToolGlyph::Display,nullptr,gizmoVisible_)) {
+            gizmoVisible_ = !gizmoVisible_;
+        }
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s\n%s: %s\n%s: %s\n%s: %s",text.Text("viewport.show").c_str(),
+            text.Text("settings.gizmo").c_str(),text.Text(gizmoVisible_ ? "viewport.stateOn" : "viewport.stateOff").c_str(),
+            text.Text("viewport.guides").c_str(),text.Text(guidesVisible_ ? "viewport.stateOn" : "viewport.stateOff").c_str(),
+            text.Text("viewport.diagnostics").c_str(),text.Text(showDiagnostics_ ? "viewport.stateOn" : "viewport.stateOff").c_str());
+        ImGui::SameLine(0,0); ViewportDetailArrow("##DisplayDetails","ViewportShow",side);
+        if(ImGui::BeginPopup("ViewportShow")) {
+            if(ImGui::CollapsingHeader(text.Label("viewport.overlayGuides","OverlayGuides").c_str(),ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::Checkbox(text.Text("settings.gizmo").c_str(), &gizmoVisible_);
+            ImGui::Checkbox(text.Text("viewport.guides").c_str(), &guidesVisible_);
+            ImGui::SeparatorText(text.Text("viewport.colliders").c_str());
+            const char* colliderModes[]{"viewport.collidersOff", "viewport.collidersSelected", "viewport.collidersAll"};
+            for(int mode = 0; mode < 3; ++mode) {
+                if(ImGui::RadioButton(text.Text(colliderModes[mode]).c_str(), colliderDisplay_ == mode)) {
+                    colliderDisplay_ = mode;
+                }
+            }
+            ImGui::Checkbox(text.Text("viewport.collidersDisabled").c_str(), &disabledColliders_);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetFontSize() * 22);
+            ImGui::TextDisabled("%s", text.Text("viewport.colliderLegend").c_str());
+            ImGui::PopTextWrapPos();
+            }
+            if(ImGui::CollapsingHeader(text.Label("viewport.overlayText","OverlayText").c_str(),ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::Checkbox(text.Text("viewport.diagnostics").c_str(), &showDiagnostics_);
+            }
+            if(ImGui::CollapsingHeader(text.Label("viewport.previewSize","OverlayPreview").c_str(),ImGuiTreeNodeFlags_DefaultOpen)) {
+            static constexpr const char* sizeKeys[]{"viewport.small", "viewport.medium", "viewport.large"};
+            for(int i = 0; i < 3; ++i) {
+                if(ImGui::RadioButton(text.Text(sizeKeys[i]).c_str(), previewSize_ == i)) {
+                    previewSize_ = i;
+                }
+            }
+            }
+            ImGui::EndPopup();
+        }
     }
     ImGui::EndDisabled();
     // 表示先が変わっても、ギズモの診断はViewport内で解消されるまで確認できる。
@@ -404,22 +611,45 @@ std::optional<Matrix4x4> ViewportTools::GetSelectionPivot() const {
     return pivot;
 }
 void ViewportTools::FocusSelection() {
-    if(session_.IsPlaying()) return;
-    auto pivotMatrix = GetSelectionPivot();
-    if(!pivotMatrix) return;
-    const auto pivot = Point({},*pivotMatrix);
-    float radius = 1;
-    auto entity = session_.GetSelectedEntity();
-    if(auto bounds = GetEntityLocalBounds(entity)) {
-        const auto& world = entity.GetComponent<TransformComponent>()->worldMatrix;
-        radius = 0;
-        for(int corner=0;corner<8;++corner) {
-            auto point = Point({corner&1 ? bounds->high.x : bounds->low.x, corner&2 ? bounds->high.y : bounds->low.y, corner&4 ? bounds->high.z : bounds->low.z},world);
-            radius = std::max(radius,(point-pivot).Length());
+    auto* level = session_.GetLevel();
+    if (session_.IsPlaying() || session_.HasAnimationPreview() || !level) {
+        return;
+    }
+    Vector3 low{}, high{};
+    bool found = false;
+    // 主選択だけでなく、選択集合全体の境界へcameraを合わせる。
+    for (const auto id : session_.Selection().All()) {
+        auto entity = level->FindEntity(id);
+        const auto* transform = entity.GetComponent<TransformComponent>();
+        if (!transform) {
+            continue;
+        }
+        const auto bounds = GetEntityLocalBounds(entity);
+        for (int corner = 0; corner < (bounds ? 8 : 1); ++corner) {
+            const auto local = bounds ? Vector3{corner & 1 ? bounds->high.x : bounds->low.x,
+                corner & 2 ? bounds->high.y : bounds->low.y, corner & 4 ? bounds->high.z : bounds->low.z} : Vector3{};
+            const auto point = Point(local, transform->worldMatrix);
+            if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
+                continue;
+            }
+            if (!found) {
+                low = high = point;
+                found = true;
+            } else {
+                low = {std::min(low.x, point.x), std::min(low.y, point.y), std::min(low.z, point.z)};
+                high = {std::max(high.x, point.x), std::max(high.y, point.y), std::max(high.z, point.z)};
+            }
         }
     }
-    const auto camera = MakeAffineMatrix(Vector3::One(),Quaternion::FromEulerRadians({pitch_,yaw_,0}),{});
-    position_ = pivot-Point({0,0,1},camera,0)*std::max(radius*2.5f,2.0f);
+    if (!found) {
+        return;
+    }
+    const auto pivot = (low + high) * .5f;
+    const float radius = std::max((high - low).Length() * .5f, .5f);
+    const float aspect = viewportWidth_ > 0 && viewportHeight_ > 0 ? std::max(1.f, viewportHeight_ / viewportWidth_) : 1.f;
+    const float halfFov = std::clamp(fieldOfView_, 1.f, 170.f) * .00872664626f;
+    const auto camera = MakeAffineMatrix(Vector3::One(), Quaternion::FromEulerRadians({pitch_, yaw_, 0}), {});
+    position_ = pivot - Point({0, 0, 1}, camera, 0) * std::max(radius / std::sin(halfFov) * aspect * 1.15f, 2.f);
 }
 void ViewportTools::PrepareCameraGuides(float aspect) {
     cameraGuides_.clear();
@@ -498,17 +728,40 @@ void ViewportTools::DrawSceneGuides(float x, float y, float width, float height)
     auto icons=SceneIcons(scene,vp);
     for(const auto& icon : icons) {
         const auto p=Screen(icon.clip,x,y,width,height);
-        const auto color=colorFor(icon.entity,icon.camera,icon.enabled);
+        const auto color=selected(icon.entity) ? IM_COL32(255,170,55,255) :
+            !icon.enabled ? IM_COL32(150,150,150,180) : IconColor(icon.kind);
         draw.AddCircleFilled(p,kIconRadius,IM_COL32(22,27,34,230),24);
         draw.AddCircle(p,kIconRadius,color,24,selected(icon.entity) ? 2.5f : 1.0f);
-        if(icon.camera) {
+        if(icon.kind==SceneIconKind::Camera) {
             draw.AddRect({p.x-8,p.y-5},{p.x+3,p.y+5},color,1.0f,2.0f);
             draw.AddQuad({p.x+3,p.y-2},{p.x+9,p.y-6},{p.x+9,p.y+6},{p.x+3,p.y+2},color,2);
-        } else {
+        } else if(icon.kind==SceneIconKind::DirectionalLight) {
             draw.AddCircle(p,4,color,16,2);
             for(int i=0;i<8;++i) {
                 const float a=static_cast<float>(i)*.7853981634f;
                 draw.AddLine({p.x+std::cos(a)*7,p.y+std::sin(a)*7},{p.x+std::cos(a)*10,p.y+std::sin(a)*10},color,2);
+            }
+        } else if(icon.kind==SceneIconKind::Atmosphere || icon.kind==SceneIconKind::Sky) {
+            // A planet with layered atmosphere arcs.
+            draw.AddCircle({p.x,p.y+2},5,color,20,1.5f);
+            draw.PathArcTo({p.x,p.y+2},9,3.14159265f,6.28318531f,20); draw.PathStroke(color,0,1.5f);
+            draw.AddLine({p.x-10,p.y+8},{p.x+10,p.y+8},color,1.5f);
+        } else if(icon.kind==SceneIconKind::SkyLight) {
+            // Sky dome and downward incident illumination.
+            draw.PathArcTo({p.x,p.y},8,3.14159265f,6.28318531f,16); draw.PathStroke(color,0,1.5f);
+            draw.AddLine({p.x-8,p.y},{p.x+8,p.y},color,1.5f);
+            for(float offset : {-5.0f,0.0f,5.0f}) {
+                const float sx=p.x+offset;
+                draw.AddLine({sx,p.y+3},{sx,p.y+9},color,1.5f);
+                draw.AddLine({sx-2,p.y+7},{sx,p.y+9},color,1.5f);
+                draw.AddLine({sx+2,p.y+7},{sx,p.y+9},color,1.5f);
+            }
+        } else {
+            // Fog bands, denser near the ground.
+            for(int i=0;i<3;++i) {
+                const float halfWidth=5.0f+static_cast<float>(i)*2;
+                const float sy=p.y-6+static_cast<float>(i)*6;
+                draw.AddLine({p.x-halfWidth,sy},{p.x+halfWidth,sy},color,2);
             }
         }
     }
@@ -519,39 +772,148 @@ void ViewportTools::DrawSceneGuides(float x, float y, float width, float height)
             const auto p=Screen(it->clip,x,y,width,height);
             if((mouse.x-p.x)*(mouse.x-p.x)+(mouse.y-p.y)*(mouse.y-p.y)>kIconRadius*kIconRadius) continue;
             const auto* name=it->entity.GetComponent<NameComponent>();
-            ImGui::SetTooltip("%s (%s)",name ? name->name.c_str() : "",it->camera ? "Camera" : "Directional Light");
+            ImGui::SetTooltip("%s (%s)",name ? name->name.c_str() : "",IconName(it->kind));
             break;
         }
     }
 }
+void ViewportTools::DrawColliderGuides(float x, float y, float width, float height) {
+    colliderLines_.clear();
+    auto* level = session_.GetPreviewLevel();
+    if(colliderDisplay_ == 0 || !level || !level->GetScene() || !frame_ || !frame_->camera) {
+        return;
+    }
+    // Playでも永続IDから実行Worldを解決し、編集Worldに残ったTransformを表示しない。
+    colliderSelection_.clear();
+    for(const auto persistent : session_.Selection().All()) {
+        const auto entity = level->FindEntity(persistent);
+        if(entity.IsAlive()) {
+            colliderSelection_.push_back(entity.GetId());
+        }
+    }
+    if(colliderDisplay_ == 1 && colliderSelection_.empty()) {
+        return;
+    }
+    PhysicsWorld::WireframeOptions options;
+    options.selected = colliderSelection_;
+    options.all = colliderDisplay_ == 2;
+    options.includeDisabled = disabledColliders_;
+    const auto stats = level->CollectColliderWireframe(options, colliderLines_);
+    auto& draw = *ImGui::GetWindowDrawList();
+    draw.PushClipRect({x, y}, {x + width, y + height}, true);
+    // Colliderは診断overlay。遮蔽物の後ろも確認でき、near planeを跨ぐ線は同次座標でclipする。
+    for(const auto& line : colliderLines_) {
+        GuideLine(draw, {line.start[0], line.start[1], line.start[2]}, {line.end[0], line.end[1], line.end[2]},
+            frame_->camera->viewProjectionMatrix, x, y, width, height,
+            ImGui::GetColorU32(ImVec4{line.color[0], line.color[1], line.color[2], line.color[3]}));
+    }
+    float textY = y + height - ImGui::GetFontSize() - 6;
+    if(stats.truncated) {
+        draw.AddText({x + 6, textY}, IM_COL32(255, 190, 60, 255), colliderLimitText_.c_str());
+        textY -= ImGui::GetFontSize() + 3;
+    }
+    if(stats.skipped) {
+        draw.AddText({x + 6, textY}, IM_COL32(255, 190, 60, 255), colliderSkippedText_.c_str());
+    }
+    draw.PopClipRect();
+}
 void ViewportTools::DrawOverlay(float x, float y, float width, float height, bool inputBlocked) {
     viewportWidth_=width; viewportHeight_=height;
-    if(session_.IsPlaying() || !frame_ || !frame_->camera || !std::isfinite(width) || !std::isfinite(height) || width<=0 || height<=0) return;
+    if(!frame_ || !frame_->camera || !std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0) {
+        return;
+    }
+    DrawColliderGuides(x, y, width, height);
+    if(session_.IsPlaying() || session_.HasAnimationPreview()) {
+        return;
+    }
     inputBlocked |= ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     const auto& io = ImGui::GetIO(); const bool hovered = !inputBlocked && ImGui::IsItemHovered();
     if(guidesVisible_) DrawSceneGuides(x,y,width,height);
-    if(hovered && !IsManipulating() && ImGui::IsMouseClicked(1)) { navigating_ = true; ImGui::SetWindowFocus(); }
-    if(!ImGui::IsMouseDown(1) || !ImGui::IsWindowFocused() || io.AppFocusLost || inputBlocked) navigating_ = false;
-    if(navigating_ && !io.WantTextInput) {
-        yaw_ += io.MouseDelta.x*0.004f; pitch_ = std::clamp(pitch_+io.MouseDelta.y*0.004f,-1.55f,1.55f);
-        const auto camera = MakeAffineMatrix(Vector3::One(),Quaternion::FromEulerRadians({pitch_,yaw_,0}),{});
-        const auto right = Point({1,0,0},camera,0), forward = Point({0,0,1},camera,0);
-        const float distance = std::min(io.DeltaTime,0.1f)*cameraSpeed_*(io.KeyShift ? 5.0f : 1.0f);
-        if(ImGui::IsKeyDown(ImGuiKey_W)) position_ = position_+forward*distance;
-        if(ImGui::IsKeyDown(ImGuiKey_S)) position_ = position_-forward*distance;
-        if(ImGui::IsKeyDown(ImGuiKey_D)) position_ = position_+right*distance;
-        if(ImGui::IsKeyDown(ImGuiKey_A)) position_ = position_-right*distance;
-        if(ImGui::IsKeyDown(ImGuiKey_E)) position_.y += distance;
-        if(ImGui::IsKeyDown(ImGuiKey_Q)) position_.y -= distance;
+    selectionFrame_ = ImGui::GetFrameCount();
+    contextClick_.reset();
+    bool focused = ImGui::IsWindowFocused();
+    if (hovered && !IsManipulating() && !marqueePending_ && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        rightPressed_ = true;
+        rightDragged_ = false;
+        ImGui::SetWindowFocus();
+        focused = ImGui::IsWindowFocused();
     }
-    if(hovered && !IsManipulating() && io.MouseWheel != 0) {
-        const auto camera = MakeAffineMatrix(Vector3::One(),Quaternion::FromEulerRadians({pitch_,yaw_,0}),{});
-        position_ = position_+Point({0,0,1},camera,0)*io.MouseWheel*2;
+    const bool movement = ImGui::IsKeyDown(ImGuiKey_W) || ImGui::IsKeyDown(ImGuiKey_A) ||
+        ImGui::IsKeyDown(ImGuiKey_S) || ImGui::IsKeyDown(ImGuiKey_D) || ImGui::IsKeyDown(ImGuiKey_Q) || ImGui::IsKeyDown(ImGuiKey_E);
+    if (rightPressed_ && ImGui::IsMouseDown(ImGuiMouseButton_Right) && !io.WantTextInput &&
+        (ImGui::IsMouseDragging(ImGuiMouseButton_Right) || movement)) {
+        navigating_ = true;
+        rightDragged_ = true;
     }
-    if(!inputBlocked && ImGui::IsWindowFocused() && !io.WantTextInput && !navigating_ && !IsManipulating() && !ImGui::IsAnyItemActive()) {
-        if(ImGui::IsKeyPressed(ImGuiKey_W,false)) mode_ = 0;
-        if(ImGui::IsKeyPressed(ImGuiKey_E,false)) mode_ = 1;
-        if(ImGui::IsKeyPressed(ImGuiKey_R,false)) mode_ = 2;
+    // 短いRMB clickとcamera dragをrelease時に確定する。移動操作後にはmenuを開かない。
+    if (rightPressed_ && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+        if (!rightDragged_ && hovered && !IsManipulating()) {
+            contextClick_ = std::array{(io.MousePos.x - x) / width, (io.MousePos.y - y) / height};
+        }
+        rightPressed_ = false;
+        navigating_ = false;
+    }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+        navigating_ = false;
+        rightPressed_ = false;
+    }
+    if (hovered && !IsManipulating() && !marqueePending_ && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
+        panning_ = true;
+        ImGui::SetWindowFocus();
+        focused = ImGui::IsWindowFocused();
+    }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+        panning_ = false;
+    }
+    if (!focused || io.AppFocusLost || inputBlocked) {
+        navigating_ = false;
+        rightPressed_ = false;
+        panning_ = false;
+        contextClick_.reset();
+    }
+    if (navigating_ && !io.WantTextInput) {
+        yaw_ += io.MouseDelta.x * .004f;
+        pitch_ = std::clamp(pitch_ + io.MouseDelta.y * .004f, -1.55f, 1.55f);
+        const auto camera = MakeAffineMatrix(Vector3::One(), Quaternion::FromEulerRadians({pitch_, yaw_, 0}), {});
+        const auto right = Point({1, 0, 0}, camera, 0), forward = Point({0, 0, 1}, camera, 0);
+        const float distance = std::min(io.DeltaTime, .1f) * cameraSpeed_ * (io.KeyShift ? 5.f : 1.f);
+        if (ImGui::IsKeyDown(ImGuiKey_W)) {
+            position_ = position_ + forward * distance;
+        }
+        if (ImGui::IsKeyDown(ImGuiKey_S)) {
+            position_ = position_ - forward * distance;
+        }
+        if (ImGui::IsKeyDown(ImGuiKey_D)) {
+            position_ = position_ + right * distance;
+        }
+        if (ImGui::IsKeyDown(ImGuiKey_A)) {
+            position_ = position_ - right * distance;
+        }
+        if (ImGui::IsKeyDown(ImGuiKey_E)) {
+            position_.y += distance;
+        }
+        if (ImGui::IsKeyDown(ImGuiKey_Q)) {
+            position_.y -= distance;
+        }
+    }
+    if (panning_ && !navigating_ && !io.WantTextInput) {
+        const auto camera = MakeAffineMatrix(Vector3::One(), Quaternion::FromEulerRadians({pitch_, yaw_, 0}), {});
+        position_ = position_ + (Point({1, 0, 0}, camera, 0) * -io.MouseDelta.x +
+            Point({0, 1, 0}, camera, 0) * io.MouseDelta.y) * (cameraSpeed_ * .01f);
+    }
+    if (hovered && !IsManipulating() && !marqueePending_ && io.MouseWheel != 0) {
+        if (navigating_) {
+            cameraSpeed_ = std::clamp(cameraSpeed_ * std::pow(1.2f, io.MouseWheel), .1f, 1000.f);
+        } else {
+            const auto camera = MakeAffineMatrix(Vector3::One(), Quaternion::FromEulerRadians({pitch_, yaw_, 0}), {});
+            position_ = position_ + Point({0, 0, 1}, camera, 0) * io.MouseWheel * 2;
+        }
+    }
+    if(!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId) && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+       !io.WantTextInput && !navigating_ && !panning_ && !marqueePending_ && !IsManipulating() && !ImGui::IsAnyItemActive()) {
+        toolRegistry_.Commands().Dispatch(io.KeyCtrl,io.KeyShift,io.KeyAlt,[](int key) {
+            return ImGui::IsKeyPressed(static_cast<ImGuiKey>(key),false);
+        });
     }
     if(IsManipulating() && (!gizmo_.IsCurrent() || ImGui::IsKeyPressed(ImGuiKey_Escape,false))) {
         gizmo_.Cancel(); blockedUntilRelease_ = ImGui::IsMouseDown(0);
@@ -559,13 +921,13 @@ void ViewportTools::DrawOverlay(float x, float y, float width, float height, boo
     }
     if(!ImGui::IsMouseDown(0)) blockedUntilRelease_ = false;
     bool gizmoHovered = false;
-    if(auto pivot = GetSelectionPivot(); gizmoVisible_ && pivot) {
+    if(auto pivot = GetSelectionPivot(); mode_ >= 0 && gizmoVisible_ && pivot) {
         ImGuizmo::SetImGuiContext(ImGui::GetCurrentContext());
         ImGuizmo::SetDrawlist(ImGui::GetWindowDrawList());
         ImGuizmo::SetRect(x,y,width,height);
         ImGuizmo::SetOrthographic(false);
         ImGuizmo::PushID("NexusViewport");
-        ImGuizmo::Enable(!inputBlocked && !navigating_ && !blockedUntilRelease_ && !io.AppFocusLost);
+        ImGuizmo::Enable(!inputBlocked && !navigating_ && !panning_ && !marqueePending_ && !blockedUntilRelease_ && !io.AppFocusLost);
         auto edited = *pivot;
         const auto before = edited;
         const ImGuizmo::OPERATION operations[]{ImGuizmo::TRANSLATE,ImGuizmo::ROTATE,ImGuizmo::SCALE};
@@ -586,10 +948,64 @@ void ViewportTools::DrawOverlay(float x, float y, float width, float height, boo
     }
     const bool gizmoOwnedThisFrame = gizmoOwnsMouse_;
     CompleteInteraction();
-    if(hovered && !gizmoHovered && !gizmoOwnedThisFrame && !IsManipulating() && !blockedUntilRelease_ && !ImGui::IsAnyItemActive() && ImGui::IsMouseClicked(0))
-        Pick((io.MousePos.x-x)/width,(io.MousePos.y-y)/height,io.KeyCtrl);
+    if (marqueePending_ && (inputBlocked || io.AppFocusLost || !focused ||
+        marqueeGeneration_ != session_.Generation() || ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+        ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
+        if (marqueeGeneration_ == session_.Generation()) {
+            session_.Selection().Replace(marqueeBefore_);
+        }
+        marqueePending_ = marqueeSelecting_ = false;
+    }
+    if (hovered && !gizmoHovered && !gizmoOwnedThisFrame && !IsManipulating() && !blockedUntilRelease_ &&
+        !navigating_ && !panning_ && !ImGui::IsAnyItemActive() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        ImGui::SetWindowFocus();
+        marqueeBefore_.assign(session_.Selection().All().begin(), session_.Selection().All().end());
+        const bool hit = Pick((io.MousePos.x - x) / width, (io.MousePos.y - y) / height, io.KeyCtrl, io.KeyShift);
+        if (hit && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !io.KeyCtrl && !io.KeyShift) {
+            FocusSelection();
+        }
+        if (!hit) {
+            marqueePending_ = true;
+            marqueeSelecting_ = false;
+            marqueeAdditive_ = io.KeyShift;
+            marqueeToggle_ = io.KeyCtrl;
+            marqueeStart_ = {io.MousePos.x, io.MousePos.y};
+            marqueeGeneration_ = session_.Generation();
+        }
+    }
+    if (marqueePending_) {
+        marqueeSelecting_ |= ImGui::IsMouseDragging(ImGuiMouseButton_Left);
+        const ImVec2 start{marqueeStart_[0], marqueeStart_[1]};
+        const ImVec2 end{std::clamp(io.MousePos.x, x, x + width), std::clamp(io.MousePos.y, y, y + height)};
+        if (marqueeSelecting_) {
+            auto* draw = ImGui::GetWindowDrawList();
+            const ImVec2 low{std::min(start.x, end.x), std::min(start.y, end.y)};
+            const ImVec2 high{std::max(start.x, end.x), std::max(start.y, end.y)};
+            draw->PushClipRect({x, y}, {x + width, y + height}, true);
+            const auto accent = ImGui::GetStyleColorVec4(ImGuiCol_CheckMark);
+            draw->AddRectFilled(low, high, ImGui::GetColorU32(ImVec4{accent.x, accent.y, accent.z, .15f}));
+            draw->AddRect(low, high, ImGui::GetColorU32(ImGuiCol_CheckMark));
+            draw->PopClipRect();
+        }
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+            if (marqueeSelecting_) {
+                // 押下前の選択へ戻してから一度だけ集合演算する。frameごとのCtrl反転を防ぐ。
+                session_.Selection().Replace(marqueeBefore_);
+                SelectRectangle((start.x - x) / width, (start.y - y) / height,
+                    (end.x - x) / width, (end.y - y) / height, marqueeAdditive_, marqueeToggle_);
+            }
+            marqueePending_ = marqueeSelecting_ = false;
+        }
+    }
+
 }
 void ViewportTools::CompleteInteraction() {
+    if (marqueePending_ && selectionFrame_ != ImGui::GetFrameCount()) {
+        if (marqueeGeneration_ == session_.Generation()) {
+            session_.Selection().Replace(marqueeBefore_);
+        }
+        marqueePending_ = marqueeSelecting_ = false;
+    }
     if(!ImGui::IsMouseDown(0)) gizmoOwnsMouse_ = false;
     if(!IsManipulating()) return;
     const bool canceled = !gizmo_.IsCurrent() || ImGui::GetIO().AppFocusLost || ImGui::IsKeyPressed(ImGuiKey_Escape,false);

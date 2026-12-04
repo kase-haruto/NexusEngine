@@ -37,17 +37,25 @@ public static class InstallationFiles
     {
         NoLinks(root);
         var files = new List<string>(); var directories = new List<string>();
-        var pending = new Stack<string>(); pending.Push(root);
+        var pending = new Stack<DirectoryInfo>(); pending.Push(new(root));
         while (pending.TryPop(out var directory))
         {
-            foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+            NoLink(directory.FullName);
+            foreach (var entry in directory.EnumerateFileSystemInfos())
             {
-                NoLinks(entry);
-                if (Directory.Exists(entry)) { directories.Add(Path.GetRelativePath(root, entry)); pending.Push(entry); }
-                else files.Add(Path.GetRelativePath(root, entry));
+                // 列挙情報の属性を使い、各ファイルからルートまでの再走査を省く。
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException($"リンクを含む配置は削除できません: {entry.FullName}");
+                if (entry is DirectoryInfo child) { directories.Add(Path.GetRelativePath(root, child.FullName)); pending.Push(child); }
+                else files.Add(Path.GetRelativePath(root, entry.FullName));
             }
         }
         return (files, directories);
+    }
+    static void NoLink(string path)
+    {
+        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException($"リンクを含む配置は削除できません: {path}");
     }
     public static OwnedInstallation Capture(string root, string kind, string identity)
     {
@@ -76,15 +84,16 @@ public static class InstallationFiles
             throw new InvalidDataException("インストール記録と削除先が一致しません。");
         return receipt;
     }
-    public static DeletionPlan Prepare(OwnedInstallation receipt, bool lockFiles = true, string? marker = null)
-        => new(receipt, lockFiles, marker);
+    public static DeletionPlan Prepare(OwnedInstallation receipt, bool lockFiles = true, string? marker = null,
+        CancellationToken token = default, bool requireComplete = false)
+        => new(receipt, lockFiles, marker, token, requireComplete);
 
     public sealed class DeletionPlan : IDisposable
     {
         readonly List<(string Path, FileStream Stream)> files = [];
         readonly string[] directories;
         readonly string root;
-        internal DeletionPlan(OwnedInstallation receipt, bool lockFiles, string? marker)
+        internal DeletionPlan(OwnedInstallation receipt, bool lockFiles, string? marker, CancellationToken token, bool requireComplete)
         {
             root = Canonical(receipt.Root);
             NoLinks(root);
@@ -99,21 +108,33 @@ public static class InstallationFiles
             var tree = Scan(root);
             if (tree.Files.Any(file => !expected.ContainsKey(file)) || tree.Directories.Any(dir => !allowedDirectories.Contains(dir)))
                 throw new IOException("追加されたファイルやフォルダーがあります。削除対象外のデータを移動してから再試行してください。");
+            if (requireComplete && tree.Files.Count != expected.Count)
+                throw new IOException("旧版SDKのファイル一覧が一致しません。");
             directories = tree.Directories.Select(dir => Distribution.Within(root, dir)).OrderByDescending(path => path.Length).ToArray();
             try
             {
-                foreach (var relative in tree.Files)
+                var work = new (string Relative, string Path, FileStream Stream)[tree.Files.Count];
+                for (int index = 0; index < tree.Files.Count; ++index)
                 {
+                    token.ThrowIfCancellationRequested();
+                    var relative = tree.Files[index];
                     var path = Distribution.Within(root, relative);
+                    NoLink(path);
                     if ((File.GetAttributes(path) & FileAttributes.ReadOnly) != 0) throw new IOException($"読み取り専用ファイルがあります: {path}");
-                    var stream = new FileStream(path, FileMode.Open, FileAccess.Read, lockFiles ? FileShare.Delete : FileShare.ReadWrite | FileShare.Delete);
+                    var stream = new FileStream(path, FileMode.Open, FileAccess.Read, lockFiles ? FileShare.Delete : FileShare.ReadWrite | FileShare.Delete, 65536, FileOptions.SequentialScan);
                     files.Add((path, stream));
-                    if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(expected[relative], StringComparison.OrdinalIgnoreCase))
-                        throw new IOException($"インストール後に変更されたファイルを保護しました: {path}");
+                    work[index] = (relative, path, stream);
                 }
+                // ロックを保ったまま制限付き並列で検証し、所有外・更新済みファイルの保護は維持する。
+                Parallel.ForEach(work, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 4 }, file =>
+                {
+                    if (!Convert.ToHexString(SHA256.HashData(file.Stream)).Equals(expected[file.Relative], StringComparison.OrdinalIgnoreCase))
+                        throw new IOException($"インストール後に変更されたファイルを保護しました: {file.Path}");
+                });
                 // ファイルのロックだけでは検出できない、実行中のEXEのメモリー配置も確認する。
                 if (lockFiles) NoRunningExecutables(root);
             }
+            catch (AggregateException error) { Dispose(); throw error.Flatten().InnerExceptions[0]; }
             catch { Dispose(); throw; }
         }
         public void Delete()

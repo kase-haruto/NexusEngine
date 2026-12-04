@@ -1,14 +1,32 @@
 #pragma once
+#include "Editor/Gui/ComponentBrowser/AddComponentWindow.h"
 #include "IEditorPanel.h"
+#include "Editor/Gui/ContentBrowser/ContentBrowserPanel.h"
 #include "Editor/Services/ConsoleService.h"
 #include "Editor/Services/AssetCatalog.h"
+#include "Editor/Services/SourceFileActions.h"
 #include "Editor/Services/EditorSettings.h"
 #include "Editor/Runtime/ViewportSession.h"
 #include "Editor/Gui/ViewportTools.h"
+#include "Editor/Gui/ViewportChrome.h"
 #include "Foundation/Logging/BufferedLogSink.h"
 #include <array>
+#include <filesystem>
 
 namespace NexusEngine {
+// Engine同梱のガイドを表示する。外部アプリやインターネット接続を必要としない。
+class EditorIconGuidePanel final : public IEditorPanel {
+public:
+    explicit EditorIconGuidePanel(std::filesystem::path file) : file_(std::move(file)) {}
+    std::string_view Id() const noexcept override { return "EditorIconGuide"; }
+    std::string_view TitleKey() const noexcept override { return "help.iconGuide"; }
+    std::array<float, 2> InitialSize() const noexcept override { return {760, 640}; }
+    void Draw(const EditorContext& context) override;
+private:
+    std::filesystem::path file_;
+    std::string contents_;
+    bool loaded_ = false;
+};
 /*-----------------------------------------------------------------------------------------
  * OutputLogPanel
  * - 上限付きログsnapshotの表示、検索、copyを担当する
@@ -24,13 +42,18 @@ private:
     std::shared_ptr<BufferedLogBuffer> buffer_; //< Loggerと共有する値バッファ
     std::array<bool, 7> levels_{true, true, true, true, true, true, true}; //< レベルfilter
     std::string search_; //< 共通SearchBarのUTF-8検索入力
+    bool matchCase_ = false;
+    std::string selectedRecord_; //< 選択時の値を保持し、ログ追加・リングバッファ更新で別ログへずれない。
+    size_t visibleRecords_ = 0;
     bool autoScroll_ = true; //< 最下部に追従する
     uint64_t logRevision_ = 0; //< 最後に取り込んだログ番号
     std::vector<OwnedLogRecord> records_; //< 変更時だけ取得するsnapshot
     struct Line {
         std::string text;
         LogLevel level;
+        size_t record; //< 整形済みrecordのindex。複数行本文を行数分コピーしない。
     };
+    std::vector<std::string> displayRecords_; //< 一致したrecordを一件につき一度だけ整形・保持する。
     std::vector<Line> lines_; //< filter適用済みの整形行と重要度
     std::string filterKey_; //< 検索・level・言語のcache識別子
 };
@@ -57,23 +80,6 @@ private:
     std::string suggestionPrefix_, pendingCompletion_;
     int suggestionIndex_ = 0;
     bool suggestionsOpen_ = false, scrollToSuggestion_ = false;
-};
-/*-----------------------------------------------------------------------------------------
- * ContentBrowserPanel
- * - フォルダ・ファイルカタログを表示する
- * - Asset importやGPU uploadは担当しない
- *---------------------------------------------------------------------------------------*/
-class ContentBrowserPanel final : public IEditorPanel {
-public:
-    explicit ContentBrowserPanel(AssetCatalog& assets, std::function<void(const std::filesystem::path&)> open)
-        : assets_(assets), open_(std::move(open)) {}
-    std::string_view Id() const noexcept override { return "ContentBrowser"; }
-    std::string_view TitleKey() const noexcept override { return "panel.content"; }
-    void Draw(const EditorContext& context) override;
-private:
-    AssetCatalog& assets_; //< host所有
-    std::function<void(const std::filesystem::path&)> open_; //< ダブルクリックの拡張ポイント
-    std::string search_; //< 共通SearchBarのUTF-8検索入力
 };
 /*-----------------------------------------------------------------------------------------
  * PreferencesPanel
@@ -108,7 +114,10 @@ public:
     void Draw(const EditorContext& context) override;
 private:
     ViewportSession& session_; //< host所有
+    bool DrawContextMenu(const EditorContext& context);
+    AddComponentWindow componentBrowser_;
     ViewportTools& tools_; //< host所有。GPUへ直接アクセスしない
+    ViewportToolShelf toolShelf_; //< Viewport内部の小領域だけを使うTool選択UI
     std::shared_ptr<BufferedLogBuffer> logs_;
     uint64_t logRevision_ = 0;
     std::vector<OwnedLogRecord> records_;

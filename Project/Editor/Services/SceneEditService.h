@@ -1,6 +1,7 @@
 #pragma once
 #include "PropertyEditService.h"
 #include "Editor/Core/EditorSession.h"
+#include <span>
 
 namespace NexusEngine {
 /*-----------------------------------------------------------------------------------------
@@ -12,6 +13,7 @@ class SceneEditService final {
 public:
     SceneEditService(EditorSession& session, PropertyEditService& properties) : session_(session), properties_(properties) {}
     /** \brief 指定Component構成のEntityを追加し選択する */
+    bool CreateModels(std::span<const std::pair<std::string, std::string>> models);
     bool Create(std::string_view kind, std::string_view name = {});
     /** \brief 選択Entityだけを削除する。残る子はrootへ戻す */
     bool DeleteSelection();
@@ -19,6 +21,20 @@ public:
     bool Reparent(PersistentId child, PersistentId parent);
     /** \brief 選択集合で不足するComponentを一括追加し、共通履歴へ記録する */
     bool AddComponent(const TypeDescriptor& type);
+    bool AddComponents(std::span<const TypeDescriptor *const> types, std::span<const PersistentId> targets);
+    /** \brief 同じ型でも新しい保存instanceを選択Entityへ追加し、既存Undoへ記録する */
+    bool AddScriptInstance(const TypeDescriptor& type);
+    bool AttachGeneratedScript(std::string_view type, std::span<const PersistentId> targets);
+    /** \brief drop先Entityへ追加する。選択を変更せず、一括変更・Undoを既存transactionへ通す */
+    bool AddComponent(const TypeDescriptor& type, std::span<const PersistentId> targets);
+    /** \brief DLL値Componentを選択から解除する。値と関連付けを同じUndo transactionで保存する */
+    bool RemoveValueComponent(const TypeDescriptor& type);
+    /** rief 選択集合から登録済みの解除関数で外す。occurrenceは同型instanceの順序番号 */
+    bool RemoveComponent(const TypeDescriptor& type, std::optional<size_t> occurrence = std::nullopt);
+    /** \brief 選択EntityのScript関連付けを共通transactionで解除する。Undoで型と公開値を復元する */
+    bool DetachScripts();
+    /** \brief 指定TypeのScriptだけを共通transactionで解除し、別Scriptの保存値を維持する */
+    bool DetachScript(const TypeDescriptor& type, PersistentId instance = {});
 private:
     bool Execute(std::string label, const std::function<bool(Level&)>& apply);
     EditorSession& session_; //< Worldと選択の所有者

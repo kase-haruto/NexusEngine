@@ -4,6 +4,10 @@
 #include "Runtime/Scene/Components/DirectionalLightComponent.h"
 #include "Runtime/Scene/Components/SkyRendererComponent.h"
 #include "Runtime/Scene/Components/FogComponent.h"
+#include "Runtime/Scene/Components/ColliderComponent.h"
+#include "Runtime/Scene/Components/SkyAtmosphereComponent.h"
+#include "Runtime/Scene/Components/SkyLightComponent.h"
+#include "Runtime/Scene/Components/ExponentialHeightFogComponent.h"
 #include "Graphics/Color/ColorSpace.h"
 #include <cmath>
 
@@ -38,7 +42,168 @@ PropertyDescriptor MaterialProperty(const char* id, const char* label, PropertyK
         });
 }
 }
+template<class C>
+void RegisterEnvironmentType(TypeRegistry& registry, const char* id, const char* label) {
+    auto type = Type<C>(id, label);
+    type.addUnavailableReason = [](Entity entity) -> std::string {
+        bool exists = false;
+        entity.GetScene()->ForEach<C>([&](Entity, const auto&) {
+            exists = true;
+        });
+        return exists ? "componentBrowser.worldUnique" : "";
+    };
+    type.add = [](Entity entity) {
+        bool exists = false;
+        entity.GetScene()->ForEach<C>([&](Entity, const auto&) { exists = true; });
+        return !exists && entity.AddComponent<C>() != nullptr;
+    };
+    type.properties.push_back(Property<C, bool>("enabled", "property.enabled", PropertyKind::Bool,
+        [](const auto& c) { return c.enabled; }, [](auto& c, bool v) { c.enabled = v; return true; }));
+    const auto scalar = [&]<class Owner>(const char* key, float Owner::*member) {
+        type.properties.push_back(Property<C, float>(key, std::string("atmosphere.") + key, PropertyKind::Float,
+            [member](const auto& c) { return c.*member; }, [member](auto& c, float v) {
+                auto next = c; next.*member = v;
+                if(!next.IsValid()) return false;
+                c = next; return true;
+            }));
+    };
+    const auto flag = [&]<class Owner>(const char* key, bool Owner::*member) {
+        type.properties.push_back(Property<C, bool>(key, std::string("atmosphere.") + key, PropertyKind::Bool,
+            [member](const auto& c) { return c.*member; }, [member](auto& c, bool v) { c.*member = v; return true; }));
+    };
+    if constexpr(std::is_same_v<C, SkyAtmosphereComponent>) {
+        scalar("timeOfDay", &C::timeOfDay); scalar("sunAzimuth", &C::sunAzimuth);
+        scalar("sunIntensity", &C::sunIntensity); scalar("skyIntensity", &C::skyIntensity);
+        scalar("rayleighScale", &C::rayleighScale); scalar("mieScale", &C::mieScale);
+        scalar("mieAnisotropy", &C::mieAnisotropy); scalar("nightIntensity", &C::nightIntensity);
+        flag("driveSun", &C::driveSun);
+    } else if constexpr(std::is_same_v<C, SkyLightComponent>) {
+        scalar("intensity", &C::intensity); flag("useAtmosphere", &C::useAtmosphere);
+    } else {
+        scalar("density", &C::density); scalar("heightFalloff", &C::heightFalloff);
+        scalar("heightOffset", &C::heightOffset); scalar("startDistance", &C::startDistance);
+        scalar("maxOpacity", &C::maxOpacity); scalar("cutoffDistance", &C::cutoffDistance);
+        scalar("atmosphereContribution", &C::atmosphereContribution);
+        type.properties.push_back(Property<C, std::array<float, 3>>("color", "fog.color", PropertyKind::Vector3,
+            [](const auto& c) { return c.color; }, [](auto& c, const auto& v) {
+                auto next = c; next.color = v; if(!next.IsValid()) return false; c = next; return true;
+            }));
+    }
+    registry.Register(std::move(type));
+}
 void RegisterSceneTypes(TypeRegistry& registry) {
+    // 物理値の保存形式(int)を維持したまま、Detailsで形状名・layer・maskを選べるようにする。
+    auto collider = Type<ColliderComponent>("Collider", "Collider (Box / Sphere / Capsule / Mesh)");
+    collider.add = [](Entity entity) {
+        return entity.AddComponent<ColliderComponent>() != nullptr;
+    };
+    auto colliderShape = Property<ColliderComponent, int>("shape", "Shape", PropertyKind::ColliderShape,
+        [](const auto& component) {
+            return component.shape;
+        }, [](auto& component, int value) {
+            auto next = component;
+            next.shape = value;
+            if(!next.IsValid()) {
+                return false;
+            }
+            component = next;
+            return true;
+        });
+    const auto setColliderShape = colliderShape.set;
+    colliderShape.set = [setColliderShape](Entity entity, const PropertyValue& value) {
+        const auto* shape = std::get_if<int>(&value);
+        const auto* body = entity.GetComponent<RigidBodyComponent>();
+        if(shape && *shape == 3 && body && body->motion == 1) {
+            return false;
+        }
+        return setColliderShape(entity, value);
+    };
+    colliderShape.enumValues = {{0,"Box Collider"},{1,"Sphere Collider"},{2,"Capsule Collider"},{3,"Mesh Collider (Static / Kinematic)"},{4,"Convex Mesh Collider"}};
+    collider.properties.push_back(std::move(colliderShape));
+    collider.properties.push_back(Property<ColliderComponent, std::string>("meshAsset", "Collision Mesh", PropertyKind::MeshAsset,
+        [](const auto& component) {
+            return component.meshAsset;
+        }, [](auto& component, const auto& path) {
+            auto next = component;
+            next.meshAsset = path;
+            if(!next.IsValid()) {
+                return false;
+            }
+            component = next;
+            return true;
+        }));
+    collider.properties.push_back(Property<ColliderComponent, int>("collisionLayer", "Collision Layer", PropertyKind::CollisionLayer,
+        [](const auto& component) {
+            return component.collisionLayer;
+        }, [](auto& component, int value) {
+            if(value < 0 || value > 31) {
+                return false;
+            }
+            component.collisionLayer = value;
+            return true;
+        }));
+    collider.properties.push_back(Property<ColliderComponent, int>("collisionMask", "Collides With", PropertyKind::LayerMask,
+        [](const auto& component) {
+            return component.collisionMask;
+        }, [](auto& component, int value) {
+            component.collisionMask = value;
+            return true;
+        }));
+    registry.Register(std::move(collider));
+    // Collider未追加の既存RigidBodyにも同じlayer/mask UIを用意する。
+    auto rigid = Type<RigidBodyComponent>("RigidBody", "component.rigidBody");
+    rigid.add = [](Entity entity) {
+        auto* body = entity.AddComponent<RigidBodyComponent>();
+        const auto* shape = entity.GetComponent<ColliderComponent>();
+        // Triangle Meshへ追加する際に、既定Dynamicで直ちに無効な組合せを作らない。
+        if(body && shape && shape->shape == 3) {
+            body->motion = 0;
+        }
+        return body != nullptr;
+    };
+    rigid.properties.push_back(Property<RigidBodyComponent, int>("collisionLayer", "Collision Layer", PropertyKind::CollisionLayer,
+        [](const auto& body) {
+            return body.collisionLayer;
+        }, [](auto& body, int layer) {
+            if(layer < 0 || layer > 31) {
+                return false;
+            }
+            body.collisionLayer = layer;
+            return true;
+        }));
+    rigid.properties.push_back(Property<RigidBodyComponent, int>("collisionMask", "Collides With", PropertyKind::LayerMask,
+        [](const auto& body) {
+            return body.collisionMask;
+        }, [](auto& body, int mask) {
+            body.collisionMask = mask;
+            return true;
+        }));
+    auto motion = Property<RigidBodyComponent, int>("motion", "Motion", PropertyKind::ColliderShape,
+        [](const auto& body) {
+            return body.motion;
+        }, [](auto& body, int value) {
+            if(value < 0 || value > 2) {
+                return false;
+            }
+            body.motion = value;
+            return true;
+        });
+    motion.enumValues = {{0, "Static"}, {1, "Dynamic"}, {2, "Kinematic"}};
+    const auto setMotion = motion.set;
+    motion.set = [setMotion](Entity entity, const PropertyValue& value) {
+        const auto* mode = std::get_if<int>(&value);
+        const auto* shape = entity.GetComponent<ColliderComponent>();
+        if(mode && *mode == 1 && shape && shape->shape == 3) {
+            return false;
+        }
+        return setMotion(entity, value);
+    };
+    rigid.properties.push_back(std::move(motion));
+    registry.Register(std::move(rigid));
+    RegisterEnvironmentType<SkyAtmosphereComponent>(registry, "SkyAtmosphere", "component.skyAtmosphere");
+    RegisterEnvironmentType<SkyLightComponent>(registry, "SkyLight", "component.skyLight");
+    RegisterEnvironmentType<ExponentialHeightFogComponent>(registry, "ExponentialHeightFog", "component.heightFog");
+
     auto name = Type<NameComponent>("Name", "component.name");
     name.properties.push_back(Property<NameComponent, std::string>("name", "property.name", PropertyKind::String,
         [](const auto& c) { return c.name; }, [](auto& c, const std::string& v) {
@@ -65,6 +230,9 @@ void RegisterSceneTypes(TypeRegistry& registry) {
             const float factor = std::abs(squared - 1) < 1e-6f ? 1.0f : 1.0f / std::sqrt(squared);
             c.rotation = {v[0] * factor, v[1] * factor, v[2] * factor, v[3] * factor}; return true;
         }));
+    for(auto& property : transform.properties) {
+        property.animatable = true;
+    }
     registry.Register(std::move(transform));
     auto primitive = Type<PrimitiveRenderComponent>("PrimitiveRender", "component.primitive");
     primitive.add = [](Entity entity) { return entity.AddComponent<PrimitiveRenderComponent>() != nullptr; };
@@ -88,6 +256,27 @@ void RegisterSceneTypes(TypeRegistry& registry) {
         [](auto& c, int v) { if(v < -1) return false; c.nodeIndex = v == -1 ? PrimitiveRenderComponent::kAllNodes : static_cast<uint32_t>(v); return true; }));
     primitive.properties.push_back(Property<PrimitiveRenderComponent, std::string>("baseColorTexture", "property.baseColorTexture", PropertyKind::TextureAsset,
         [](const auto& c) { return c.baseColorTexture; }, [validPath](auto& c, const auto& v) { if(!validPath(v)) return false; c.baseColorTexture = v; return true; }));
+    // Texture置換と同じEntity単位で編集し、材質Overrideの有効状態には依存しない。
+    primitive.properties.push_back(Property<PrimitiveRenderComponent, std::array<float, 2>>("uvScale", "material.uvScale", PropertyKind::Vector2,
+        [](const auto& c) { return c.uvScale; }, [](auto& c, const auto& value) {
+            for(float channel : value) {
+                if(!std::isfinite(channel)) {
+                    return false;
+                }
+            }
+            c.uvScale = value;
+            return true;
+        }));
+    primitive.properties.push_back(Property<PrimitiveRenderComponent, std::array<float, 2>>("uvOffset", "material.uvOffset", PropertyKind::Vector2,
+        [](const auto& c) { return c.uvOffset; }, [](auto& c, const auto& value) {
+            for(float channel : value) {
+                if(!std::isfinite(channel)) {
+                    return false;
+                }
+            }
+            c.uvOffset = value;
+            return true;
+        }));
     primitive.properties.push_back(Property<PrimitiveRenderComponent, bool>("enabled", "property.visible", PropertyKind::Bool,
         [](const auto& c) { return c.enabled; }, [](auto& c, bool v) { c.enabled = v; return true; }));
     primitive.properties.push_back(Property<PrimitiveRenderComponent, bool>("staticLighting", "property.staticLighting", PropertyKind::Bool,
@@ -105,6 +294,10 @@ void RegisterSceneTypes(TypeRegistry& registry) {
     primitive.properties.push_back(MaterialProperty("materialNormalScale", "material.normalScale", PropertyKind::Float, &MaterialOverride::normalScale));
     primitive.properties.push_back(MaterialProperty("materialEmissive", "material.emissive", PropertyKind::Vector3, &MaterialOverride::emissive));
     primitive.properties.push_back(MaterialProperty("materialOcclusion", "material.occlusion", PropertyKind::Float, &MaterialOverride::occlusionStrength));
+    for(auto& property : primitive.properties) {
+        property.animatable = property.id == "tint" || property.id == "materialBaseColor" || property.id == "materialMetallic" ||
+            property.id == "materialRoughness" || property.id == "materialNormalScale" || property.id == "materialEmissive" || property.id == "materialOcclusion";
+    }
     registry.Register(std::move(primitive));
     auto camera = Type<CameraComponent>("Camera", "component.camera");
     camera.add = [](Entity entity) {
@@ -152,6 +345,9 @@ void RegisterSceneTypes(TypeRegistry& registry) {
                 if(primary) c->primary = *v; else c->enabled = *v; return true;
             }, {}};
         camera.properties.push_back(std::move(flag));
+    }
+    for(auto& property : camera.properties) {
+        property.animatable = property.id == "fov";
     }
     registry.Register(std::move(camera));
     auto light = Type<DirectionalLightComponent>("DirectionalLight", "component.light");

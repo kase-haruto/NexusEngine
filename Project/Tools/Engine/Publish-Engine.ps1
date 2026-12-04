@@ -1,8 +1,9 @@
-﻿param(
+param(
     [Parameter(Mandatory=$true)][string]$SourceManifest,
     [Parameter(Mandatory=$true)][string]$Destination,
     [Parameter(Mandatory=$true)][string]$EngineId,
-    [Parameter(Mandatory=$true)][string]$Version
+    [Parameter(Mandatory=$true)][string]$Version,
+    [string]$MonoRoot = $env:NEXUS_MONO_ROOT
 )
 $ErrorActionPreference = 'Stop'
 $sourceFile = [IO.Path]::GetFullPath($SourceManifest)
@@ -23,6 +24,12 @@ if([IO.Directory]::Exists($destinationPath) -or [IO.File]::Exists($destinationPa
 if($destinationPath.StartsWith($sdkSource.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Install outside the Engine source directories.' }
 $parent = [IO.Path]::GetDirectoryName($destinationPath)
 if(-not $parent) { throw 'Installed Engine destination needs a parent directory.' }
+# Installed templates use Mono even without a separately installed SDK.
+# Validate before compiling or creating staging; bundled files enter inventory below.
+if(-not $MonoRoot) { $MonoRoot = Join-Path $sdkSource 'ThirdParty/Mono/Runtime' }
+$monoDeployment = Join-Path $sdkSource 'Tools/Project/Deploy-MonoRuntime.ps1'
+if(-not [IO.Directory]::Exists($MonoRoot)) { throw 'Publishing requires the official Mono x64 SDK. Set -MonoRoot or NEXUS_MONO_ROOT; the runtime will be bundled for launcher users.' }
+& $monoDeployment -MonoRoot $MonoRoot -ValidateOnly
 [IO.Directory]::CreateDirectory($parent) | Out-Null
 $staging = Join-Path $parent ('.nexus-install-' + [guid]::NewGuid().ToString())
 [IO.Directory]::CreateDirectory($staging) | Out-Null
@@ -31,8 +38,19 @@ $sdk = Join-Path $staging 'SDK'
 $bin = Join-Path $staging 'Bin'
 $configuration = $source.configuration
 $utf8 = [Text.UTF8Encoding]::new($false)
+function Native-Path([string]$Path) {
+    $full = [IO.Path]::GetFullPath($Path)
+    if($full.StartsWith('\\?\')) {
+        return $full
+    }
+    if($full.StartsWith('\\')) {
+        return '\\?\UNC\' + $full.Substring(2)
+    }
+    return '\\?\' + $full
+}
 function Digest([string]$File) {
-    $hash = [Security.Cryptography.SHA256]::Create(); $inputFile = [IO.File]::OpenRead($File)
+    # 同梱MonoのGAC名はstaging配下でMAX_PATHを超えるため、5.1でも長いpathを明示する。
+    $hash = [Security.Cryptography.SHA256]::Create(); $inputFile = [IO.File]::OpenRead((Native-Path $File))
     try { return [BitConverter]::ToString($hash.ComputeHash($inputFile)).Replace('-','').ToLowerInvariant() }
     finally { $inputFile.Dispose(); $hash.Dispose() }
 }
@@ -86,18 +104,31 @@ function Remove-Owned([string]$Path) {
     # 削除は今回所有するstaging本体か、その.Buildに限定する。
     if($resolved -cne $staging -and $resolved -cne $work) { throw 'Unsafe publishing cleanup target.' }
     if([IO.Path]::GetDirectoryName($staging) -cne $parent -or -not [IO.Path]::GetFileName($staging).StartsWith('.nexus-install-')) { throw 'Invalid staging ownership.' }
-    if(Test-Path -LiteralPath $resolved) { Remove-Item -LiteralPath $resolved -Recurse -Force }
+    if(Test-Path -LiteralPath $resolved) {
+        [IO.Directory]::Delete((Native-Path $resolved),$true)
+    }
 }
 try {
+    . (Join-Path $sdkSource 'Tools/Project/Managed-Runtime.ps1')
+    # 実行時と同じソース・Runtime定義から、IDE用の両Frameworkを発行する。
+    foreach($runtime in @('Mono','CoreCLR')) {
+        $framework = if($runtime -ceq 'Mono') { 'net48' } else { 'net10.0' }
+        $apiOutput = Join-Path $work "ManagedReference/$framework"
+        $arguments = Get-NexusManagedArguments $runtime
+        Invoke-Child 'dotnet.exe' (@('build',(Join-Path $sdkSource 'Managed/Nexus.Managed/Nexus.Managed.csproj')) + $arguments + @('-c','Release','--output',$apiOutput)) $sdkSource
+        foreach($file in @('Nexus.Managed.dll','Nexus.Managed.xml')) {
+            Copy-File (Join-Path $apiOutput $file) (Join-Path $sdk "Managed/Reference/$framework/$file")
+        }
+    }
     $locator = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
     $msbuild = @(& $locator -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\amd64\MSBuild.exe')[0]
     if(-not $msbuild -or -not [IO.File]::Exists($msbuild)) { throw 'MSBuild with C++ v145 is required to publish hosts.' }
-    # 発行に必要なlibraryとLauncherだけを個別に更新する。SolutionやGameはビルドしない。
-    foreach($buildTarget in @('NexusRuntime','NexusEditorSupport','NexusLauncher')) {
+    # 発行に必要なlibraryだけを個別に更新する。SolutionやGameはビルドしない。
+    foreach($buildTarget in @('NexusRuntime','NexusEditorSupport')) {
         Invoke-Child $msbuild @((Join-Path $sdkSource "Build/$buildTarget.vcxproj"),'/verbosity:minimal',"/p:Configuration=$configuration",'/p:Platform=x64') $sdkSource
     }
     # Engine実装cppとGame/SamplesはSDKへ含めない。公開範囲は既存include構造から段階的に絞る。
-    foreach($directory in @('Foundation','Core','Runtime','Graphics','Platform','Editor','Tools','ThirdParty')) {
+    foreach($directory in @('Public','Foundation','Core','Runtime','Graphics','Platform','Editor','Tools','ThirdParty')) {
         Copy-Tree (Join-Path $sdkSource $directory) (Join-Path $sdk $directory) {
             param($item)
             # 旧一括生成headerはGame型を含むため、Sourceに残しても共有SDKへは公開しない。
@@ -106,14 +137,54 @@ try {
             $item.Extension -cin @('.h','.hpp','.inl') -or $item.Name -match '^(LICENSE|COPYING|UPSTREAM)'
         }
     }
-    foreach($file in @('Build/Nexus.Common.props','Build/Nexus.Game.props','Build/Nexus.Compatibility.json','Tools/Reflection/Generate-Reflection.ps1','Tools/Project/Build-Game.ps1','Tools/Project/Write-GameBuildStamp.ps1','Tools/Project/Create-LauncherShortcut.ps1','Runtime/Reflection/EngineGenerated/ReflectionSchema.json')) { Copy-File (Join-Path $sdkSource $file) (Join-Path $sdk $file) }
+    Copy-File (Join-Path $sdkSource 'Public/Nexus/GameInputActions.cpp') (Join-Path $sdk 'Public/Nexus/GameInputActions.cpp')
+    foreach($file in @('Build/Nexus.Common.props','Build/Nexus.Game.props','Build/Nexus.GameModule.props','Build/Nexus.Compatibility.json','Tools/Reflection/Generate-Reflection.ps1','Tools/Project/Build-Game.ps1','Tools/Project/Write-GameBuildStamp.ps1','Tools/Project/File-Digest.ps1','Tools/Project/Create-LauncherShortcut.ps1','Runtime/Reflection/EngineGenerated/ReflectionSchema.json')) { Copy-File (Join-Path $sdkSource $file) (Join-Path $sdk $file) }
+    foreach($file in @('Build/Nexus.ManagedBootstrap.targets', 'Managed/Nexus.Managed.Bootstrap/Nexus.Managed.Bootstrap.csproj', 'Managed/Nexus.Managed.Bootstrap/EntryPoints.cs')) { Copy-File (Join-Path $sdkSource $file) (Join-Path $sdk $file) }
+    # 通常SDKでもpropsのimportを解決する。Live++本体・有効profileの配布は行わない。
+    Copy-File (Join-Path $sdkSource 'Build/Nexus.NativeModuleLivePP.props') (Join-Path $sdk 'Build/Nexus.NativeModuleLivePP.props')
+    Copy-File (Join-Path $sdkSource 'Tools/Project/Project-ModuleOrder.ps1') (Join-Path $sdk 'Tools/Project/Project-ModuleOrder.ps1')
+    foreach($file in @('Build/Nexus.GameDeployment.targets','Tools/Project/Complete-GameDeployment.ps1','Tools/Project/Managed-Deployment.ps1','Tools/Project/Add-GameModule.ps1','Tools/Project/Add-GameSource.ps1','Tools/Project/Package-Game.ps1')) { Copy-File (Join-Path $sdkSource $file) (Join-Path $sdk $file) }
+    Copy-File (Join-Path $sdkSource 'Tools/Project/Build-Scripts.ps1') (Join-Path $sdk 'Tools/Project/Build-Scripts.ps1')
+    foreach($file in @('Configure-CSharpWorkspace.ps1','Start-CSharpDebug.ps1')) {
+        Copy-File (Join-Path $sdkSource ('Tools/Project/'+$file)) (Join-Path $sdk ('Tools/Project/'+$file))
+    }
+    Copy-File (Join-Path $sdkSource 'Tools/Project/Add-NativeBehaviour.ps1') (Join-Path $sdk 'Tools/Project/Add-NativeBehaviour.ps1')
+    # Source作成・複製の識別子処理を、Installed SDKだけで解決できるよう同梱する。
+    Copy-File (Join-Path $sdkSource 'Tools/Project/Source-Identifiers.ps1') (Join-Path $sdk 'Tools/Project/Source-Identifiers.ps1')
+    # MonoでもInstalled SDKからBuild / Reloadできるよう、Backend固有の小さな実装だけを含める。
+    foreach($file in @('Tools/Project/Managed-Runtime.ps1','Tools/Project/Deploy-MonoRuntime.ps1',
+        'Managed/Nexus.Managed/MonoCompatibility.cs','Managed/Nexus.Managed/MonoInterop.cs',
+        'Managed/Nexus.Managed.Bootstrap/MonoGameScriptCatalog.cs','Managed/Nexus.Managed.Bootstrap/MonoEntryPoints.cs',
+        'ThirdParty/Mono/PATENTS.txt')) { Copy-File (Join-Path $sdkSource $file) (Join-Path $sdk $file) }
+    & $monoDeployment -MonoRoot $MonoRoot -OutputDirectory (Join-Path $sdk 'ThirdParty/Mono/Runtime')
+    foreach($file in @('Build/Nexus.ManagedGameplay.targets', 'Managed/Directory.Build.props',
+        'Managed/Nexus.Managed/Nexus.Managed.csproj', 'Managed/Nexus.Managed/Interop.cs', 'Managed/Nexus.Managed/Entity.cs', 'Managed/Nexus.Managed/GameWorld.cs', 'Managed/Nexus.Managed/ScriptBehaviour.cs',
+        'Managed/Nexus.Managed/ExposeAttribute.cs', 'Managed/Nexus.Managed/ScriptMetadata.cs',
+        'Managed/Nexus.Managed/GameCollider.cs', 'Managed/Nexus.Managed/GameReferences.cs', 'Managed/Nexus.Managed/GameTime.cs',
+        'Managed/Nexus.Managed/GameMath.cs', 'Managed/Nexus.Managed/GameDebug.cs',
+        'Managed/Nexus.Managed/GameServices.cs', 'Managed/Nexus.Managed/GameComponents.cs', 'Managed/Nexus.Managed/GameScripts.cs', 'Managed/Nexus.Managed/GamePhysics.cs', 'Managed/Nexus.Managed/GameInput.cs', 'Managed/Nexus.Managed/GameAudio.cs', 'Managed/Nexus.Managed/GameWorldControl.cs', 'Managed/Nexus.Managed/NativeBindings.cs',
+        'Managed/Nexus.Managed.Metadata/Nexus.Managed.Metadata.csproj', 'Managed/Nexus.Managed.Metadata/Program.cs',
+        'Managed/Nexus.Managed.Bootstrap/GameplayEntryPoints.cs', 'Managed/Nexus.Managed.Bootstrap/ScriptRuntime.cs', 'Managed/Nexus.Managed.Bootstrap/GameScriptCatalog.cs', 'Managed/Nexus.Managed.Bootstrap/ReloadEntryPoints.cs')) { Copy-File (Join-Path $sdkSource $file) (Join-Path $sdk $file) }
     foreach($directory in @('Shaders')) {
         Copy-Tree (Join-Path $sdkSource $directory) (Join-Path $sdk $directory) { $true }
         Copy-Tree (Join-Path $sdkSource $directory) (Join-Path $staging "Data/$directory") { $true }
     }
+    # 配布版に対応したAPI契約・既知の制約をSDKと一緒に保持する。利用者が別版の資料を参照するのを防ぐ。
+    Copy-Tree (Join-Path $sdkSource 'Docs') (Join-Path $sdk 'Docs') { param($item) $item.Extension -ieq '.md' }
     Copy-Tree (Join-Path $sdkSource 'Resources/Editor') (Join-Path $staging 'Data/Resources/Editor') { $true }
     Copy-Tree (Join-Path $sdkSource 'Resources/Assets/Fonts') (Join-Path $staging 'Data/Resources/Assets/Fonts') { $true }
     Copy-Tree (Within $sourceRoot $source.paths.templates) (Join-Path $staging 'Templates') { $true }
+    # 新規の配布copyだけをこのSDKへ結び付ける。source側Projectと旧SDKの関連付けは保持する。
+    $sampleSource = Join-Path $sdkSource 'Samples'
+    if([IO.Directory]::Exists($sampleSource)) {
+        $sampleDestination = Join-Path $staging 'Samples'
+        Copy-Tree $sampleSource $sampleDestination { param($item) $item.Extension -notin @('.lock', '.tmp') }
+        foreach($sampleProject in Get-ChildItem -LiteralPath $sampleDestination -Recurse -Filter '*.nxproject' -File) {
+            $sampleDefinition = Get-Content -LiteralPath $sampleProject.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+            $sampleDefinition.engine = [pscustomobject]@{association='installed';id=$EngineId;version=$Version}
+            [IO.File]::WriteAllText($sampleProject.FullName, ($sampleDefinition | ConvertTo-Json -Depth 32) + "`n", $utf8)
+        }
+    }
     foreach($library in @('NexusRuntime','NexusEditorSupport')) {
         Copy-File (Join-Path $sourceRoot "Generated/Modules/x64/$configuration/$library/$library.lib") (Join-Path $sdk "Lib/x64/$configuration/$library.lib")
     }
@@ -121,7 +192,7 @@ try {
         $inputPath = Within $sourceRoot $dependency
         Copy-File $inputPath (Join-Path $bin ([IO.Path]::GetFileName($inputPath)))
     }
-    Copy-File (Join-Path $sourceRoot "Generated/Modules/x64/$configuration/NexusLauncher/NexusLauncher.exe") (Join-Path $bin 'NexusLauncher.exe')
+    # Launcherは独立配布のWinForms版を使用し、SDKへ旧C++版を同梱しない。
     $identity = '<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><PropertyGroup><NexusHostEngineId Condition="''$(NexusHostEngineId)''==''''">' + (Xml $EngineId) + '</NexusHostEngineId><NexusHostEngineVersion Condition="''$(NexusHostEngineVersion)''==''''">' + (Xml $Version) + '</NexusHostEngineVersion><NexusHostEngineAssociation>installed</NexusHostEngineAssociation></PropertyGroup><ItemDefinitionGroup><ClCompile><PreprocessorDefinitions>NEXUS_HOST_ENGINE_ID=&quot;$(NexusHostEngineId)&quot;;NEXUS_HOST_ENGINE_VERSION=&quot;$(NexusHostEngineVersion)&quot;;NEXUS_HOST_ENGINE_ASSOCIATION=&quot;installed&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile></ItemDefinitionGroup></Project>'
     [IO.File]::WriteAllText((Join-Path $sdk 'Build/Nexus.EngineIdentity.props'),$identity,$utf8)
     [IO.Directory]::CreateDirectory($work) | Out-Null
@@ -152,7 +223,8 @@ try {
     # 配置内のSDKだけでホストがリンク・起動できることを公開前に確認する。
     $smoke = Join-Path $work 'Smoke'
     foreach($directory in @('Assets','Levels','Source','Config')) { [IO.Directory]::CreateDirectory((Join-Path $smoke $directory)) | Out-Null }
-    Copy-File (Join-Path $staging 'Templates/Blank/Startup.level') (Join-Path $smoke 'Levels/Startup.level')
+    # 空のBlankにはCameraがない。Hostの起動検査には描画可能なBasic3D fixtureを使う。
+    Copy-File (Join-Path $staging 'Templates/Basic3D/Startup.level') (Join-Path $smoke 'Levels/Startup.level')
     $descriptor = [ordered]@{schemaVersion=1;projectId=[guid]::NewGuid().ToString();name='Installed smoke';projectVersion='0.1.0';engine=@{association='installed';id=$EngineId;version=$Version};paths=@{assets='Assets';levels='Levels';source='Source';config='Config'};startupLevel='Levels/Startup.level'}
     $smokeFile = Join-Path $smoke 'Smoke.nxproject'; [IO.File]::WriteAllText($smokeFile,($descriptor | ConvertTo-Json -Depth 8),$utf8)
     foreach($hostName in @('NexusRuntimeHost','NexusEditor')) { Invoke-Child (Join-Path $bin "$hostName.exe") @('--game','--project',$smokeFile,'--engine',(Join-Path $staging 'Data'),'--check-game') $smoke }

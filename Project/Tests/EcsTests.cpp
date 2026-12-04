@@ -1,4 +1,4 @@
-// c++
+﻿// c++
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -6,6 +6,8 @@
 #include <fstream>
 #include <stdexcept>
 #include <cstdlib>
+#include <cstring>
+#include <iostream>
 #include <crtdbg.h>
 
 // engine
@@ -20,6 +22,10 @@
 #include "Runtime/Scene/Components/DirectionalLightComponent.h"
 #include "Runtime/Scene/Components/SkyRendererComponent.h"
 #include "Runtime/Scene/Components/FogComponent.h"
+#include "Runtime/Scene/Components/SkyAtmosphereComponent.h"
+#include "Runtime/Scene/Components/SkyLightComponent.h"
+#include "Runtime/Scene/Components/ExponentialHeightFogComponent.h"
+
 #include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
 #include "Runtime/Rendering/RenderSceneExtractor.h"
 
@@ -46,7 +52,55 @@ namespace NexusEngine::Tests {
 	 * \brief ECSの主要な不変条件をassertで検証する開発用Test
 	 * \note 専用Test runner導入後に自動実行へ接続する。Runtime本体からは呼び出さない
 	 */
-	void RunEcsTests() {
+	void RunEcsTests(bool animationOnly = false) {
+        {
+            Level level("Fixed atmosphere"); assert(level.LoadEmpty());
+            auto entity = level.CreateEntity("Environment");
+            const auto id = entity.GetComponent<PersistentIdComponent>()->value;
+            assert(entity.AddComponent<SkyAtmosphereComponent>());
+            assert(entity.AddComponent<SkyLightComponent>());
+            assert(entity.AddComponent<ExponentialHeightFogComponent>());
+            assert(level.Update(0));
+            RenderScene frame; RenderSceneExtractor extractor;
+            assert(extractor.ExtractInto(*level.GetScene(), 1, frame));
+            assert(frame.atmosphere.enabled && frame.skyLight && frame.fog.exponentialHeight);
+            assert(frame.directionalLight.direction[1] > .999f);
+            assert(frame.GetEnvironmentLighting().atmosphere.enabled);
+            auto* atmosphere = entity.GetComponent<SkyAtmosphereComponent>();
+            atmosphere->timeOfDay = 18;
+            assert(level.Update(3600)); // Time is a saved setting: elapsed time must never advance it.
+            assert(atmosphere->timeOfDay == 18);
+            assert(extractor.ExtractInto(*level.GetScene(), 1, frame));
+            assert(std::abs(frame.directionalLight.direction[1]) < .001f);
+            assert(frame.directionalLight.color[0] > frame.directionalLight.color[2]);
+            auto sunset = frame.fog.color;
+            atmosphere->timeOfDay = 0;
+            assert(extractor.ExtractInto(*level.GetScene(), 1, frame));
+            assert((frame.directionalLight.color == std::array<float, 3>{}));
+            assert(frame.fog.color[0] < sunset[0]);
+            atmosphere->timeOfDay = 17.5f;
+            entity.GetComponent<ExponentialHeightFogComponent>()->startDistance = 100;
+            const auto path = std::filesystem::path("Generated/Atmosphere.level");
+            std::filesystem::create_directories(path.parent_path()); assert(level.Save(path));
+            Level restored; assert(restored.Load(path));
+            assert(restored.FindEntity(id).GetComponent<SkyAtmosphereComponent>()->timeOfDay == 17.5f);
+            assert(extractor.ExtractInto(*restored.GetScene(), 1, frame));
+            assert(frame.fog.startDistance == 100);
+            auto copy = restored.GetScene()->Clone(); assert(copy);
+            assert(extractor.ExtractInto(*copy, 1, frame) && frame.atmosphere.timeOfDay == 17.5f);
+            atmosphere->timeOfDay = 25; assert(!level.Save(path));
+            assert(!extractor.ExtractInto(*level.GetScene(), 1, frame));
+            atmosphere->timeOfDay = 12;
+            entity.GetComponent<SkyLightComponent>()->enabled = false;
+            assert(extractor.ExtractInto(*level.GetScene(), 1, frame));
+            assert(!frame.GetEnvironmentLighting().enabled && frame.atmosphere.enabled);
+            assert(entity.RemoveComponent<SkyAtmosphereComponent>());
+            assert(entity.RemoveComponent<SkyLightComponent>());
+            assert(entity.RemoveComponent<ExponentialHeightFogComponent>());
+            assert(extractor.ExtractInto(*level.GetScene(), 1, frame));
+            assert(!frame.atmosphere.enabled && !frame.skyLight && !frame.fog.enabled && !frame.skyIntensity);
+        }
+
         {
             Level level("Animation players"); assert(level.LoadEmpty());
             auto first = level.CreateEntity("First");
@@ -84,11 +138,32 @@ namespace NexusEngine::Tests {
             assert(extractor.ExtractInto(*clone, 1, frame));
             assert(frame.primitives[0].animation->time == .5f); // PIE world isolation.
             saved->playbackSpeed = -1; assert(!restored.Save(path));
+            a->PlayAsset("Animations/Idle.nxanim");
+            a->CrossFadeAsset("Animations/Walk.nxanim", 1.0f, false);
+            assert(level.Update(.25f));
+            assert(a->blendWeight == .25f && a->time == .25f && a->blendTime == .25f);
+            a->Pause();
+            assert(level.Update(.25f));
+            assert(a->blendWeight == .25f);
+            assert(level.Save(path));
+            Level fading;
+            assert(fading.Load(path));
+            auto* fadingPlayer = fading.FindEntity(id).GetComponent<AnimationPlayerComponent>();
+            assert(fadingPlayer && fadingPlayer->blendWeight == .25f && fadingPlayer->blendAnimationAsset == "Animations/Walk.nxanim");
+            a->Resume();
+            assert(level.Update(.75f));
+            assert(a->animationAsset == "Animations/Walk.nxanim" && a->time == 1 && !a->loop && a->blendWeight == 0);
+            a->CrossFade(1, 0);
+            assert(a->animationAsset.empty() && a->animationIndex == 1);
             assert(first.RemoveComponent<AnimationPlayerComponent>());
             assert(extractor.ExtractInto(*level.GetScene(), 1, frame));
             assert(!frame.primitives[0].animation && frame.primitives[0].staticLighting);
         }
         {
+            if(animationOnly) {
+                std::cout << "PASS: animation playback, crossfade, pause, asset references and Level persistence\n";
+                return;
+            }
             Level level("Fog scene"); assert(level.LoadEmpty());
             RenderScene frame; RenderSceneExtractor extractor;
             frame.fog.enabled = true;
@@ -413,11 +488,36 @@ namespace NexusEngine::Tests {
 } // namespace NexusEngine::Tests
 
 #if defined(NEXUS_ECS_TEST_MAIN)
-int main() {
+namespace NexusEngine::Tests { void RunAnimationSystemTests(); void RunCurveTests(); void BuildAnimationDemo(const std::filesystem::path&); void RunCurveIpcTests(); int RunCurveIpcChild(const std::string&, const std::filesystem::path&); }
+int main(int argc, char** argv) {
+    if(argc == 3 && std::strcmp(argv[1], "--build-animation-demo") == 0) {
+        NexusEngine::Tests::BuildAnimationDemo(std::filesystem::path(argv[2]));
+        return 0;
+    }
+    if(argc == 4 && std::strcmp(argv[1], "--curve-ipc-child") == 0) {
+        return NexusEngine::Tests::RunCurveIpcChild(argv[2], std::filesystem::path(argv[3]));
+    }
+    if(argc == 2 && std::strcmp(argv[1], "--curve-ipc") == 0) {
+        NexusEngine::Tests::RunCurveIpcTests();
+        return 0;
+    }
+    if(argc == 2 && std::strcmp(argv[1], "--curves") == 0) {
+        NexusEngine::Tests::RunCurveTests();
+        return 0;
+    }
 	_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 	_CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
 	_CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
-	NexusEngine::Tests::RunEcsTests();
+    if(argc == 2 && std::strcmp(argv[1], "--animation-system") == 0) {
+        try {
+            NexusEngine::Tests::RunAnimationSystemTests();
+        } catch(const std::exception& error) {
+            std::cerr << "Animation-system failed: " << error.what() << std::endl;
+            return 1;
+        }
+        return 0;
+    }
+	NexusEngine::Tests::RunEcsTests(argc == 2 && std::strcmp(argv[1], "--animation") == 0);
 	return 0;
 }
 #endif

@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "name": "Common",
+  "mappings": [
+    {
+      "action": "Input/IA_Pause.inputaction",
+      "source": 0,
+      "code": 27,
+      "slot": 0,
+      "scale": [
+        1,
+        0
+      ],
+      "modifiers": []
+    },
+    {
+      "action": "Input/IA_Pause.inputaction",
+      "source": 1,
+      "code": 16,
+      "slot": 0,
+      "scale": [
+        1,
+        0
+      ],
+      "modifiers": []
+    }
+  ]
+}

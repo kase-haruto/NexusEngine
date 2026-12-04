@@ -1,0 +1,13 @@
+{
+  "aliases": {
+    "pbrtestlevel.json": "19b64c91-040a-4c11-9144-e70068d00740",
+    "runtimedemolevel.json": "6b7c2dd3-69da-4fde-a06a-25a4b38ecd17",
+    "sponzalevel.json": "79f18a3f-43f6-4fde-91b9-5f51a8f92bdf"
+  },
+  "assets": {
+    "19b64c91-040a-4c11-9144-e70068d00740": "PBRTestLevel.json",
+    "6b7c2dd3-69da-4fde-a06a-25a4b38ecd17": "RuntimeDemoLevel.json",
+    "79f18a3f-43f6-4fde-91b9-5f51a8f92bdf": "SponzaLevel.json"
+  },
+  "version": 1
+}

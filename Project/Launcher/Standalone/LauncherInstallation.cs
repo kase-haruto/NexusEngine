@@ -39,28 +39,22 @@ public static class LauncherInstallation
         try { ValidateRoot(root); return File.Exists(Path.Combine(root, Marker)); }
         catch (IOException) { return false; }
     }
-    public static void ConfirmAndUninstall(IWin32Window? owner = null)
+    public static void StartUninstall(string root)
     {
-        try
+        root = InstallationFiles.Canonical(root);
+        ValidateRoot(root);
+        var receipt = InstallationFiles.Load(Path.Combine(root, Marker), root, "launcher");
+        if (receipt.Identity != Path.GetFileName(root)) throw new IOException("インストールIDが一致しません。");
+        using (InstallationFiles.Prepare(receipt, false, Marker)) { }
+        var job = Path.Combine(Path.GetTempPath(), "NexusLauncherRemoval", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(job);
+        var script = Path.Combine(job, "Remove-Launcher.ps1");
+        File.Copy(Path.Combine(root, "Remove-Launcher.ps1"), script, false);
+        var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell/v1.0/powershell.exe"))
         {
-            var root = InstallationFiles.Canonical(AppContext.BaseDirectory);
-            ValidateRoot(root);
-            var receipt = InstallationFiles.Load(Path.Combine(root, Marker), root, "launcher");
-            if (receipt.Identity != Path.GetFileName(root)) throw new IOException("インストールIDが一致しません。");
-            if (MessageBox.Show(owner, $"このランチャーをアンインストールしますか？\r\n\r\n{root}\r\n\r\nエンジン、プロジェクト、登録履歴は残ります。\r\nランチャー終了後に、この配置のファイルと対応するショートカットを削除します。", "NexusEngine Launcherのアンインストール", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            using (InstallationFiles.Prepare(receipt, false, Marker)) { }
-            var job = Path.Combine(Path.GetTempPath(), "NexusLauncherRemoval", Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(job);
-            var script = Path.Combine(job, "Remove-Launcher.ps1");
-            File.Copy(Path.Combine(root, "Remove-Launcher.ps1"), script, false);
-            var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell/v1.0/powershell.exe"))
-            {
-                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = job
-            };
-            foreach (var argument in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Root", root, "-ParentPid", Environment.ProcessId.ToString() }) start.ArgumentList.Add(argument);
-            using var helper = Process.Start(start) ?? throw new IOException("アンインストール処理を開始できません。");
-            Application.Exit();
-        }
-        catch (Exception ex) { MessageBox.Show(owner, ex.Message, "アンインストールできませんでした", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = job
+        };
+        foreach (var argument in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Root", root, "-ParentPid", Environment.ProcessId.ToString() }) start.ArgumentList.Add(argument);
+        using var helper = Process.Start(start) ?? throw new IOException("アンインストール処理を開始できません。");
     }
 }

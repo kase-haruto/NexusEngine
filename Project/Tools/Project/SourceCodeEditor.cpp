@@ -3,6 +3,11 @@
 #include "Runtime/Application/ApplicationPaths.h"
 #include "Foundation/Utility/String/ConvertString.h"
 #include <Windows.h>
+#include <shellapi.h>
+#include <shlwapi.h>
+#include <objbase.h>
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "shlwapi.lib")
 #include <chrono>
 #include <cstdlib>
 #include <cwctype>
@@ -12,6 +17,36 @@
 namespace NexusEngine {
 namespace {
 Error Failed(std::string message) { return Error(ErrorCategory::Framework,206,std::move(message)); }
+
+std::filesystem::path CodeExecutable() {
+    wchar_t resolved[32768]{};
+    // ゲームの作業ディレクトリを実行ファイルの検索に使わず、VS Codeの標準配置を検査する。
+    for(const auto* variable : {L"LOCALAPPDATA", L"ProgramFiles"}) {
+        const auto length = GetEnvironmentVariableW(variable, resolved, static_cast<DWORD>(std::size(resolved)));
+        if(!length || length >= std::size(resolved)) {
+            continue;
+        }
+        auto directory = std::filesystem::path(resolved);
+        if(std::wstring_view(variable) == L"LOCALAPPDATA") {
+            directory /= "Programs";
+        }
+        const auto executable = directory / "Microsoft VS Code/Code.exe";
+        std::error_code error;
+        if(std::filesystem::is_regular_file(executable, error)) {
+            return executable;
+        }
+    }
+    return {};
+}
+
+std::filesystem::path CSharpWorkspace(const ProjectContext& project) {
+    const auto workspace = ResolveProjectPath(project.Root(), "Nexus.CSharp.code-workspace");
+    std::error_code error;
+    if(workspace && std::filesystem::is_regular_file(*workspace, error)) {
+        return *workspace;
+    }
+    return {};
+}
 }
 ////////////////////////////
 // GameのSolutionを解決する
@@ -90,10 +125,105 @@ Result<std::filesystem::path> SourceCodeEditor::VisualStudio(const ProjectContex
 // 選択GameのSolutionをIDEへ渡す
 ////////////////////////////
 Result<Process> SourceCodeEditor::Open(const ProjectContext& project, const std::filesystem::path& executable) {
+    if(executable.empty()) {
+        const auto workspace = CSharpWorkspace(project);
+        const auto code = workspace.empty() ? std::filesystem::path{} : CodeExecutable();
+        if(!code.empty()) {
+            return Process::Start(code, {L"--reuse-window", workspace.wstring()}, project.Root());
+        }
+    }
     auto solution = Solution(project); if(!solution) return std::unexpected(solution.error());
     auto ide = executable.empty() ? VisualStudio(project) : Result<std::filesystem::path>{executable};
     if(!ide) return std::unexpected(ide.error());
     // shellの文字列組立を避け、空白や日本語を含むSolutionも一つのargvとして渡す。
     return Process::Start(*ide,{solution->wstring()},project.Root());
+}
+Result<void> SourceCodeEditor::OpenFile(const std::filesystem::path& file, const ProjectContext* project) {
+    std::error_code error;
+    const auto resolved = std::filesystem::canonical(file, error);
+    if(error || !std::filesystem::is_regular_file(resolved, error) || error)
+        return std::unexpected(Failed("The source file no longer exists."));
+    auto extension = resolved.extension().wstring();
+    for(auto& value : extension) value = static_cast<wchar_t>(std::towlower(value));
+    if(extension != L".cs" && extension != L".cpp" && extension != L".cc" && extension != L".cxx" &&
+       extension != L".h" && extension != L".hpp" && extension != L".hxx")
+        return std::unexpected(Failed("Select a C# or C++ source file."));
+    if(extension == L".cs" && project) {
+        auto script = ResolveProjectPath(project->Root(), resolved);
+        if(!script) {
+            return std::unexpected(script.error());
+        }
+        const auto workspace = CSharpWorkspace(*project);
+        const auto code = workspace.empty() ? std::filesystem::path{} : CodeExecutable();
+        if(!code.empty()) {
+            auto process = Process::Start(code, {L"--reuse-window", workspace.wstring(), script->wstring()}, project->Root());
+            if(!process) {
+                return std::unexpected(process.error());
+            }
+            return {};
+        }
+        // 関連付け先がIDEなら、関連付けの単一ファイル起動をProject付きの引数に置き換える。
+        wchar_t associated[32768]{};
+        DWORD size = static_cast<DWORD>(std::size(associated));
+        if(SUCCEEDED(AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, L".cs", L"open", associated, &size))) {
+            const std::filesystem::path ide(associated);
+            auto name = ide.filename().wstring();
+            for(auto& value : name) {
+                value = static_cast<wchar_t>(std::towlower(value));
+            }
+            std::vector<std::wstring> arguments;
+            if(name == L"code.exe" || name == L"code - insiders.exe") {
+                arguments = {L"--reuse-window", (workspace.empty() ? project->Root() : workspace).wstring(), script->wstring()};
+            } else if(name == L"devenv.exe" || name == L"vslauncher.exe" || name == L"rider64.exe" || name == L"rider.exe") {
+                auto solution = Solution(*project);
+                if(!solution) {
+                    return std::unexpected(solution.error());
+                }
+                auto executable = ide;
+                if(name == L"vslauncher.exe") {
+                    auto visualStudio = VisualStudio(*project);
+                    if(!visualStudio) {
+                        return std::unexpected(visualStudio.error());
+                    }
+                    executable = *visualStudio;
+                }
+                arguments = {solution->wstring(), script->wstring()};
+                if(name == L"devenv.exe" || name == L"vslauncher.exe") {
+                    arguments.insert(arguments.begin() + 1, L"/Edit");
+                }
+                auto process = Process::Start(executable, arguments, project->Root());
+                if(!process) {
+                    return std::unexpected(process.error());
+                }
+                return {};
+            }
+            if(!arguments.empty()) {
+                auto process = Process::Start(ide, arguments, project->Root());
+                if(!process) {
+                    return std::unexpected(process.error());
+                }
+                return {};
+            }
+        }
+    }
+    // 引数列をshell文字列へ連結せず、Windowsのファイル関連付けを使用する。
+    SHELLEXECUTEINFOW open{};
+    open.cbSize = sizeof(open); open.fMask = SEE_MASK_FLAG_NO_UI;
+    open.lpVerb = L"open"; open.lpFile = resolved.c_str(); open.nShow = SW_SHOWNORMAL;
+    // COMベースの関連付けhandlerにも対応する。既に別apartmentなら既存の初期化を借用する。
+    const auto apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    const bool opened = ShellExecuteExW(&open) != FALSE;
+    const auto code = opened ? ERROR_SUCCESS : GetLastError();
+    if(SUCCEEDED(apartment)) CoUninitialize();
+    if(opened) return {};
+    if(code != ERROR_NO_ASSOCIATION)
+        return std::unexpected(Failed("Cannot open source file in its associated editor. Windows error " + std::to_string(code)));
+    // 関連付けのない開発環境でも編集できるよう、System directoryのEditorへ一つのargvで渡す。
+    wchar_t system[MAX_PATH]{};
+    const auto length = GetSystemDirectoryW(system, MAX_PATH);
+    if(!length || length >= MAX_PATH) return std::unexpected(Failed("Cannot locate the Windows text editor."));
+    auto process = Process::Start(std::filesystem::path(system) / "notepad.exe", {resolved.wstring()}, resolved.parent_path());
+    if(!process) return std::unexpected(process.error());
+    return {};
 }
 }

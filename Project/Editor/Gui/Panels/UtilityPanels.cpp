@@ -1,10 +1,21 @@
 #include "UtilityPanels.h"
+#include "Editor/Gui/Icons/EditorIcons.h"
+#include "Editor/Services/EditorCommandRegistry.h"
+#include "Editor/Services/SceneEditService.h"
+#include "Runtime/Scene/Components/NameComponent.h"
 #include "Editor/Gui/Widgets/AssetPropertyWidget.h"
 #include "Editor/Gui/Widgets/SearchBar.h"
 #include "Editor/Services/EditorCommandRegistry.h"
 #include "Editor/Services/LocalizationService.h"
 #include "Editor/Services/SelectionService.h"
+#include "Editor/Services/SourceFileActions.h"
+#include "Editor/Services/ContentDragPayload.h"
+#include "Editor/Services/ContentBrowserServices.h"
+#include "Editor/Services/SceneEditService.h"
+#include "Editor/Core/EditorSession.h"
+#include "Foundation/Logging/Logger.h"
 #include "Runtime/Scene/Components/CameraComponent.h"
+#include "Platform/FileSystem/AtomicFile.h"
 #include "ThirdParty/imgui/imgui.h"
 #include "ThirdParty/imgui/imgui_internal.h"
 #include <algorithm>
@@ -12,8 +23,22 @@
 #include <ctime>
 #include <iomanip>
 #include <sstream>
+#include <fstream>
+#include <iterator>
 
 namespace NexusEngine {
+    void EditorIconGuidePanel::Draw(const EditorContext& context) {
+        if(ImGui::Button(context.text.Label("help.reloadGuide", "ReloadGuide").c_str())) loaded_ = false;
+        if(!loaded_) {
+            std::ifstream input(file_, std::ios::binary);
+            contents_.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+            loaded_ = true;
+        }
+        ImGui::SameLine();
+        if(ImGui::Button(context.text.Label("copy", "CopyGuide").c_str())) ImGui::SetClipboardText(contents_.c_str());
+        ImGui::Separator();
+        ImGui::TextWrapped("%s", contents_.empty() ? context.text.Text("help.guideUnavailable").c_str() : contents_.c_str());
+    }
 	namespace {
 		ImVec4 LogColor(LogLevel level) {
 			switch(level) {
@@ -36,59 +61,163 @@ namespace NexusEngine {
 			return out.str();
 		}
 	} // namespace
-	void OutputLogPanel::Draw(const EditorContext& context) {
-		if(ImGui::Button(context.text.Label("clear", "clear").c_str())) buffer_->Clear();
-		ImGui::SameLine();
-		const bool copy = ImGui::Button(context.text.Label("copy", "copy").c_str());
-		ImGui::SameLine();
-		ImGui::Checkbox(context.text.Label("log.autoscroll", "auto").c_str(), &autoScroll_);
-		UI::SearchBar("OutputLogSearch", search_, context.text.Text("search").c_str());
-		static constexpr const char* keys[] = {"log.trace", "log.debug", "log.info", "log.success", "log.warning", "log.error", "log.critical"};
-		for(size_t i = 0; i < levels_.size(); ++i) {
-			if(i) ImGui::SameLine();
-			ImGui::Checkbox(context.text.Label(keys[i], keys[i]).c_str(), &levels_[i]);
-		}
-		// mutex下でコピーしたsnapshotだけを描く。UI処理中はログthreadを妨げない。
-		auto		snapshot  = buffer_->SnapshotIfChanged(logRevision_);
-		std::string filterKey = search_ + '\n' + std::string(context.text.Language());
-		for(bool enabled : levels_) filterKey += enabled ? '1' : '0';
-		if(snapshot || filterKey != filterKey_) {
-			if(snapshot) records_ = std::move(*snapshot);
-			filterKey_ = std::move(filterKey);
-			lines_.clear();
-			for(const auto& record : records_) {
-				const auto level = static_cast<size_t>(record.level);
-				if(level >= levels_.size() || !levels_[level]) continue;
-				auto line = LogLine(record, context.text);
-				// 1ログを1clip行にする。元messageの改行は行ごとに保持する。
-				size_t start = 0;
-				do {
-					auto end  = line.find('\n', start);
-					auto part = line.substr(start, end == line.npos ? line.npos : end - start);
-					if(search_.empty() || part.find(search_) != part.npos) lines_.push_back({std::move(part), record.level});
-					if(end == line.npos) break;
-					start = end + 1;
-				} while(start <= line.size());
-			}
-		}
-		std::string clipboard;
-		ImGui::BeginChild("records", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
-		bool			 atBottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 1;
-		ImGuiListClipper clipper;
-		clipper.Begin(static_cast<int>(lines_.size()));
-		while(clipper.Step())
-			for(int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
-				ImGui::PushStyleColor(ImGuiCol_Text, LogColor(lines_[row].level));
-				ImGui::TextUnformatted(lines_[row].text.c_str());
-				ImGui::PopStyleColor();
-			}
-		if(autoScroll_ && atBottom) ImGui::SetScrollHereY(1);
-		ImGui::EndChild();
-		if(copy) {
-			for(const auto& line : lines_) clipboard += line.text + '\n';
-			ImGui::SetClipboardText(clipboard.c_str());
-		}
-	}
+    namespace {
+        bool LogContains(std::string_view text, std::string_view query, bool matchCase) {
+            if(query.empty()) {
+                return true;
+            }
+            // ASCIIだけを折り畳む。UTF-8の日本語byteは変更せず、そのまま検索する。
+            const auto equal = [matchCase](unsigned char a, unsigned char b) {
+                if(!matchCase) {
+                    if(a >= 'A' && a <= 'Z') {
+                        a = static_cast<unsigned char>(a + ('a' - 'A'));
+                    }
+                    if(b >= 'A' && b <= 'Z') {
+                        b = static_cast<unsigned char>(b + ('a' - 'A'));
+                    }
+                }
+                return a == b;
+            };
+            return std::search(text.begin(), text.end(), query.begin(), query.end(), equal) != text.end();
+        }
+    }
+    void OutputLogPanel::Draw(const EditorContext& context) {
+        const auto label = [&](const char* key, const char* id) {
+            return context.text.Label(key, id);
+        };
+        if(ImGui::Button(label("clear", "clear").c_str())) {
+            buffer_->Clear();
+            selectedRecord_.clear();
+        }
+        ImGui::SameLine();
+        const bool copyFiltered = ImGui::Button(label("log.copyFiltered", "copyFiltered").c_str());
+        ImGui::SameLine();
+        const bool copyAll = ImGui::Button(label("log.copyAll", "copyAll").c_str());
+        ImGui::SameLine();
+        ImGui::BeginDisabled(selectedRecord_.empty());
+        const bool copySelected = ImGui::Button(label("log.copySelected", "copySelected").c_str());
+        ImGui::EndDisabled();
+        ImGui::Checkbox(label("log.autoscroll", "auto").c_str(), &autoScroll_);
+        ImGui::SameLine();
+        ImGui::Checkbox(label("log.matchCase", "matchCase").c_str(), &matchCase_);
+        ImGui::SameLine();
+        if(ImGui::SmallButton(label("log.clearSearch", "clearSearch").c_str())) {
+            search_.clear();
+        }
+        const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+        if(focused && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+            ImGui::SetKeyboardFocusHere();
+        }
+        UI::SearchBar("OutputLogSearch", search_, context.text.Text("log.searchHint").c_str());
+        static constexpr const char* keys[] = {"log.trace", "log.debug", "log.info", "log.success", "log.warning", "log.error", "log.critical"};
+        for(size_t index = 0; index < levels_.size(); ++index) {
+            if(index) {
+                ImGui::SameLine();
+            }
+            ImGui::Checkbox(label(keys[index], keys[index]).c_str(), &levels_[index]);
+        }
+        // mutexの外で検索・整形する。検索対象は本文・カテゴリ・発生元を含む一つのrecord全体。
+        auto snapshot = buffer_->SnapshotIfChanged(logRevision_);
+        std::string filterKey = search_ + '\n' + std::string(context.text.Language()) + (matchCase_ ? "1" : "0");
+        for(bool enabled : levels_) {
+            filterKey += enabled ? '1' : '0';
+        }
+        if(snapshot || filterKey != filterKey_) {
+            if(snapshot) {
+                records_ = std::move(*snapshot);
+            }
+            filterKey_ = std::move(filterKey);
+            lines_.clear();
+            displayRecords_.clear();
+            visibleRecords_ = 0;
+            for(const auto& record : records_) {
+                const auto level = static_cast<size_t>(record.level);
+                if(level >= levels_.size() || !levels_[level]) {
+                    continue;
+                }
+                const auto text = LogLine(record, context.text);
+                if(!LogContains(text, search_, matchCase_)) {
+                    continue;
+                }
+                ++visibleRecords_;
+                const size_t recordIndex = displayRecords_.size();
+                displayRecords_.push_back(text);
+                // 検索に一致した複数行ログは全文を残す。エラーの直前・直後の説明を失わない。
+                size_t start = 0;
+                do {
+                    const auto end = text.find('\n', start);
+                    lines_.push_back({text.substr(start, end == text.npos ? text.npos : end - start), record.level, recordIndex});
+                    if(end == text.npos) {
+                        break;
+                    }
+                    start = end + 1;
+                } while(start <= text.size());
+            }
+        }
+        ImGui::Text("%s: %zu / %zu", context.text.Text("log.matches").c_str(), visibleRecords_, records_.size());
+        const float detailHeight = selectedRecord_.empty() ? 0.f : std::min(ImGui::GetContentRegionAvail().y * .4f, ImGui::GetTextLineHeightWithSpacing() * 7);
+        ImGui::BeginChild("records", ImVec2(0, detailHeight > 0 ? -detailHeight : 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
+        const bool atBottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 1;
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(lines_.size()));
+        while(clipper.Step()) {
+            for(int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+                const auto& line = lines_[row];
+                const auto& record = displayRecords_[line.record];
+                ImGui::PushID(row);
+                ImGui::PushStyleColor(ImGuiCol_Text, LogColor(line.level));
+                const float width = std::max(ImGui::GetContentRegionAvail().x, ImGui::CalcTextSize(line.text.c_str()).x);
+                const auto origin = ImGui::GetCursorScreenPos();
+                if(ImGui::Selectable("##logRow", selectedRecord_ == record, ImGuiSelectableFlags_None, ImVec2(width, ImGui::GetTextLineHeight()))) {
+                    selectedRecord_ = record;
+                }
+                // 本文をlabelにしないことで、ログ内の##や同一文字列をImGui IDとして解釈させない。
+                ImGui::GetWindowDrawList()->AddText(origin, ImGui::GetColorU32(ImGuiCol_Text), line.text.c_str());
+                if(ImGui::BeginPopupContextItem("logCopyMenu")) {
+                    selectedRecord_ = record;
+                    if(ImGui::MenuItem(context.text.Text("log.copyLine").c_str())) {
+                        ImGui::SetClipboardText(line.text.c_str());
+                    }
+                    if(ImGui::MenuItem(context.text.Text("log.copySelected").c_str())) {
+                        ImGui::SetClipboardText(record.c_str());
+                    }
+                    ImGui::EndPopup();
+                }
+                ImGui::PopStyleColor();
+                ImGui::PopID();
+            }
+        }
+        if(lines_.empty()) {
+            ImGui::TextDisabled("%s", context.text.Text("log.noMatches").c_str());
+        }
+        if(autoScroll_ && atBottom) {
+            ImGui::SetScrollHereY(1);
+        }
+        ImGui::EndChild();
+        if(!selectedRecord_.empty() && detailHeight > 0) {
+            // ReadOnly InputTextで本文の部分選択と通常のCtrl+Cも使えるようにする。
+            std::vector<char> text(selectedRecord_.begin(), selectedRecord_.end());
+            text.push_back(0);
+            ImGui::InputTextMultiline("##selectedLogText", text.data(), text.size(), ImVec2(-1, detailHeight - ImGui::GetStyle().ItemSpacing.y),
+                ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_NoUndoRedo);
+        }
+        const bool shortcut = focused && !ImGui::GetIO().WantTextInput && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C, false);
+        if(copySelected || (shortcut && !selectedRecord_.empty())) {
+            ImGui::SetClipboardText(selectedRecord_.c_str());
+        } else if(copyFiltered || copyAll || shortcut) {
+            std::string text;
+            if(copyAll) {
+                for(const auto& record : records_) {
+                    text += LogLine(record, context.text) + '\n';
+                }
+            } else {
+                for(const auto& line : lines_) {
+                    text += line.text + '\n';
+                }
+            }
+            ImGui::SetClipboardText(text.c_str());
+        }
+    }
 	void TerminalPanel::UpdateSuggestions(std::string_view input) {
 		if(input != suggestionPrefix_) {
 			suggestionPrefix_	= input;
@@ -206,72 +335,6 @@ namespace NexusEngine {
 		}
 		ImGui::TextUnformatted(context.text.Text("console.help").c_str());
 	}
-	void ContentBrowserPanel::Draw(const EditorContext& context) {
-		if(ImGui::Button(context.text.Label("asset.up", "up").c_str())) assets_.Navigate(assets_.Current().parent_path());
-		ImGui::SameLine();
-		if(ImGui::Button(context.text.Label("asset.refresh", "refresh").c_str())) assets_.Refresh();
-		ImGui::SameLine();
-		ImGui::TextUnformatted(AssetCatalog::Utf8(assets_.Current()).c_str());
-		UI::SearchBar("ContentBrowserSearch", search_, context.text.Text("search").c_str());
-		if(!ImGui::BeginTable("browser", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) return;
-		ImGui::TableSetupColumn("folders", ImGuiTableColumnFlags_WidthFixed, 180);
-		ImGui::TableSetupColumn("assets", ImGuiTableColumnFlags_WidthStretch);
-		ImGui::TableNextRow();
-		ImGui::TableNextColumn();
-		std::optional<std::filesystem::path>					  navigate;
-		std::function<void(const std::filesystem::path&, size_t)> tree = [&](const auto& path, size_t depth) {
-			auto id = AssetCatalog::Utf8(path);
-			ImGui::PushID(id.c_str());
-			bool open = ImGui::TreeNodeEx("folder", ImGuiTreeNodeFlags_OpenOnArrow, "%s", AssetCatalog::Utf8(path.filename()).c_str());
-			if(ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) navigate = path;
-			if(open) {
-				if(depth < 12) {
-					auto entries = assets_.Snapshot(path);
-					for(const auto& entry : *entries)
-						if(entry.directory) tree(entry.path, depth + 1);
-				}
-				ImGui::TreePop();
-			}
-			ImGui::PopID();
-		};
-		tree(assets_.Root(), 0);
-		ImGui::TableNextColumn();
-		ImGui::BeginChild("asset-list", {0, 0});
-		auto				entries = assets_.Snapshot(assets_.Current());
-		std::vector<size_t> matching;
-		for(size_t i = 0; i < entries->size(); ++i)
-			if(search_.empty() || (*entries)[i].name.find(search_) != std::string::npos) matching.push_back(i);
-		ImGuiListClipper assetClipper;
-		assetClipper.Begin(static_cast<int>(matching.size()));
-		while(assetClipper.Step())
-			for(int row = assetClipper.DisplayStart; row < assetClipper.DisplayEnd; ++row) {
-				const auto& entry = (*entries)[matching[row]];
-				auto		path  = AssetCatalog::Utf8(entry.path);
-				ImGui::PushID(path.c_str());
-				auto label = entry.name + "  [" + context.text.Text(entry.typeKey) + ']';
-				if(ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) && ImGui::IsMouseDoubleClicked(0)) {
-					if(entry.directory)
-						navigate = entry.path;
-					else if(open_)
-						open_(entry.path);
-				}
-				if(!entry.directory && ImGui::BeginDragDropSource()) {
-					// OS handleやResource pointerでなくUTF-8 pathをコピーする拡張用payload。
-					ImGui::SetDragDropPayload("NEXUS_ASSET_PATH", path.c_str(), path.size() + 1);
-					ImGui::TextUnformatted(entry.name.c_str());
-					ImGui::EndDragDropSource();
-				}
-				if(context.assets && !entry.directory && (entry.typeKey == "asset.model" || entry.typeKey == "asset.texture") && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-					ImGui::BeginTooltip();
-					context.assets->DrawPreview(path, entry.typeKey == "asset.texture", -1, 160);
-					ImGui::EndTooltip();
-				}
-				ImGui::PopID();
-			}
-		ImGui::EndChild();
-		ImGui::EndTable();
-		if(navigate) assets_.Navigate(*navigate);
-	}
 	void PreferencesPanel::Draw(const EditorContext& context) {
 		bool changed = false;
 		if(!ImGui::BeginTable("PreferencesLayout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) return;
@@ -321,10 +384,135 @@ namespace NexusEngine {
 		ImGui::EndTable();
 		if(changed) changed_();
 	}
+    bool ViewportPanel::DrawContextMenu(const EditorContext& context) {
+        if (const auto point = tools_.TakeContextClick()) {
+            const auto target = tools_.HitTest((*point)[0], (*point)[1]);
+            if (target.IsValid()) {
+                context.properties.Commit();
+                if (!context.selection.Contains(target)) {
+                    context.selection.Select(target);
+                }
+                if (context.browser) {
+                    context.browser->ClearSelection();
+                }
+            }
+            ImGui::OpenPopup("ViewportActions");
+        }
+        std::string pendingCommand, pendingTool;
+        bool openBrowser = false;
+        std::optional<std::pair<std::string, PropertyValue>> reset;
+        if (ImGui::BeginPopup("ViewportActions")) {
+            const auto command = [&](const char* icon, const char* label, const char* id) {
+                if (UI::IconMenuItem(icon, context.text.Label(label, id).c_str(), false,
+                                     context.commands.CanExecute(id), context.commands.Shortcut(id))) {
+                    pendingCommand = id;
+                }
+            };
+            const bool selected = !context.selection.All().empty();
+            const bool editable = context.commands.CanExecute("edit.delete");
+            command("viewport.cameraTools", "viewport.focus", "viewport.focus");
+            command("details.Object", "outliner.details", "focus.details");
+            ImGui::Separator();
+            if (ImGui::BeginMenu(context.text.Text("viewport.toolsMenu").c_str(), !context.session.IsPlaying())) {
+                // Tool Shelfと同じRegistryから生成し、Plugin追加のToolもここへ反映する。
+                const auto& commands = tools_.ToolRegistry().Commands();
+                for (const auto& tool : tools_.ToolRegistry().Tools()) {
+                    if (UI::IconMenuItem(tool.iconKey, context.text.Label(tool.labelKey, tool.id).c_str(),
+                                         commands.IsChecked(tool.id), commands.CanExecute(tool.id), commands.Shortcut(tool.id))) {
+                        pendingTool = tool.id;
+                    }
+                }
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu(context.text.Text("edit.create").c_str(), !context.session.IsPlaying())) {
+                for (const auto* id : {"scene.entity", "scene.model", "scene.camera", "scene.light", "scene.sky"}) {
+                    command(id, std::string_view(id) == "scene.entity" ? "edit.create" : id, id);
+                }
+                ImGui::EndMenu();
+            }
+            if (UI::IconMenuItem("add", context.text.Text("edit.addComponent").c_str(), false, editable)) {
+                openBrowser = true;
+            }
+            if (ImGui::BeginMenu(context.text.Text("viewport.resetLocal").c_str(), editable)) {
+                if (UI::IconMenuItem("viewport.translate", context.text.Text("viewport.resetPosition").c_str())) {
+                    reset = std::pair<std::string, PropertyValue>{"translation", std::array<float, 3>{0, 0, 0}};
+                }
+                if (UI::IconMenuItem("viewport.rotate", context.text.Text("viewport.resetRotation").c_str())) {
+                    reset = std::pair<std::string, PropertyValue>{"rotation", std::array<float, 4>{0, 0, 0, 1}};
+                }
+                if (UI::IconMenuItem("viewport.scale", context.text.Text("viewport.resetScale").c_str())) {
+                    reset = std::pair<std::string, PropertyValue>{"scale", std::array<float, 3>{1, 1, 1}};
+                }
+                ImGui::EndMenu();
+            }
+            ImGui::Separator();
+            if (UI::IconMenuItem("view_list", context.text.Text("viewport.selectAll").c_str(), false, !context.session.IsPlaying())) {
+                context.properties.Commit();
+                std::vector<PersistentId> ids;
+                if (auto* level = context.session.GetLevel(); level && level->GetScene()) {
+                    level->GetScene()->ForEach<PersistentIdComponent>([&](Entity, const auto& id) {
+                        ids.push_back(id.value);
+                    });
+                }
+                context.selection.Replace(ids);
+            }
+            if (UI::IconMenuItem("viewport.select", context.text.Text("outliner.clearSelection").c_str(), false, selected)) {
+                context.properties.Commit();
+                context.selection.Clear();
+            }
+            if (UI::IconMenuItem("copy", context.text.Text("outliner.copyName").c_str(), false, selected)) {
+                std::string names;
+                if (auto* level = context.session.GetLevel()) {
+                    for (const auto id : context.selection.All()) {
+                        if (const auto* name = level->FindEntity(id).GetComponent<NameComponent>()) {
+                            if (!names.empty()) {
+                                names += '\n';
+                            }
+                            names += name->name;
+                        }
+                    }
+                }
+                ImGui::SetClipboardText(names.c_str());
+            }
+            ImGui::Separator();
+            command("edit.undo", "edit.undo", "edit.undo");
+            command("edit.redo", "edit.redo", "edit.redo");
+            command("delete", "edit.delete", "edit.delete");
+            ImGui::EndPopup();
+        }
+        // Sceneを交換する操作はPopupのscopeを閉じた後に実行する。
+        if (openBrowser) {
+            componentBrowser_.Open(context);
+        }
+        if (componentBrowser_.Draw(context)) {
+            return true;
+        }
+        if (!pendingCommand.empty()) {
+            context.commands.Execute(pendingCommand);
+            return true;
+        }
+        if (!pendingTool.empty()) {
+            tools_.ToolRegistry().Commands().Execute(pendingTool);
+        }
+        if (reset) {
+            std::vector<PropertyHandle> handles;
+            for (const auto id : context.selection.All()) {
+                handles.push_back({id, "Transform", reset->first});
+            }
+            context.properties.Commit();
+            if (context.properties.Preview(handles, reset->second)) {
+                context.properties.Commit();
+            } else {
+                context.properties.Cancel();
+                NEXUS_LOG_WARNING("Viewport", context.text.Text("edit.rejected"));
+            }
+        }
+        return false;
+    }
 	void ViewportPanel::Draw(const EditorContext& context) {
 		static constexpr const char* states[] = {"runtime.disconnected", "runtime.starting", "runtime.connected", "runtime.running", "runtime.paused", "runtime.stopping", "runtime.error"};
 		auto						 state	  = static_cast<size_t>(session_.State());
-		// 操作ボタンは共通ツールバーで描画する。Panelは映像とオーバーレイに領域を使う。
+		// ローカルViewportの操作は画像上のオプションから行う。
 		if(!session_.IsLocalPreview()) {
 			ImGui::TextUnformatted(context.text.Text(states[state < 7 ? state : 6]).c_str());
 		}
@@ -337,11 +525,72 @@ namespace NexusEngine {
 		if(auto image = session_.Image(); image && image->IsValid()) {
 			const auto origin = ImGui::GetCursorScreenPos();
 			ImGui::Image(static_cast<ImTextureID>(image->nativeId), size);
+                        if (session_.IsLocalPreview() && !context.session.IsPlaying() && ImGui::BeginDragDropTarget()) {
+                            const ImGuiPayload *payload = ImGui::AcceptDragDropPayload("NEXUS_CONTENT_ITEMS");
+                            const bool multi = payload != nullptr;
+                            if (!payload) {
+                                payload = ImGui::AcceptDragDropPayload("NEXUS_ASSET_PATH");
+                            }
+                            if (payload && context.content) {
+                                const auto files = multi ? ContentDragPayload::Decode(
+                                                               payload->Data, static_cast<size_t>(payload->DataSize))
+                                                         : ContentDragPayload::Legacy(
+                                                               payload->Data, static_cast<size_t>(payload->DataSize));
+                                std::vector<std::pair<std::string, std::string>> models;
+                                bool valid = files.has_value();
+                                if (files) {
+                                    for (const auto &file : *files) {
+                                        const auto checked = ResolveFileWithinRoot(
+                                            context.content->Root(),
+                                            AssetCatalog::Utf8(file.lexically_relative(context.content->Root())));
+                                        std::error_code error;
+                                        if (!checked || !std::filesystem::is_regular_file(*checked, error) ||
+                                            context.content->Types().Classify(file, false).preview !=
+                                                ContentPreview::Model) {
+                                            valid = false;
+                                            break;
+                                        }
+                                        const auto reference = context.content->StableReference(*checked);
+                                        if (!reference) {
+                                            valid = false;
+                                            break;
+                                        }
+                                        models.emplace_back(AssetCatalog::Utf8(file.stem()), *reference);
+                                    }
+                                }
+                                if (valid && context.sceneEdits.CreateModels(models)) {
+                                    if (context.browser) {
+                                        context.browser->ClearSelection();
+                                    }
+                                } else {
+                                    NEXUS_LOG_WARNING("ContentBrowser",
+                                                      "Drop project model files into the viewport. Import "
+                                                      "Engine/Plugin content into the project first.");
+                                }
+                            }
+                            ImGui::EndDragDropTarget();
+                        }
+            const auto mainOrigin=ImGui::GetMainViewport()->Pos;
+            session_.SetGameInputRegion(origin.x-mainOrigin.x,origin.y-mainOrigin.y,size.x,size.y);
+			session_.SetGameInputFocus(session_.IsLocalPreview() && ImGui::IsWindowFocused() &&
+                !ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId));
 			if(session_.IsLocalPreview()) {
+				const auto imageItem = ImGui::GetCurrentContext()->LastItemData;
 				const auto	 imageEnd = ImGui::GetCursorScreenPos();
 				const float	 padding  = ImGui::GetStyle().WindowPadding.x;
 				const float	 line	  = ImGui::GetTextLineHeightWithSpacing();
 				const float	 header	  = ImGui::GetFrameHeightWithSpacing();
+                const auto chromeStyle = UI::CurrentEditorTheme().viewportTools;
+                const float chromeScale = ImGui::GetFontSize()/18, margin = chromeStyle.margin*chromeScale;
+                ImGui::BeginDisabled(context.session.IsPlaying());
+                const auto shelf = toolShelf_.Draw({origin.x+margin,origin.y+margin},
+                    {std::max(1.f,size.x-margin*2),std::max(1.f,size.y-margin*2)},context.text,tools_.ToolRegistry());
+                // 表示設定はPlay中も操作可能。編集Tool shelfだけを無効にする。
+                ImGui::EndDisabled();
+                const float headerWidth = std::max(1.f,std::min(size.x-shelf.size.x-margin*3,
+                    ViewportHeader::Width()));
+                const auto viewportHeader = ViewportHeader::Draw({origin.x+size.x-margin-headerWidth,origin.y+margin},
+                    {headerWidth,std::max(1.f,size.y*.35f)},context.text,[&] { tools_.DrawHeader(context.text); });
 				const float	 requestedWidths[]{220, 320, 480};
 				float		 previewWidth = std::min(requestedWidths[tools_.PreviewSize()] * ImGui::GetFontSize() / 16,
 													 std::min(size.x * .48f, (size.y - header - padding * 4) * 16 / 9));
@@ -369,17 +618,28 @@ namespace NexusEngine {
 					std::stable_sort(messages.begin(), messages.end(), [](const auto& a, const auto& b) { return a.error > b.error; });
 				}
 				const size_t shown			 = std::min<size_t>(4, messages.size());
-				const float	 diagnosticWidth = std::min(size.x - padding * 2, ImGui::GetFontSize() * 38);
-				const ImVec2 diagnosticOrigin{origin.x + padding, origin.y + padding};
+				const float	 diagnosticWidth = std::min(size.x - shelf.size.x - margin - padding * 2, ImGui::GetFontSize() * 38);
+				const ImVec2 diagnosticOrigin{shelf.position.x + shelf.size.x + padding, viewportHeader.position.y + viewportHeader.size.y + padding};
 				const ImVec2 diagnosticSize{diagnosticWidth, line * static_cast<float>(shown) + header + padding * 2};
-				const bool	 showMessages = shown && diagnosticWidth >= 120 && diagnosticSize.y < size.y * .5f;
+				const bool	 showMessages = shown && diagnosticWidth >= 120 && diagnosticSize.y < size.y * .5f &&
+                    diagnosticOrigin.y + diagnosticSize.y <= origin.y + size.y - padding;
 				const auto	 mouse		  = ImGui::GetMousePos();
 				const auto	 inside		  = [&](ImVec2 p, ImVec2 extent) {
 					return mouse.x >= p.x && mouse.y >= p.y && mouse.x < p.x + extent.x && mouse.y < p.y + extent.y;
 				};
 				// 子パネルを描く前に画像のhoverを使い、オーバーレイから背後への入力を遮断する。
+                const bool inputBlocked = shelf.Contains(mouse) || viewportHeader.Contains(mouse) ||
+                    (showPreview && inside(previewOrigin, previewSize)) || (showMessages && inside(diagnosticOrigin, diagnosticSize));
+                session_.SetGameInputFocus(ImGui::IsWindowFocused() && !inputBlocked &&
+                    !ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId));
+                // 小さな子Windowだけが入力を受ける。画像のItemを戻して、残りの領域は従来のPickingへ渡す。
+                ImGui::GetCurrentContext()->LastItemData = imageItem;
 				tools_.DrawOverlay(origin.x, origin.y, size.x, size.y,
-								   (showPreview && inside(previewOrigin, previewSize)) || (showMessages && inside(diagnosticOrigin, diagnosticSize)));
+                                   inputBlocked);
+                if (DrawContextMenu(context)) {
+                    ImGui::SetCursorScreenPos(imageEnd);
+                    return;
+                }
 				ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(.035f, .045f, .06f, .94f));
 				ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6);
 				const auto flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings;

@@ -1,4 +1,5 @@
 #pragma once
+#include "Graphics/Model/ModelAnimation.h"
 
 // c++
 #include <array>
@@ -9,6 +10,7 @@
 
 // engine
 #include "Foundation/Math/Matrix4x4.h"
+#include "Foundation/Math/DebugDrawLine.h"
 #include "Graphics/Shadow/ShadowTypes.h"
 #include "Graphics/Material/MaterialOverride.h"
 #include "Graphics/Model/PrimitiveShape.h"
@@ -62,10 +64,22 @@ namespace NexusEngine {
         bool selected = false; //< 上位層が指定するシルエット強調
         std::string meshAsset, baseColorTexture; //< 永続Asset参照。Hostが描画前に解決する
         uint32_t nodeBegin = 0, nodeEnd = UINT32_MAX; //< 解決済みモデルのNode範囲
+        std::array<float, 4> uvTransform {1, 1, 0, 0}; //< xy:倍率、zw:オフセット
         MaterialOverride material; //< 描画Instanceの材質値
         uint32_t materialBegin = 0; //< Source Slotから統合Slotへのoffset
         PrimitiveShape shape = PrimitiveShape::Asset;
-        struct AnimationSample { uint32_t index = 0; float time = 0; bool loop = true; };
+        struct AnimationSample {
+            uint32_t index = 0;
+            float time = 0;
+            bool loop = true;
+            uint32_t blendIndex = 0;
+            float blendTime = 0;
+            bool blendLoop = true;
+            float blendWeight = 0;
+            std::string asset;
+            std::string blendAsset;
+            std::vector<AnimationPoseSample> layers;
+        };
         std::optional<AnimationSample> animation;
 	};
 
@@ -75,9 +89,24 @@ namespace NexusEngine {
 	 * - Scene、Entity、Component Storageの型とLifetimeには依存しない
 	 *---------------------------------------------------------------------------------------*/
 	struct RenderScene {
+        std::vector<DebugDrawLine> debugLines; //< 所有Sceneから抽出した診断値。Sceneを借用しない
         std::vector<ScreenEffect> screenEffects;
         GridSettings grid;
         std::optional<float> skyIntensity; //< Present only when an enabled SkyRenderer component was extracted.
+        AtmosphereSettings atmosphere;
+        std::optional<SkyLightSettings> skyLight;
+        [[nodiscard]] EnvironmentLightingData GetEnvironmentLighting() const {
+            auto settings = environment;
+            if(skyLight) {
+                settings.enabled = skyLight->enabled;
+                settings.intensity = skyLight->intensity;
+                if(skyLight->useAtmosphere) {
+                    settings.atmosphere = atmosphere;
+                    if(!atmosphere.enabled) settings.enabled = false;
+                }
+            }
+            return settings;
+        }
 		DirectionalLightData directionalLight; //< API非依存Lightingと影の共通入力
 		std::array<float, 3> ambientIrradiance {0.03f, 0.03f, 0.03f};
 		float fallbackEnvironmentIntensity = .05f; //< Editor・Runtime共通。GI未選択時の未遮蔽環境光倍率

@@ -1,24 +1,57 @@
 #include "AssetPropertyWidget.h"
+#include "Editor/Services/ContentDragPayload.h"
 #include "SearchBar.h"
+#include "Editor/Gui/Icons/EditorIcons.h"
 #include "Graphics/Model/ModelAssetReference.h"
 #include <cstring>
 #include <algorithm>
 
 namespace NexusEngine {
-void AssetPropertyWidget::Configure(std::filesystem::path root, Validate validate, Model model, Preview preview) {
+void AssetPropertyWidget::Configure(std::filesystem::path root, Validate validate, Model model, Preview preview,
+                                    std::function<void()> refresh) {
     catalog_ = std::make_unique<AssetCatalog>(std::move(root));
-    validate_ = std::move(validate); model_ = std::move(model); preview_ = std::move(preview);
+    validate_ = std::move(validate);
+    model_ = std::move(model);
+    preview_ = std::move(preview);
+    refreshPreviews_ = std::move(refresh);
 }
-void AssetPropertyWidget::DrawPreview(const std::string& path, bool texture, int node, float size) {
-    if(!preview_) return;
+void AssetPropertyWidget::ConfigureExternalRefresh(std::function<void()> refresh) {
+    externalRefresh_ = std::move(refresh);
+}
+void AssetPropertyWidget::RefreshPreviews(bool reloadAssets) {
+    if (!reloadAssets && externalRefresh_) {
+        externalRefresh_();
+        if (catalog_) {
+            catalog_->Refresh();
+        }
+        return;
+    }
+    if (refreshPreviews_) {
+        refreshPreviews_();
+    }
+    if (catalog_) {
+        catalog_->Refresh();
+    }
+}
+ImTextureRef AssetPropertyWidget::PreviewImage(const std::string &path, bool texture, int node) {
+    return preview_ ? preview_(path, texture, node) : ImTextureRef{};
+}
+void AssetPropertyWidget::DrawPreview(const std::string &path, bool texture, int node, float size) {
+    if (!preview_)
+        return;
     auto image = preview_(path, texture, node);
-    if(image._TexData || image._TexID != ImTextureID_Invalid) ImGui::Image(image, {size, size});
+    if (image._TexData || image._TexID != ImTextureID_Invalid)
+        ImGui::Image(image, {size, size});
 }
-UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions& options, PropertyValue& value,
-    const PropertyDescriptor& property, const LocalizationService& text, const std::string& mesh, int node) {
-    if(!catalog_) { ImGui::TextDisabled("%s", text.Text("asset.unavailable").c_str()); return {}; }
+UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, PropertyValue &value,
+                                         const PropertyDescriptor &property, const LocalizationService &text,
+                                         const std::string &mesh, int node) {
+    if (!catalog_) {
+        ImGui::TextDisabled("%s", text.Text("asset.unavailable").c_str());
+        return {};
+    }
     bool changed = false;
-    ImGui::TextUnformatted(std::string(options.label).c_str());
+    ImGui::TextWrapped("%s", std::string(options.label).c_str());
     if(property.kind == PropertyKind::MeshNode) {
         auto* number = std::get_if<int>(&value);
         const auto* asset = model_ ? model_(mesh) : nullptr;
@@ -44,7 +77,7 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions& options, Propert
         };
         const auto label = path->empty() ? text.Text(texture ? "asset.default" : "asset.none") :
             (!texture && *path == kStartupModelAssetReference ? text.Text("asset.startup") : *path);
-        ImGui::Button((label + "###asset").c_str(), {std::max(60.0f, ImGui::GetContentRegionAvail().x - 40), 0});
+        const auto acceptDrop = [&] {
         if(ImGui::BeginDragDropTarget()) {
             if(const auto* payload = ImGui::AcceptDragDropPayload("NEXUS_ASSET_PATH")) {
                 // Payload長を検証し、外部の任意byte列をC文字列として読まない。
@@ -54,21 +87,65 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions& options, Propert
                         assign(std::filesystem::path(reinterpret_cast<const char8_t*>(bytes)));
                 }
             }
+            if (const auto *payload = ImGui::AcceptDragDropPayload("NEXUS_CONTENT_ITEMS")) {
+                const auto files = ContentDragPayload::Decode(payload->Data, static_cast<size_t>(payload->DataSize));
+                if (files && files->size() == 1) {
+                    assign(files->front());
+                } else {
+                    error_ = "Choose exactly one asset for this property.";
+                }
+            }
             ImGui::EndDragDropTarget();
         }
+        };
+        // 大きなpreviewを毎Propertyの下へ積まず、割当欄と並ぶ小さなAsset cardにする。
+        ImGui::BeginGroup();
+        const float thumbnail = ImGui::GetFrameHeight() * 1.8f;
+        const auto image = path->empty() ? ImTextureRef{} : PreviewImage(*path, texture, texture ? -1 : node);
+        if (image._TexData || image._TexID != ImTextureID_Invalid) {
+            ImGui::Image(image, {thumbnail, thumbnail});
+        } else {
+            UI::EditorIcon(texture ? "asset_texture" : "asset_model", thumbnail);
+        }
+        acceptDrop();
+        if (!path->empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+            ImGui::BeginTooltip();
+            DrawPreview(*path, texture, texture ? -1 : node, thumbnail * 3);
+            ImGui::TextUnformatted(label.c_str());
+            ImGui::EndTooltip();
+        }
+        ImGui::SameLine();
+        ImGui::BeginGroup();
+        ImGui::Button((label + "###asset").c_str(),
+                      {std::max(1.f, ImGui::GetContentRegionAvail().x - ImGui::GetFontSize() - ImGui::GetStyle().FramePadding.x * 2 - ImGui::GetStyle().ItemInnerSpacing.x), 0});
+        acceptDrop();
         if(ImGui::IsItemClicked()) ImGui::OpenPopup("asset-picker");
-        ImGui::SameLine(); if(ImGui::SmallButton("X")) { changed = !path->empty(); path->clear(); error_.clear(); }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+            ImGui::SetTooltip("%s", label.c_str());
+        }
+        ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+        if (UI::IconButton("delete", text.Label("property.reference.clear", "ClearAsset").c_str(), !path->empty())) {
+            changed = !path->empty();
+            path->clear();
+            error_.clear();
+        }
         if(ImGui::BeginPopup("asset-picker")) {
             ImGui::TextUnformatted(text.Text(texture ? "asset.chooseTexture" : "asset.chooseMesh").c_str());
             if(ImGui::Button(text.Text("asset.up").c_str())) catalog_->Navigate(catalog_->Current().parent_path());
             ImGui::SameLine(); ImGui::TextUnformatted(AssetCatalog::Utf8(catalog_->Current().filename()).c_str());
             UI::SearchBar("filter", search_, text.Text("search").c_str());
+            ImGui::SameLine();
+            if(UI::IconButton("refresh", text.Label("asset.refresh", "AssetPickerRefresh").c_str())) {
+                RefreshPreviews();
+            }
             ImGui::BeginChild("choices", {350, 280});
             std::optional<std::filesystem::path> navigate;
             for(const auto& entry : *catalog_->Snapshot(catalog_->Current())) {
                 if(!entry.directory && entry.typeKey != (texture ? "asset.texture" : "asset.model")) continue;
                 if(!search_.empty() && entry.name.find(search_) == std::string::npos) continue;
-                if(ImGui::Selectable((entry.directory ? "[+] " + entry.name : entry.name).c_str())) {
+                UI::EditorIcon(entry.directory ? "folder" : texture ? "asset_texture" : "asset_model");
+                ImGui::SameLine();
+                if(ImGui::Selectable(entry.name.c_str())) {
                     if(entry.directory) navigate = entry.path;
                     else { assign(entry.path); if(error_.empty()) ImGui::CloseCurrentPopup(); }
                 }
@@ -76,7 +153,11 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions& options, Propert
             if(navigate) catalog_->Navigate(*navigate);
             ImGui::EndChild(); ImGui::EndPopup();
         }
-        if(!path->empty()) DrawPreview(*path, texture, texture ? -1 : node);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", text.Text("property.asset.help").c_str());
+        ImGui::PopStyleColor();
+        ImGui::EndGroup();
+        ImGui::EndGroup();
     }
     if(!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
     return changed ? UI::ItemResult{UI::ItemStatus::Activated | UI::ItemStatus::Edited | UI::ItemStatus::EditCompleted} : UI::ItemResult{};

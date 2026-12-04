@@ -15,13 +15,17 @@
 | 配布テスト | `Project/Tests/LauncherDistribution` |
 | ビルド・ZIP作成 | `Project/Tools/Project/Build-Distribution.ps1`、`New-EngineRelease.ps1` |
 | MSBuild入口 | `Project/Build/NexusDistribution.proj`：ReleaseのCLIをビルドしてセットアップを生成 |
-| C++ランチャー | `Project/Build/NexusLauncher.vcxproj`：ソース開発・エンジン移行用、SDKにも引き続き同梱 |
+| Launcher | C# / WPF版。SDKとは別に配布 |
 
 `Project/Tools/Project`は既存CLIと補助スクリプトの配置として正しく、独立アプリとテストのみを責務ごとの場所へ移しました。既存のC++ランチャーのビルド・ショートカット・SDK発行経路は保持します。独立版は`NexusProjectTool.exe`を同梱して既存の作成・登録・ビルド・起動・inventory検証へ委譲し、同じユーザーのRegistryを共有します。EditorやEngineを先にインストールする必要はありませんが、生成したC++プロジェクトのビルドにはVisual StudioのC++ツールが必要です。
 
 前回の`Project/Tools/Project/Artifacts/Distribution-001`と旧ディレクトリ内の`bin/obj`は保存しています。これらは新しいソースや成果物の入口ではありません。移行時の11ファイルのパス・SHA-256記録は`Generated/LauncherMigration/25495f0562914d8d9df19c0493e665ca/migration.json`です。
 
-UIは`Project/Tools/UI/ImGuiStyle.h`のEditorStylePaletteに合わせた黒・グレーとオレンジのアクセントを使用します。Unreal Project Browserを参考に左ナビゲーション、独立した新規作成画面、エンジン選択と詳細の分割を採用しています。WinForms側の色定義は`LauncherTheme.cs`です。
+UIは`Project/Tools/UI/ImGuiStyle.h`のEditorStylePaletteに合わせた黒・グレーとオレンジのアクセントを使用します。Unreal Project Browserを参考に左ナビゲーション、独立した新規作成画面、エンジン選択と詳細の分割を採用しています。ランチャーとセットアップは`LauncherTheme.xaml`を共有します。起動時はランチャーとインストール済みエンジンの安定版を比較し、更新候補がある場合に確認を表示します。旧版を指定するプロジェクトは、起動操作から移行の確認に進めます。
+
+プロジェクト画面はGodotのProject ManagerとUnreal Project Browserを参考に、名前・エンジン・ファイルの有無・保存場所を列で表示する一覧へ変更しました。名前・パス・バージョンの検索、並べ替え、選択したプロジェクトの詳細表示、ダブルクリック／Enterでの起動に対応します。保存場所の全文は下の詳細と行のツールチップで確認できます。
+
+「一覧から外す」は登録だけを解除します。「ごみ箱へ移動」は確認画面に表示するプロジェクトフォルダー全体を対象にし、移動後に登録を解除します。別プロジェクト・エンジンを含むフォルダー、登録エンジンやランチャーと重なる場所、主要なユーザーフォルダー、リンクを含む場所は拒否します。存在しないプロジェクトは起動・本体削除を無効化し、登録解除は利用できます。
 
 ## 利用者の操作
 

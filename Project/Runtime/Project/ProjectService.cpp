@@ -54,10 +54,11 @@ Result<ProjectContext> ProjectService::Create(const std::filesystem::path& root,
             std::filesystem::create_directories(*directory, error);
             if(error) return std::unexpected(Error(ErrorCategory::FileSystem, 164, "Cannot create project directory: " + error.message()));
         }
-        auto initialized = initialize(*context);
-        if(!initialized) return std::unexpected(initialized.error());
+        // SDKの準備はstaging内でProjectのEngine関連付けを検証する。
         auto saved = ProjectSerializer::Save(context->File(), descriptor, false);
         if(!saved) return std::unexpected(saved.error());
+        auto initialized = initialize(*context);
+        if(!initialized) return std::unexpected(initialized.error());
         auto checked = Open(context->File()); if(!checked) return checked;
         // Gitは空Directoryを記録しない。clone後もDescriptorの必須Directoryを復元できるようにする。
         for(const auto* directory : {&checked->Assets(), &checked->Levels(), &checked->Source(), &checked->Config()}) {
@@ -76,7 +77,7 @@ Result<ProjectContext> ProjectService::Create(const std::filesystem::path& root,
             }
             if(!shared) ignore += std::string("/") + generated + "/\n";
         }
-        ignore += "*.user\n/Nexus.Engine.local.props\n";
+        ignore += "*.user\n/Nexus.Engine.local.props\n/.nexus-preview/ProjectThumbnail.png\n/.nexus-preview/LastLaunch.txt\n";
         auto ignored = WriteFileAtomically(staging / ".gitignore", ignore, false);
         if(!ignored) return std::unexpected(ignored.error());
         auto published = PublishDirectory(staging, destination);

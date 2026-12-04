@@ -31,7 +31,7 @@ namespace NexusEngine {
 		constexpr int32_t kOpenFailed = 40;
 		constexpr int32_t kInvalidFormat = 41;
 		constexpr int32_t kDuplicatePersistentId = 42;
-		constexpr uint32_t kFormatVersion = 12;
+		constexpr uint32_t kFormatVersion = 15;
 
         // 既存の専用レコードは互換性と永続IDによる参照解決を維持する。
         const std::set<std::type_index>& BuiltinComponents() {
@@ -66,6 +66,12 @@ namespace NexusEngine {
             const auto valid = [](const std::string& path) {
                 return path.size() <= 4096 && path.find('\0') == path.npos && path.find('\n') == path.npos && path.find('\r') == path.npos;
             };
+            // 旧LevelはComponentの恒等UVを保ち、新規保存では非有限値を拒否する。
+            for(size_t axis = 0; axis < 2; ++axis) {
+                if(!std::isfinite(primitive.uvScale[axis]) || !std::isfinite(primitive.uvOffset[axis])) {
+                    return false;
+                }
+            }
             return valid(primitive.meshAsset) && valid(primitive.baseColorTexture) && primitive.material.IsValid() && IsValidPrimitiveShape(primitive.shape);
 		}
 
@@ -102,7 +108,7 @@ namespace NexusEngine {
 		// 非対応Componentを黙って落とすとEditorの保存でデータを失うため、I/O前に拒否する。
 		ComponentReflection components;
 		try {
-			if(level.reflection_.components) level.reflection_.components(components);
+			level.reflection_.RegisterComponents(components);
 		} catch(const std::exception& exception) {
 			return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat, std::string("Component registration failed: ") + exception.what()));
 		}
@@ -182,6 +188,7 @@ namespace NexusEngine {
 		output << "ENVIRONMENT " << std::quoted(std::string(reinterpret_cast<const char*>(utf8.data()),utf8.size()))
 			<< ' ' << environment.intensity << ' ' << environment.rotation << '\n';
 
+        // 衝突ルールはProjectのConfigだけに保存する。v13の表は読込互換として下で受け取る。
 		// EntityIdは実行ごとに変わるため一切書かず、PersistentIdを参照の唯一の鍵にする。
 		scene->ForEach<PersistentIdComponent, NameComponent, TransformComponent>(
 			[&](Entity entity, PersistentIdComponent& persistent, NameComponent& name, TransformComponent& transform) {
@@ -216,7 +223,9 @@ namespace NexusEngine {
                     for(float value : material.baseColor) output << ' ' << value;
                     output << ' ' << material.metallic << ' ' << material.roughness << ' ' << material.normalScale;
                     for(float value : material.emissive) output << ' ' << value;
-                    output << ' ' << material.occlusionStrength << ' ' << static_cast<uint32_t>(primitive->shape) << '\n';
+                    output << ' ' << material.occlusionStrength << ' ' << static_cast<uint32_t>(primitive->shape)
+                        << ' ' << primitive->uvScale[0] << ' ' << primitive->uvScale[1]
+                        << ' ' << primitive->uvOffset[0] << ' ' << primitive->uvOffset[1] << '\n';
 				} else {
 					output << "PRIMITIVE 0\n";
 				}
@@ -278,10 +287,31 @@ namespace NexusEngine {
 				lighting->environment.intensity=intensity;lighting->environment.rotation=rotation;
 			}
 		}
+        auto matrix = DefaultCollisionMatrix();
+        if(version == 13) {
+            if(!(input >> token) || token != "COLLISION_MATRIX") {
+                return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat, "Missing collision matrix."));
+            }
+            for(auto& row : matrix) {
+                uint64_t value = 0;
+                if(!(input >> value) || value > UINT32_MAX) {
+                    return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat, "Invalid collision matrix row."));
+                }
+                row = static_cast<uint32_t>(value);
+            }
+            // 反対向きのpairを別設定として読まず、対称性違反はWorld交換前に拒否する。
+            for(size_t row = 0; row < matrix.size(); ++row) {
+                for(size_t column = 0; column < matrix.size(); ++column) {
+                    if(((matrix[row] >> column) & 1u) != ((matrix[column] >> row) & 1u)) {
+                        return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat, "Collision matrix must be symmetric."));
+                    }
+                }
+            }
+        }
 		auto loadedScene = std::make_unique<Scene>();
         ComponentReflection components;
         try {
-            if(level.reflection_.components) level.reflection_.components(components);
+            level.reflection_.RegisterComponents(components);
         } catch(const std::exception& exception) {
             return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat, std::string("Component registration failed: ") + exception.what()));
         }
@@ -353,6 +383,7 @@ namespace NexusEngine {
                    (version >= 7 && !(input >> std::quoted(primitive.meshAsset) >> std::quoted(primitive.baseColorTexture))) ||
                    (version >= 8 && !ReadMaterial(input, primitive.material)) ||
                    (version >= 9 && !ReadShape(input, primitive.shape)) ||
+                   (version >= 15 && !(input >> primitive.uvScale[0] >> primitive.uvScale[1] >> primitive.uvOffset[0] >> primitive.uvOffset[1])) ||
                    primitive.meshAsset.size() > 4096 || primitive.baseColorTexture.size() > 4096 ||
 				   !IsValid(primitive)) {
 					return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat, "Primitive component is invalid."));
@@ -426,9 +457,13 @@ namespace NexusEngine {
 		if(!transformResult) return transformResult;
 
 		// 完全に検証できたWorldだけを公開するため、失敗時は既存Levelを変更しない。
-		level.scene_ = std::move(loadedScene);
+		// 完成した候補だけ交換し、旧WorldのPhysics bodyも共通の寿命境界で解除する。
+        level.audio_.reset(); // ファイルからのLevel遷移では旧音声を持ち越さない。Managed snapshot交換とは別操作。
+        level.nextLevel_.reset();
+		static_cast<void>(level.ExchangeScene(std::move(loadedScene)));
 		level.name_ = std::move(loadedName);
 		level.lighting_ = std::move(lighting);
+        static_cast<void>(level.SetCollisionLayers(matrix));
         level.screenEffects_.clear();
 		level.state_ = LevelState::Loaded;
 		return {};
