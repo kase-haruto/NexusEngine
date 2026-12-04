@@ -849,7 +849,8 @@ namespace NexusEngine {
             // Platform入力は編集Worldへ渡さない。Game View外では保持キーも解除する。
             auto input = frameInput_;
             const auto previous = session_.GetPlayLevel() ? session_.GetPlayLevel()->Input() : InputFrame{};
-            const bool accepts = workspace_ && workspace_->Viewport().AcceptsGameInput(input) &&
+            const bool accepts = workspace_ && !workspace_->ViewportEditor().IsObservingPlay() &&
+                                 workspace_->Viewport().AcceptsGameInput(input) &&
                                  ImGui::GetCurrentContext() && !ImGui::GetIO().WantTextInput;
             if (!accepts) {
                 input = previous;
@@ -974,7 +975,7 @@ namespace NexusEngine {
         auto* studioLevel = workspace_ && workspace_->AnimationStudio().previewImageVisible && !session_.IsPlaying()
             ? workspace_->AnimationStudio().PreviewLevel() : nullptr;
         auto extracted = extractor_.ExtractInto(*preview->GetScene(), aspect, renderScene_,
-            session_.IsPlaying() || session_.HasAnimationPreview());
+            (session_.IsPlaying() && !(workspace_ && workspace_->ViewportEditor().IsObservingPlay())) || session_.HasAnimationPreview());
 		bool studioExtracted = false;
         if(studioLevel) {
             auto result = extractor_.ExtractInto(*studioLevel->GetScene(), 16.0f / 9, cameraPreviewScene_, true);
@@ -1040,7 +1041,8 @@ namespace NexusEngine {
         renderScene_.screenEffects = preview->ScreenEffects();
         for(auto& effect : renderScene_.screenEffects)
             if(effect.shaderPath.is_relative() && !paths_.projectRoot.empty()) effect.shaderPath = paths_.projectRoot / effect.shaderPath;
-        renderScene_.grid.enabled = workspace_ && workspace_->EditorPreferences().grid && !session_.IsPlaying();
+        renderScene_.grid.enabled = workspace_ && workspace_->EditorPreferences().grid &&
+            (!session_.IsPlaying() || workspace_->ViewportEditor().IsObservingPlay());
 		if(workspace_) workspace_->ViewportEditor().Prepare(renderScene_, aspect);
         if(graphicsSystem_ && workspace_) {
             const bool ready = extracted && !session_.IsPlaying() && !assetBuild_.valid() &&

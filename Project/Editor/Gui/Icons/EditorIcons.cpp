@@ -9,6 +9,9 @@ namespace NexusEngine::UI {
 namespace {
 std::map<ImGuiContext *, std::map<std::string, bool>> monochrome;
 const EditorIconDefinition definitions[] = {
+                                            {"terminal.split", "terminal.split.png", "", ""},
+                                            {"terminal.clear", "terminal.clear.png", "", ""},
+                                            {"terminal.more", "terminal.more.png", "", ""},
                                             {"component.Default", "component.Default.png", "", ""},
                                             {"details.Sky", "details.Sky.png", "", ""},
                                             {"details.Fog", "details.Fog.png", "", ""},
@@ -103,6 +106,15 @@ const EditorIconDefinition definitions[] = {
                                             {"lock", "lock.png", "", ""},
                                             {"info", "info.png", "", ""}};
 const char *Symbol(std::string_view id) {
+    if (id == "terminal.split") {
+        return "||";
+    }
+    if (id == "terminal.clear") {
+        return "CLR";
+    }
+    if (id == "terminal.more") {
+        return "...";
+    }
     if (id == "back") {
         return "<";
     }

@@ -217,9 +217,22 @@ void ViewportTools::SetModel(const ModelAssetData& model, const ModelInstance& p
         }
     }
 }
+bool ViewportTools::IsObservingPlay() const noexcept {
+    return session_.IsPlaying() && observerPlayEpoch_ == session_.PlayEpoch();
+}
+
 void ViewportTools::Prepare(RenderScene& frame, float aspect) {
     frame_ = &frame;
-    if(session_.IsPlaying() || (session_.HasAnimationPreview() && frame.camera)) {
+    if (session_.IsPlaying()) {
+        // 実行中のWorldを抽出した後、Editorへ表示する描画カメラだけを差し替える。
+        if (IsObservingPlay()) {
+            frame.camera = ResolveEditCamera(aspect);
+        } else {
+            navigating_ = rightPressed_ = panning_ = false;
+        }
+        return;
+    }
+    if(session_.HasAnimationPreview() && frame.camera) {
         return;
     }
     // CameraのないSceneのanimation previewでもEditor Cameraを供給する。
@@ -468,7 +481,7 @@ void ViewportTools::DrawHeader(const LocalizationService& text) {
     }
 }
 void ViewportTools::DrawSetting(const LocalizationService& text, int item) {
-    ImGui::BeginDisabled(IsManipulating() || (session_.IsPlaying() && item != 6));
+    ImGui::BeginDisabled(IsManipulating() || (session_.IsPlaying() && item != 5 && item != 6));
     const float side = UI::CurrentEditorTheme().viewportTools.button * ImGui::GetFontSize()/18;
     static constexpr const char* keys[]{"viewport.translate","viewport.rotate","viewport.scale"};
     if(item < 0 || item == 3) {
@@ -506,17 +519,41 @@ void ViewportTools::DrawSetting(const LocalizationService& text, int item) {
     }
     // 主Viewportの編集用カメラに対する設定であり、プレビュー対象のCameraComponentは変更しない。
     if(item < 0 || item == 5) {
-        ViewportGlyphButton("viewport.cameraTools", "##View", {side,side}, ViewportToolGlyph::View,nullptr,ImGui::IsPopupOpen("ViewportCamera"));
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s",text.Text("viewport.cameraTools").c_str());
+        const bool playing = session_.IsPlaying();
+        const auto viewLabel = text.Text(playing ? (IsObservingPlay() ? "viewport.editorCamera" : "viewport.gameCamera") : "viewport.cameraTools");
+        const bool clicked = ViewportGlyphButton("viewport.cameraTools", "##View", {side,side}, ViewportToolGlyph::View,
+            nullptr, IsObservingPlay() || ImGui::IsPopupOpen("ViewportCamera"));
+        if (clicked && playing) {
+            // 矢印のメニューに加え、アイコン自体でも実行中の視点を切り替えられる。
+            if (IsObservingPlay()) {
+                observerPlayEpoch_.reset();
+            } else {
+                observerPlayEpoch_ = session_.PlayEpoch();
+            }
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("%s", viewLabel.c_str());
+        }
         ImGui::SameLine(0,0); ViewportDetailArrow("##ViewDetails","ViewportCamera",side);
         if(ImGui::BeginPopup("ViewportCamera")) {
+            if (playing) {
+                if (ImGui::MenuItem(text.Text("viewport.gameCamera").c_str(), nullptr, !IsObservingPlay())) {
+                    observerPlayEpoch_.reset();
+                }
+                if (ImGui::MenuItem(text.Text("viewport.editorCamera").c_str(), nullptr, IsObservingPlay())) {
+                    observerPlayEpoch_ = session_.PlayEpoch();
+                }
+                ImGui::Separator();
+            }
+            ImGui::BeginDisabled(playing && !IsObservingPlay());
             ImGui::SetNextItemWidth(ImGui::GetFontSize()*12);
             ImGui::SliderFloat(text.Text("viewport.cameraSpeed").c_str(), &cameraSpeed_, .1f, 100, "%.1f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
             ImGui::SetNextItemWidth(ImGui::GetFontSize()*12);
             ImGui::SliderFloat(text.Text("viewport.fov").c_str(), &fieldOfView_, 10, 150, "%.0f", ImGuiSliderFlags_AlwaysClamp);
-            if(ImGui::MenuItem(text.Text("viewport.focus").c_str(), "F")) {
+            if (!playing && ImGui::MenuItem(text.Text("viewport.focus").c_str(), "F")) {
                 FocusSelection();
             }
+            ImGui::EndDisabled();
             ImGui::EndPopup();
         }
 
@@ -823,12 +860,13 @@ void ViewportTools::DrawOverlay(float x, float y, float width, float height, boo
         return;
     }
     DrawColliderGuides(x, y, width, height);
-    if(session_.IsPlaying() || session_.HasAnimationPreview()) {
+    const bool playing = session_.IsPlaying();
+    if ((playing && !IsObservingPlay()) || session_.HasAnimationPreview()) {
         return;
     }
     inputBlocked |= ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     const auto& io = ImGui::GetIO(); const bool hovered = !inputBlocked && ImGui::IsItemHovered();
-    if(guidesVisible_) DrawSceneGuides(x,y,width,height);
+    if(!playing && guidesVisible_) DrawSceneGuides(x,y,width,height);
     selectionFrame_ = ImGui::GetFrameCount();
     contextClick_.reset();
     bool focused = ImGui::IsWindowFocused();
@@ -847,7 +885,7 @@ void ViewportTools::DrawOverlay(float x, float y, float width, float height, boo
     }
     // 短いRMB clickとcamera dragをrelease時に確定する。移動操作後にはmenuを開かない。
     if (rightPressed_ && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
-        if (!rightDragged_ && hovered && !IsManipulating()) {
+        if (!playing && !rightDragged_ && hovered && !IsManipulating()) {
             contextClick_ = std::array{(io.MousePos.x - x) / width, (io.MousePos.y - y) / height};
         }
         rightPressed_ = false;
@@ -908,6 +946,10 @@ void ViewportTools::DrawOverlay(float x, float y, float width, float height, boo
             const auto camera = MakeAffineMatrix(Vector3::One(), Quaternion::FromEulerRadians({pitch_, yaw_, 0}), {});
             position_ = position_ + Point({0, 0, 1}, camera, 0) * io.MouseWheel * 2;
         }
+    }
+    // Play中は視点操作までで止め、選択・Gizmo・Scene編集ショートカットへ入力を渡さない。
+    if (playing) {
+        return;
     }
     if(!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId) && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
        !io.WantTextInput && !navigating_ && !panning_ && !marqueePending_ && !IsManipulating() && !ImGui::IsAnyItemActive()) {

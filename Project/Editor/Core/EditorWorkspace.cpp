@@ -1,6 +1,7 @@
 #include "Editor/Gui/Panels/InputConfigurationPanel.h"
 #include "EditorWorkspace.h"
 #include "Editor/Services/ContentBrowserServices.h"
+#include "Editor/Services/Terminal/GitService.h"
 #include "Editor/ImGui/ImGuiStyle.h"
 #include "Editor/Gui/EditorChrome.h"
 #include "Editor/Gui/Widgets/EditorIconButton.h"
@@ -293,7 +294,14 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
     panels_.RegisterFactory("OutputLog", "panel.log", [this] { return std::make_unique<OutputLogPanel>(logs_); });
     panels_.RegisterFactory("PostProcessGraph", "panel.postProcessGraph", [this] { return std::make_unique<PostProcessGraphPanel>(renderGraph_); }, false);
     commands_.Register("viewport.openLog", {[this] { panels_.Open("OutputLog"); }, {}});
-    panels_.RegisterFactory("Terminal", "panel.terminal", [this] { return std::make_unique<TerminalPanel>(console_); });
+    const auto projectRoot = project ? project->Root() : std::filesystem::absolute(root);
+    const auto git = std::make_shared<GitService>(projectRoot);
+    panels_.RegisterFactory("Terminal", "panel.terminal", [this, projectRoot, engineRoot, git] {
+        return std::make_unique<TerminalPanel>(console_, settings_, projectRoot, engineRoot.empty() ? projectRoot : engineRoot, git);
+    });
+    panels_.RegisterFactory("GitChanges", "panel.gitChanges", [git] {
+        return std::make_unique<GitChangesPanel>(git);
+    }, false);
     const auto iconGuide = (engineRoot.empty() ? root : engineRoot) / "Resources/Editor/Icons/README.md";
     panels_.RegisterFactory("EditorIconGuide", "help.iconGuide", [iconGuide] {
         return std::make_unique<EditorIconGuidePanel>(iconGuide);
@@ -776,6 +784,17 @@ void EditorWorkspace::Draw(const InputFrame* editorInput) {
         contentBrowser_->UpdateSourceTypes(types_, sources_->Root());
         contentBrowser_->Poll();
     }
+    // 非表示のDockタブも読み取り、出力パイプが一杯になってシェルが停止するのを防ぐ。
+    TerminalPanel* terminal = nullptr;
+    for (const auto& entry : panels_.Entries()) {
+        if (entry.Id() == "Terminal" && entry.panel) {
+            terminal = static_cast<TerminalPanel*>(entry.panel.get());
+            terminal->Tick();
+        }
+        if (entry.Id() == "GitChanges" && entry.panel) {
+            static_cast<GitChangesPanel*>(entry.panel.get())->Tick();
+        }
+    }
     panels_.Draw(context, session_.IsPlaying() || session_.HasAnimationPreview());
     DrawRuntimeChanges(context);
     if(pendingInputAsset_) {
@@ -905,7 +924,7 @@ void EditorWorkspace::Draw(const InputFrame* editorInput) {
     }
     DrawUnsavedDialog(); DrawFileDialog(); SynchronizeDocument(); ReportDocumentError();
     const auto& io = ImGui::GetIO();
-    if(!io.WantTextInput && !ImGui::IsAnyItemActive() && !viewportTools_.IsManipulating() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+    if((!terminal || !terminal->CapturesKeyboard()) && !io.WantTextInput && !ImGui::IsAnyItemActive() && !viewportTools_.IsManipulating() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
         commands_.Dispatch(io.KeyCtrl, io.KeyShift, io.KeyAlt, [this](int key) {
             return ((!renderGraph_.capturesKeyboard && !animationStudio_.focused && !curveDocument_.focused && !rigDocument_.focused) || key==ImGuiKey_F5) && ImGui::IsKeyPressed(static_cast<ImGuiKey>(key), false);
         });

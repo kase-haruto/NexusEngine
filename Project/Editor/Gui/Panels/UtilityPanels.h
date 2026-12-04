@@ -14,6 +14,8 @@
 #include <filesystem>
 
 namespace NexusEngine {
+class GitService;
+
 // Engine同梱のガイドを表示する。外部アプリやインターネット接続を必要としない。
 class EditorIconGuidePanel final : public IEditorPanel {
 public:
@@ -59,18 +61,27 @@ private:
 };
 /*-----------------------------------------------------------------------------------------
  * TerminalPanel
- * - 登録Consoleの入力と結果表示のみを担当する
- * - 履歴と実行・補完はConsoleServiceへ委譲する
+ * - 既存dock内で対話シェルとエンジン固有コマンドを切り替える
  *---------------------------------------------------------------------------------------*/
 class TerminalPanel final : public IEditorPanel {
 public:
-    explicit TerminalPanel(ConsoleService& console) : console_(console) {}
+    explicit TerminalPanel(ConsoleService& console);
+    TerminalPanel(ConsoleService& console, EditorSettingsStore& settings, std::filesystem::path root,
+                  std::filesystem::path engine, std::shared_ptr<GitService> git);
+    ~TerminalPanel() override;
     std::string_view Id() const noexcept override { return "Terminal"; }
     std::string_view TitleKey() const noexcept override { return "panel.terminal"; }
+    bool IsScrollable() const noexcept override;
     void Draw(const EditorContext& context) override;
+    void Tick();
+    bool CapturesKeyboard() const;
 private:
+    struct ShellUi;
+    void DrawEngineConsole(const EditorContext& context);
     void UpdateSuggestions(std::string_view input);
     ConsoleService& console_; //< host所有
+    std::unique_ptr<ShellUi> shell_;
+    bool capturesKeyboard_ = false;
     std::array<char, 512> input_{}; //< 入力上限
     std::deque<std::string> output_; //< 最大256出力
     int historyIndex_ = -1; //< -1は新規入力
@@ -80,6 +91,28 @@ private:
     std::string suggestionPrefix_, pendingCompletion_;
     int suggestionIndex_ = 0;
     bool suggestionsOpen_ = false, scrollToSuggestion_ = false;
+};
+/// アクティブなTerminalセッションのリポジトリ変更状況を表示する。
+class GitChangesPanel final : public IEditorPanel {
+public:
+    explicit GitChangesPanel(std::shared_ptr<GitService> git);
+    std::string_view Id() const noexcept override;
+    std::string_view TitleKey() const noexcept override;
+    std::array<float, 2> InitialSize() const noexcept override;
+    bool IsScrollable() const noexcept override;
+    void Draw(const EditorContext& context) override;
+    void Tick();
+private:
+    std::shared_ptr<GitService> git_;
+    std::filesystem::path repository_;
+    std::string message_, diffPath_;
+    std::string discardPath_;
+    bool viewingDiff_ = false;
+    bool waitingCommit_ = false;
+    bool viewingBranches_ = false;
+    bool viewingStashes_ = false;
+    bool stashUntracked_ = false;
+    std::string branchDraft_, stashMessage_, selectedStash_;
 };
 /*-----------------------------------------------------------------------------------------
  * PreferencesPanel
