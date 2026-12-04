@@ -226,6 +226,7 @@ void RunAnimationStudioTests() {
         StudioExpect(viewport.AttachLocalPreview(textures, {1}, [](uint32_t, uint32_t) { return true; }),
             "Could not attach test preview texture.");
         viewport.SetCameraPreviewTexture({2});
+        viewport.SetStudioPreviewRendering(true);
         PropertyEditService properties(types);
         PropertyDrawerRegistry drawers;
         LocalizationService text;
