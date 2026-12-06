@@ -38,6 +38,7 @@ public:
         bool failed = false;
         std::string output;
         std::filesystem::path repository;
+        bool truncated = false;
     };
     bool Run(Action action, std::string_view value = {}, std::string_view previousPath = {});
     const ResultView& Operation();

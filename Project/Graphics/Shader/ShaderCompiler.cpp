@@ -16,8 +16,12 @@
 #include <map>
 #include <mutex>
 #include <tuple>
+#include <cstdlib>
+#include <fstream>
+#include <memory>
 
 #include "Foundation/Logging/Logger.h"
+#include "Platform/FileSystem/AtomicFile.h"
 
 namespace NexusEngine {
 	namespace {
@@ -25,6 +29,76 @@ namespace NexusEngine {
 		constexpr int32_t kSourceLoadFailed = 2;
 		constexpr int32_t kCompileFailed = 3;
 		constexpr int32_t kObjectAcquisitionFailed = 4;
+		constexpr size_t kDiskShaderLimit = 4 * 1024 * 1024;
+		constexpr size_t kSha256Length = 64;
+
+		std::filesystem::path StartupShaderCacheFile() {
+			wchar_t* local = nullptr;
+			size_t length = 0;
+			_wdupenv_s(&local, &length, L"LOCALAPPDATA");
+			const std::unique_ptr<wchar_t, decltype(&std::free)> owner(local, &std::free);
+			const std::filesystem::path root(owner ? owner.get() : L"");
+			return root.is_absolute() ? root / "NexusEngine/Cache/StartupShader-v1.bin" : std::filesystem::path{};
+		}
+
+		std::string DxcFingerprint() {
+			const auto module = GetModuleHandleW(L"dxcompiler.dll");
+			std::wstring path(32768, L'\0');
+			const auto length = module ? GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size())) : 0;
+			if(length == 0 || length >= path.size()) {
+				return {};
+			}
+			path.resize(length);
+			return Sha256File(path).value_or("");
+		}
+
+		std::string StartupShaderKey(IDxcCompiler3& compiler, const DxcBuffer& source,
+			const std::vector<LPCWSTR>& arguments, IDxcIncludeHandler& includes) {
+			static const auto dxc = DxcFingerprint();
+			if(dxc.empty()) {
+				return {};
+			}
+			// DXC自身でincludeを展開し、推移的なincludeや探索順の変更もキャッシュキーに含める。
+			auto preprocess = arguments;
+			preprocess.push_back(L"-P");
+			Microsoft::WRL::ComPtr<IDxcResult> result;
+			Microsoft::WRL::ComPtr<IDxcBlob> text;
+			HRESULT status{};
+			if(FAILED(compiler.Compile(&source, preprocess.data(), static_cast<uint32_t>(preprocess.size()),
+				&includes, IID_PPV_ARGS(&result))) || FAILED(result->GetStatus(&status)) || FAILED(status) ||
+				FAILED(result->GetOutput(DXC_OUT_HLSL, IID_PPV_ARGS(&text), nullptr)) || !text) {
+				return {};
+			}
+			std::string key = dxc;
+			for(const auto* argument : arguments) {
+				const std::wstring_view value(argument);
+				key.append(reinterpret_cast<const char*>(value.data()), value.size() * sizeof(wchar_t));
+				key.append(sizeof(wchar_t), '\0');
+			}
+			key.append(static_cast<const char*>(text->GetBufferPointer()), text->GetBufferSize());
+			return Sha256Bytes(key).value_or("");
+		}
+
+		std::vector<uint8_t> ReadStartupShader(const std::filesystem::path& file, const std::string& key) {
+			constexpr auto headerSize = 2 * kSha256Length;
+			std::ifstream stream(NativeFilePath(file), std::ios::binary | std::ios::ate);
+			const auto size = stream ? stream.tellg() : std::streampos(-1);
+			if(size <= std::streamoff(headerSize) || size > std::streamoff(headerSize + kDiskShaderLimit)) {
+				return {};
+			}
+			std::string stored(static_cast<size_t>(size), '\0');
+			stream.seekg(0);
+			if(!stream.read(stored.data(), static_cast<std::streamsize>(stored.size())) ||
+				stored.compare(0, kSha256Length, key) != 0) {
+				return {};
+			}
+			const auto payload = std::string_view(stored).substr(headerSize);
+			const auto checksum = Sha256Bytes(payload);
+			if(!checksum || *checksum != std::string_view(stored).substr(kSha256Length, kSha256Length)) {
+				return {};
+			}
+			return {payload.begin(), payload.end()};
+		}
 
 		struct SourceStamp {
 			std::filesystem::path path;
@@ -102,6 +176,21 @@ namespace NexusEngine {
 		}
 
 		lock.unlock(); // 初回コンパイル中も、描画スレッドによるキャッシュ参照を妨げない。
+		const auto remember = [&](const std::vector<uint8_t>& bytecode, TrackingIncludes& tracked) {
+			if(!cacheable || !tracked.cacheable || bytecode.size() > kCacheByteBudget) {
+				return;
+			}
+			std::lock_guard guard(cacheMutex);
+			tracked.sources.push_back(sourceStamp);
+			// プレビュー用の再初期化も、同じプロセスではメモリ内のDXILを再利用する。
+			if(cache.size() >= 256 || cachedBytes + bytecode.size() > kCacheByteBudget) {
+				cache.clear();
+				cachedBytes = 0;
+			}
+			if(cache.emplace(key, CachedShader{bytecode, std::move(tracked.sources)}).second) {
+				cachedBytes += bytecode.size();
+			}
+		};
 		// Compilerとファイル読込UtilityはCompile処理だけで使用し、Shaderへ所有権を持ち越さない。
 		ComPtr<IDxcUtils> utils;
 		ComPtr<IDxcCompiler3> compiler;
@@ -147,7 +236,19 @@ namespace NexusEngine {
 			return std::unexpected(MakeDirectXError(kDxcCreationFailed, result, "Failed to create DXC include handler."));
 		}
 		auto trackingIncludes = Microsoft::WRL::Make<TrackingIncludes>();
-		trackingIncludes->fallback = std::move(includeHandler);
+		trackingIncludes->fallback = includeHandler;
+		const auto diskFile = desc.cacheAcrossLaunches ? StartupShaderCacheFile() : std::filesystem::path{};
+		const auto diskKey = diskFile.empty() ? std::string{} :
+			StartupShaderKey(*compiler.Get(), sourceBuffer, arguments, *trackingIncludes.Get());
+		if(!diskKey.empty()) {
+			auto saved = ReadStartupShader(diskFile, diskKey);
+			if(!saved.empty()) {
+				remember(saved, *trackingIncludes.Get());
+				return saved;
+			}
+		}
+		trackingIncludes->sources.clear();
+		trackingIncludes->cacheable = true;
 		ComPtr<IDxcResult> compileResult;
 		result = compiler->Compile(&sourceBuffer, arguments.data(), static_cast<uint32_t>(arguments.size()), trackingIncludes.Get(), IID_PPV_ARGS(&compileResult));
 		if(FAILED(result)) {
@@ -172,17 +273,23 @@ namespace NexusEngine {
 		}
 		const auto* begin = static_cast<const uint8_t*>(object->GetBufferPointer());
 		std::vector<uint8_t> bytecode(begin, begin + object->GetBufferSize());
-		if(cacheable && trackingIncludes->cacheable && bytecode.size() <= kCacheByteBudget) {
-			lock.lock();
-			trackingIncludes->sources.push_back(std::move(sourceStamp));
-			// Bound process memory even when an editor session opens many shader variants.
-			if(cache.size() >= 256 || cachedBytes + bytecode.size() > kCacheByteBudget) {
-				cache.clear();
-				cachedBytes = 0;
+		// 警告付きの結果は次回も通常の診断を出す。includeの変更がコンパイルをまたいだ場合も保存しない。
+		if(!diskKey.empty() && bytecode.size() <= kDiskShaderLimit &&
+			(!diagnostics || diagnostics->GetStringLength() == 0) &&
+			diskKey == StartupShaderKey(*compiler.Get(), sourceBuffer, arguments, *includeHandler.Get())) {
+			const std::string_view payload(reinterpret_cast<const char*>(bytecode.data()), bytecode.size());
+			if(const auto checksum = Sha256Bytes(payload)) {
+				std::string stored = diskKey + *checksum;
+				stored.append(payload);
+				// 単一ファイルをatomicに置換し、並行起動や書込失敗時も通常コンパイルへ戻せるようにする。
+				std::error_code error;
+				std::filesystem::create_directories(diskFile.parent_path(), error);
+				if(!error) {
+					static_cast<void>(WriteFileAtomically(diskFile, stored));
+				}
 			}
-			const auto inserted = cache.emplace(key, CachedShader{bytecode, std::move(trackingIncludes->sources)}).second;
-			if(inserted) cachedBytes += bytecode.size();
 		}
+		remember(bytecode, *trackingIncludes.Get());
 		return bytecode;
 	}
 

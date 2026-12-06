@@ -65,11 +65,12 @@ namespace NexusEngine {
 		[[nodiscard]] bool HandleWindowMessage(void* window, uint32_t message, uintptr_t wParam, intptr_t lParam) noexcept;
 
 	private:
-		void LoadEditorIcons();
+                void QueueInitialEditorIcons();
                 void PollEditorIcons();
                 void LoadIconTheme();
                 bool iconReloadPaused_ = false;
                 DirectoryChangeWatcher iconWatcher_;
+                std::set<std::filesystem::path> initialIcons_;
                 std::set<std::filesystem::path> changedIcons_;
                 std::future<Result<DecodedImage>> iconTask_;
                 std::filesystem::path loadingIcon_;

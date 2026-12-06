@@ -24,6 +24,19 @@ const char* ShellName(TerminalShell shell) {
     return names[static_cast<int>(shell)];
 }
 
+// Git Bashへ貼り付ける引数を一つに保つ。引用符や空白を含むパスもそのまま渡す。
+std::string BashArgument(std::string_view value) {
+    std::string quoted = "'";
+    for (const char ch : value) {
+        if (ch == '\'') {
+            quoted += "'\\''";
+        } else {
+            quoted += ch;
+        }
+    }
+    return quoted + "'";
+}
+
 std::string PathText(const fs::path& path) {
     const auto bytes = path.u8string();
     return std::string(bytes.begin(), bytes.end());
@@ -1229,6 +1242,20 @@ void GitChangesPanel::Draw(const EditorContext& context) {
         const auto action = indexed ? Action::StagedDiff : change.state == "??" ? Action::UntrackedDiff : Action::Diff;
         if (enabled && git_->Run(action, change.path, change.previousPath)) {
             diffPath_ = change.path;
+            fullDiffCommand_ = "git -C " + BashArgument(PathText(root)) + " ";
+            if (action == Action::UntrackedDiff) {
+                fullDiffCommand_ += "diff --no-index --no-ext-diff -- /dev/null ";
+            } else {
+                fullDiffCommand_ += "--literal-pathspecs diff ";
+                if (action == Action::StagedDiff) {
+                    fullDiffCommand_ += "--cached ";
+                }
+                fullDiffCommand_ += "--no-ext-diff --no-textconv -- ";
+            }
+            fullDiffCommand_ += BashArgument(change.path);
+            if (action == Action::StagedDiff && !change.previousPath.empty()) {
+                fullDiffCommand_ += " " + BashArgument(change.previousPath);
+            }
             viewingDiff_ = true;
         }
     };
@@ -1342,6 +1369,14 @@ void GitChangesPanel::Draw(const EditorContext& context) {
         ImGui::SetNextWindowSize({670, 400}, ImGuiCond_FirstUseEver);
         const auto title = diffPath_ + "###GitFileDiff";
         if (ImGui::Begin(title.c_str(), &viewingDiff_)) {
+            if (!operation.busy && operation.truncated) {
+                ImGui::TextWrapped("%s", Local(context, "Showing the first 256 KiB only.",
+                    "先頭256 KiBのみ表示しています。"));
+                if (ImGui::Button(Local(context, "Copy full diff command for Git Bash",
+                        "全差分を表示する Git Bash コマンドをコピー"))) {
+                    ImGui::SetClipboardText(fullDiffCommand_.c_str());
+                }
+            }
             if (operation.busy) {
                 ImGui::TextDisabled("%s", Local(context, "Reading diff...", "差分を取得中…"));
             } else if (operation.output.empty()) {

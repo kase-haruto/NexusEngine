@@ -105,7 +105,7 @@ public:
 private:
     std::shared_ptr<GitService> git_;
     std::filesystem::path repository_;
-    std::string message_, diffPath_;
+    std::string message_, diffPath_, fullDiffCommand_;
     std::string discardPath_;
     bool viewingDiff_ = false;
     bool waitingCommit_ = false;

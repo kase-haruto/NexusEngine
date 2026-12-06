@@ -1,0 +1,322 @@
+#include "EditorApplication.h"
+#include "Graphics/Model/ModelLoader.h"
+#include "Graphics/Model/ModelThumbnail.h"
+#include "Graphics/Model/PrimitiveMeshBuilder.h"
+#include "Runtime/Level/Prefab.h"
+
+#include "Graphics/Shadow/ShadowSystem.h"
+#include "Graphics/RayTracing/OpticalSystem.h"
+#include "Graphics/Renderer/PrimitiveRenderer.h"
+#include "Graphics/Renderer/GraphicsSystem.h"
+#include "Runtime/Application/ProjectSettings.h"
+#include "Runtime/Animation/RetargetProfile.h"
+#include "Foundation/Logging/Logger.h"
+#include "Runtime/Scene/Components/CameraComponent.h"
+#include "Foundation/Utility/String/ConvertString.h"
+#include "Graphics/Color/ColorSpace.h"
+#include <cmath>
+#include <algorithm>
+#include <cstdio>
+#include <chrono>
+#include <tuple>
+#include <cctype>
+
+#include "Runtime/Scene/Components/DirectionalLightComponent.h"
+#include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
+#include "ThirdParty/imgui/imgui.h"
+#include "Editor/ImGui/ImGuiStyle.h"
+#include "Foundation/Reflection/ReinstancingService.h"
+
+
+namespace NexusEngine {
+    ////////////////////////////////////////////////////////////////////////////////////////////
+	Result<void> EditorApplication::PrepareAssets(std::vector<ModelAssetLibrary::Request> required,
+        std::vector<ModelAssetLibrary::Request> previewRequests) {
+        auto requests = required;
+        requests.insert(requests.end(), previewRequests.begin(), previewRequests.end());
+		// 空のEntityや組み込み形状の未使用ファイル名は、GPUアセット集合を変えない。
+		std::erase_if(requests, [](const auto& request) { return request.shape == PrimitiveShape::Asset && request.mesh.empty(); });
+		for(auto& request : requests) if(request.shape != PrimitiveShape::Asset) request.mesh.clear();
+		for(auto& request : required) if(request.shape != PrimitiveShape::Asset) request.mesh.clear();
+		std::ranges::sort(requests, [](const auto& a, const auto& b) {
+			return std::tie(a.shape, a.mesh, a.texture, a.animationAsset, a.blendAnimationAsset, a.layers) < std::tie(b.shape, b.mesh, b.texture, b.animationAsset, b.blendAnimationAsset, b.layers);
+		});
+		requests.erase(std::unique(requests.begin(), requests.end()), requests.end());
+		if(assetRequestRevision_ == 0 || requestedAssets_ != requests) {
+			assetBuildCancellation_.request_stop();
+			requestedAssets_ = requests; ++assetRequestRevision_;
+		}
+		if(modelLibrary_->MatchesRequests(requests)) {
+			resolvedAssetRequestRevision_ = assetRequestRevision_;
+			session_.Diagnostics().Resolve("assets");
+		}
+		if(assetBuild_.valid() && assetBuild_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+			Result<std::unique_ptr<PreparedAssets>> built;
+			try { built = assetBuild_.get(); }
+			catch(const std::exception& exception) { built = std::unexpected(Error(ErrorCategory::Resource, 131, exception.what())); }
+			if(buildingAssetRevision_ == assetRequestRevision_ && resolvedAssetRequestRevision_ != assetRequestRevision_) {
+				if(!built) {
+					failedAssetRequestRevision_ = assetRequestRevision_;
+					session_.Diagnostics().Set("assets", built.error().GetMessageText(), true);
+					NEXUS_LOG_ERROR("Assets", built.error().GetMessageText());
+				} else {
+					auto& prepared = **built;
+                    if(workspace_) {
+                        if(prepared.previewError.empty()) {
+                            session_.Diagnostics().Resolve("preview.assets");
+                        } else {
+                            session_.Diagnostics().Set("preview.assets", prepared.previewError, true);
+                            workspace_->AnimationStudio().Report(std::unexpected(
+                                Error(ErrorCategory::Resource, 131, prepared.previewError)));
+                        }
+                    }
+					const auto publicationStart = std::chrono::steady_clock::now();
+					if(prepared.renderer) {
+						auto idle = graphicsSystem_->WaitForIdle(); if(!idle) return idle;
+						auto previousAsset = modelAsset_;
+						modelPose_ = std::move(prepared.pose);
+						materialRenderer_->CommitPreparedModel(*prepared.renderer);
+						modelAsset_ = prepared.asset;
+						materialRenderer_->SetModelInput(modelAsset_.get(), &modelPose_);
+						if(prepared.preview) {
+							if(cameraPreviewRenderer_) {
+								cameraPreviewRenderer_->CommitPreparedModel(*prepared.preview);
+								cameraPreviewRenderer_->SetModelInput(modelAsset_.get(), &modelPose_);
+							} else {
+								prepared.preview->SetModelInput(modelAsset_.get(), &modelPose_);
+								prepared.preview->SetRenderScene(&cameraPreviewScene_);
+								auto adopted = graphicsSystem_->AdoptPreparedCameraPreviewRenderer(prepared.preview.get());
+								if(!adopted) return adopted;
+								cameraPreviewRenderer_ = std::move(prepared.preview);
+							}
+						} else {
+							auto released = graphicsSystem_->ReleaseCameraPreviewRenderer(); if(!released) return released;
+							cameraPreviewRenderer_.reset();
+						}
+						previewInitializationFailed_ = false; editPose_.reset();
+						if(workspace_) workspace_->ViewportEditor().SetModel(*modelAsset_, modelPose_);
+						++renderScene_.ddgi.revision;
+					}
+					modelLibrary_ = std::move(prepared.library);
+					uploadedAssetRevision_ = modelLibrary_->Revision();
+					if(cameraPreviewRenderer_) previewAssetRevision_ = uploadedAssetRevision_;
+					resolvedAssetRequestRevision_ = assetRequestRevision_;
+					session_.Diagnostics().Resolve("assets");
+					const auto& profile = materialRenderer_->GetInitializationProfile();
+					const double published = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - publicationStart).count();
+					NEXUS_LOG_INFO("Assets", "Asset update: CPU=" + std::to_string(prepared.loadMilliseconds) +
+						" ms, resources=" + std::to_string(prepared.rendererMilliseconds) + " ms, publish=" + std::to_string(published) +
+						" ms; meshes uploaded/reused=" + std::to_string(profile.meshesUploaded) + "/" + std::to_string(profile.meshesReused) +
+						", textures created/reused=" + std::to_string(profile.texturesCreated) + "/" + std::to_string(profile.texturesReused));
+				}
+			}
+		}
+		if(!assetBuild_.valid() && resolvedAssetRequestRevision_ != assetRequestRevision_ && failedAssetRequestRevision_ != assetRequestRevision_) {
+			auto library = std::make_unique<ModelAssetLibrary>(*modelLibrary_);
+			const bool withPreview = workspace_ && (workspace_->AnimationStudio().previewImageVisible || (session_.GetCameraPreview().IsValid() && workspace_->Viewport().IsCameraPreviewVisible()));
+			const bool reusePreview = cameraPreviewRenderer_ != nullptr;
+			auto reuse = materialRenderer_->CaptureModelResources();
+			assetBuildCancellation_ = std::stop_source{};
+			buildingAssetRevision_ = assetRequestRevision_;
+			assetBuild_ = std::async(std::launch::async,
+				[library = std::move(library), requests = std::move(requests), required = std::move(required),
+                 reuse = std::move(reuse), current = modelAsset_,
+				 graphics = graphicsSystem_, withPreview, reusePreview, cancellation = assetBuildCancellation_.get_token()]() mutable -> Result<std::unique_ptr<PreparedAssets>> {
+					auto prepared = std::make_unique<PreparedAssets>();
+					const auto start = std::chrono::steady_clock::now();
+					library->Retain(requests);
+                    // Studioの互換性エラーで通常シーンの更新まで中断しない。
+                    for(const auto& request : requests) {
+                        if(cancellation.stop_requested()) {
+                            return std::unexpected(Error(ErrorCategory::Resource, 132, "Asset preparation cancelled."));
+                        }
+                        const auto range = library->Resolve(request);
+                        if(!range) {
+                            if(std::ranges::find(required, request) != required.end()) {
+                                if(range.error().GetCategory() != ErrorCategory::Resource ||
+                                    range.error().GetCode() != kIncompatibleAnimationTarget) {
+                                    return std::unexpected(range.error());
+                                }
+                                // Resolveで準備済みのモデルを公開し、適合しないアニメーションだけを適用しない。
+                                continue;
+                            }
+                            prepared->previewError = range.error().GetMessageText();
+                        }
+                    }
+					prepared->asset = library->SharedSnapshot(); prepared->library = std::move(library);
+					if(prepared->asset == current) return prepared;
+					auto pose = prepared->pose.Initialize(*prepared->asset); if(!pose) return std::unexpected(std::move(pose.error()));
+					const auto loaded = std::chrono::steady_clock::now();
+					prepared->loadMilliseconds = std::chrono::duration<double, std::milli>(loaded - start).count();
+					prepared->renderer = std::make_unique<PrimitiveRenderer>();
+					prepared->renderer->SetModelInput(prepared->asset.get(), &prepared->pose);
+					auto initialized = graphics->PrepareModelResources(prepared->renderer.get(), std::move(reuse), cancellation);
+					if(!initialized) return std::unexpected(std::move(initialized.error()));
+					if(withPreview) {
+						if(cancellation.stop_requested()) return std::unexpected(Error(ErrorCategory::Resource,132,"Asset preparation cancelled."));
+						prepared->preview = std::make_unique<PrimitiveRenderer>();
+						prepared->preview->SetModelInput(prepared->asset.get(), &prepared->pose);
+						auto resources = prepared->renderer->CaptureModelResources();
+						initialized = reusePreview
+							? graphics->PrepareModelResources(prepared->preview.get(), std::move(resources), cancellation)
+							: graphics->PrepareSharedRenderer(prepared->preview.get(), std::move(resources));
+						if(!initialized) return std::unexpected(std::move(initialized.error()));
+					}
+					prepared->rendererMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - loaded).count();
+					return prepared;
+				});
+		}
+		if(assetBuild_.valid() && resolvedAssetRequestRevision_ != assetRequestRevision_) session_.Diagnostics().Set("assets.loading", "Loading mesh assets...", false);
+		else session_.Diagnostics().Resolve("assets.loading");
+		return {};
+	}
+
+    ////////////////////////////////////////////////////////////////////////////////////////////
+	Result<void> EditorApplication::PrepareCameraPreview(bool requested) {
+		if(previewBuild_.valid() && previewBuild_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+			Result<std::unique_ptr<PreparedAssets>> built;
+			try { built = previewBuild_.get(); }
+			catch(const std::exception& exception) { built = std::unexpected(Error(ErrorCategory::Resource, 131, exception.what())); }
+			if(requested && buildingPreviewAssetRevision_ == uploadedAssetRevision_) {
+				previewAssetRevision_ = uploadedAssetRevision_;
+				if(!built) {
+					previewInitializationFailed_ = true;
+					session_.Diagnostics().Set("preview.renderer", built.error().GetMessageText(), true);
+				} else if((**built).asset == modelAsset_) {
+					auto& renderer = (**built).preview;
+					renderer->SetModelInput(modelAsset_.get(), &modelPose_);
+					renderer->SetRenderScene(&cameraPreviewScene_);
+					auto idle = graphicsSystem_->WaitForIdle(); if(!idle) return idle;
+					if(cameraPreviewRenderer_) {
+						cameraPreviewRenderer_->CommitPreparedModel(*renderer);
+						cameraPreviewRenderer_->SetModelInput(modelAsset_.get(), &modelPose_);
+						cameraPreviewRenderer_->SetRenderScene(&cameraPreviewScene_);
+					} else {
+						auto adopted = graphicsSystem_->AdoptPreparedCameraPreviewRenderer(renderer.get()); if(!adopted) return adopted;
+						cameraPreviewRenderer_ = std::move(renderer);
+					}
+					previewInitializationFailed_ = false;
+					session_.Diagnostics().Resolve("preview.renderer");
+				}
+			}
+		}
+		if(requested && !previewBuild_.valid() && !assetBuild_.valid() && !previewInitializationFailed_ &&
+			(!cameraPreviewRenderer_ || previewAssetRevision_ != uploadedAssetRevision_)) {
+			buildingPreviewAssetRevision_ = uploadedAssetRevision_;
+			previewBuild_ = std::async(std::launch::async, [asset = modelAsset_, reuse = materialRenderer_->CaptureModelResources(), graphics = graphicsSystem_]() -> Result<std::unique_ptr<PreparedAssets>> {
+				auto prepared = std::make_unique<PreparedAssets>();
+				prepared->asset = asset;
+				auto initialized = prepared->pose.Initialize(*asset);
+				if(!initialized) return std::unexpected(std::move(initialized.error()));
+				prepared->preview = std::make_unique<PrimitiveRenderer>();
+				prepared->preview->SetModelInput(asset.get(), &prepared->pose);
+				initialized = graphics->PrepareSharedRenderer(prepared->preview.get(), std::move(reuse));
+				if(!initialized) return std::unexpected(std::move(initialized.error()));
+				return prepared;
+			});
+		}
+		return {};
+	}
+
+    ////////////////////////////////////////////////////////////////////////////////////////////
+	void EditorApplication::FinishAssetPreparation() noexcept {
+		assetBuildCancellation_.request_stop();
+		// DeviceとFactoryの解放、またはコードの差し替えより先に準備処理を終了する。
+		for(auto* future : {&assetBuild_, &previewBuild_}) {
+			try { if(future->valid()) { auto prepared = future->get(); } }
+			catch(const std::exception& exception) { NEXUS_LOG_ERROR("Assets", exception.what()); }
+		}
+		try { if(thumbnailBuild_.valid()) { auto image = thumbnailBuild_.get(); } }
+		catch(const std::exception& exception) { NEXUS_LOG_ERROR("Assets", exception.what()); }
+	}
+
+    namespace {
+        Result<DecodedImage> CreatePrefabThumbnail(const std::filesystem::path& path, ModelAssetLibrary& library) {
+            Level definition("Prefab thumbnail");
+            if (auto loaded = PrefabSerializer::LoadResolved(path, definition, library.Root()); !loaded) {
+                return std::unexpected(loaded.error());
+            }
+            // CPU側のモデルを保持し、PrefabのWorld Transformで全描画対象を合成する。
+            std::vector<std::unique_ptr<ModelAssetData>> primitives;
+            std::vector<ModelThumbnailPart> parts;
+            definition.GetScene()->ForEach<PrimitiveRenderComponent, TransformComponent>(
+                [&](Entity, const PrimitiveRenderComponent& render, const TransformComponent& transform) {
+                    if (!render.enabled) {
+                        return;
+                    }
+                    const ModelAssetData* geometry = nullptr;
+                    if (render.shape == PrimitiveShape::Asset) {
+                        if (render.meshAsset.empty()) {
+                            return;
+                        }
+                        auto model = library.Model(render.meshAsset);
+                        if (!model) {
+                            return;
+                        }
+                        // workerのLibraryコピーが共有キャッシュを保持するため描画終了まで借用できる。
+                        geometry = *model;
+                    } else {
+                        auto model = PrimitiveMeshBuilder::Build(render.shape);
+                        if (!model) {
+                            return;
+                        }
+                        primitives.push_back(std::make_unique<ModelAssetData>(std::move(*model)));
+                        geometry = primitives.back().get();
+                    }
+                    const int node = render.nodeIndex == PrimitiveRenderComponent::kAllNodes
+                        ? -1 : static_cast<int>(render.nodeIndex);
+                    parts.push_back({geometry, node, transform.worldMatrix, render.tint});
+                });
+            if (parts.empty()) {
+                return std::unexpected(Error(ErrorCategory::Resource, 130, "Prefab has no preview geometry."));
+            }
+            return CreateModelThumbnail(parts);
+        }
+    }
+
+    ////////////////////////////////////////////////////////////////////////////////////////////
+	ImTextureRef EditorApplication::RequestAssetPreview(const std::string& key, const std::string& reference,
+        bool texture, int node, const std::filesystem::path& prefab) {
+		auto cached = imguiRenderer_.FindPreview(key);
+		if(cached._TexData || !imguiRenderer_.CanCreatePreview()) return cached;
+		if(thumbnailBuild_.valid()) {
+			if(thumbnailBuild_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return {};
+			try {
+				auto image = thumbnailBuild_.get();
+				if(image) imguiRenderer_.CreatePreview(thumbnailBuildKey_, *image);
+				else failedThumbnails_.insert(thumbnailBuildKey_);
+			} catch(const std::exception&) { failedThumbnails_.insert(thumbnailBuildKey_); }
+			return imguiRenderer_.FindPreview(key);
+		}
+		// 本体の読み込みを優先し、大きいモデルをサムネイル用に同時ロードしない。
+		if(assetBuild_.valid() || failedThumbnails_.contains(key)) return {};
+		if(failedThumbnails_.size() >= 128) failedThumbnails_.clear();
+		thumbnailBuildKey_ = key;
+                auto library = std::make_unique<ModelAssetLibrary>(
+                    previewLibrary_ && reference != kStartupModelAssetReference ? *previewLibrary_ : *modelLibrary_);
+                thumbnailBuild_ =
+                    std::async(std::launch::async,
+                               [library = std::move(library), reference, texture, node, prefab]() -> Result<DecodedImage> {
+                                   if (!prefab.empty()) {
+                                       return CreatePrefabThumbnail(prefab, *library);
+                                   }
+                                   if (texture) {
+                                       auto bytes = library->Texture(reference);
+                                       if (!bytes) {
+                                           return std::unexpected(std::move(bytes.error()));
+                                       }
+                                       auto image = WicImageDecoder{}.Decode(**bytes);
+                                       if (!image) {
+                                           return std::unexpected(std::move(image.error()));
+                                       }
+                                       return CreateImageThumbnail(*image);
+                                   }
+                                   auto model = library->Model(reference);
+                                   if (!model) {
+                                       return std::unexpected(std::move(model.error()));
+                                   }
+                                   return CreateModelThumbnail(**model, node);
+                               });
+                return {};
+        }
+} // namespace NexusEngine

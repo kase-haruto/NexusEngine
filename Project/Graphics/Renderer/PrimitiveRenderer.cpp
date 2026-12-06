@@ -231,6 +231,30 @@ namespace NexusEngine {
 		opticalMaterials_[slot].optics = optics;
 		return {};
 	}
+	Result<PrimitiveRenderer::StartupShaders> PrimitiveRenderer::CompileStartupShaders(
+		const std::filesystem::path& shaderDirectory) {
+		StartupShaders shaders;
+		auto result = shaders.vertex.Initialize(
+			{shaderDirectory / L"Primitive/Primitive.VS.hlsl", L"main", L"vs_6_6"}, ShaderStage::Vertex);
+		if(!result) {
+			return std::unexpected(std::move(result.error()));
+		}
+		result = shaders.pixel.Initialize(
+			{.sourcePath = shaderDirectory / L"Primitive/Primitive.PS.hlsl", .entryPoint = L"main",
+			 .targetProfile = L"ps_6_6", .cacheAcrossLaunches = true}, ShaderStage::Pixel);
+		if(!result) {
+			return std::unexpected(std::move(result.error()));
+		}
+		return shaders;
+	}
+
+	void PrimitiveRenderer::QueueStartupShaders(const std::filesystem::path& shaderDirectory) {
+		// DXILとReflectionはDeviceを必要としないため、Window・Graphics初期化と並行して準備できる。
+		startupShaders_ = std::async(std::launch::async, [shaderDirectory] {
+			return CompileStartupShaders(shaderDirectory);
+		});
+	}
+
 	/////////////////////////////////////////////////////////////////////////////////////////
 	// Primitive描画に必要なShader、Pipeline、Vertex/Index Bufferを初期化する
 	/////////////////////////////////////////////////////////////////////////////////////////
@@ -247,21 +271,10 @@ namespace NexusEngine {
 		resources_ = &context.resources;
 		shaderDirectory_ = context.shaderDirectory;
 		meshShadersSupported_ = resources_->GetCapabilities().SupportsMeshShaders();
-		// Shaderはこの初期化時にCompileとReflectionを一度だけ行い、Draw中には解析しない。
-		Shader vertexShader;
-		auto   result = vertexShader.Initialize(
-			{context.shaderDirectory / L"Primitive/Primitive.VS.hlsl", L"main", L"vs_6_6"},
-			ShaderStage::Vertex);
-		if(!result) {
-			return std::unexpected(std::move(result.error()));
-		}
-
-		Shader pixelShader;
-		result = pixelShader.Initialize(
-			{context.shaderDirectory / L"Primitive/Primitive.PS.hlsl", L"main", L"ps_6_6"},
-			ShaderStage::Pixel);
-		if(!result) {
-			return std::unexpected(std::move(result.error()));
+		// Editor起動時はworkerの結果を受け取り、その他の呼び出し元ではここで準備する。
+		auto shaders = startupShaders_.valid() ? startupShaders_.get() : CompileStartupShaders(shaderDirectory_);
+		if(!shaders) {
+			return std::unexpected(std::move(shaders.error()));
 		}
 
 		initializationProfile_.shadersMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - initializationStart).count();
@@ -281,8 +294,8 @@ namespace NexusEngine {
 		pipelineDesc.depthStencil.depthTestEnabled	= true;
 		pipelineDesc.depthStencil.depthWriteEnabled = true;
 		pipelineDesc.depthStencil.compareOperation	= CompareOperation::Less;
-		result										= context.resources.CreateGraphicsPipeline(
-			pipeline_, std::move(vertexShader), std::move(pixelShader), pipelineDesc);
+		auto result = context.resources.CreateGraphicsPipeline(
+			pipeline_, std::move(shaders->vertex), std::move(shaders->pixel), pipelineDesc);
 		if(!result) {
 			return std::unexpected(std::move(result.error()));
 		}

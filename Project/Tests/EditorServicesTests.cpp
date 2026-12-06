@@ -62,10 +62,25 @@ struct Fixture {
     PropertyEditService properties{types};
     SceneEditService edits{session, properties};
     EditorDocumentService documents{session, properties};
-    Fixture() { assert(session.Create()); RegisterSceneTypes(types); properties.Reset(session.GetLevel()); }
+    explicit Fixture(ReflectionRegistration reflection = {}) : session(std::move(reflection)) {
+        assert(session.Create());
+        RegisterSceneTypes(types);
+        properties.Reset(session.GetLevel());
+    }
 };
 void PrefabEditorTransactions() {
-    Fixture fixture;
+    static int registrationsBeforeReloadFailure = -1;
+    ReflectionRegistration reflection;
+    reflection.components = [](ComponentReflection& registry) {
+        if (registrationsBeforeReloadFailure == 0) {
+            throw std::runtime_error("Injected Prefab reload failure.");
+        }
+        if (registrationsBeforeReloadFailure > 0) {
+            --registrationsBeforeReloadFailure;
+        }
+        RegisterGeneratedComponents(registry);
+    };
+    Fixture fixture(reflection);
     const auto uuid = CreateUuid();
     assert(uuid);
     const auto project = std::filesystem::temp_directory_path() / ("NexusPrefabEditor-" + *uuid);
@@ -99,7 +114,27 @@ void PrefabEditorTransactions() {
     assert(fixture.properties.Undo());
     assert(level->FindEntity(placed).HasComponent<PrefabInstanceComponent>());
 
+    // 元アセットの読込・マージ・保存用コピー・書き出しには成功し、保存予定データの再読込で失敗させる。
+    const auto readAsset = [&] {
+        std::ifstream input(NativeFilePath(file), std::ios::binary);
+        assert(input);
+        return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    };
+    const auto assetBefore = readAsset();
+    const auto revisionBefore = fixture.properties.History().Revision();
     level->FindEntity(placed).GetComponent<NameComponent>()->name = "Applied name";
+    registrationsBeforeReloadFailure = 4;
+    const auto applyFailure = fixture.edits.UpdatePrefab(assets, placed, PrefabSerializer::Update::Apply);
+    registrationsBeforeReloadFailure = -1;
+    assert(!applyFailure);
+    assert(applyFailure.error().GetMessageText() == "Component registration failed: Injected Prefab reload failure.");
+    assert(readAsset() == assetBefore);
+    assert(fixture.properties.History().Revision() == revisionBefore);
+    assert(fixture.session.GetSelection() == placed);
+    assert(level->GetScene()->GetEntityCount() == 4);
+    assert(level->FindEntity(placed).GetComponent<NameComponent>()->name == "Applied name");
+    assert(level->FindEntity(root).GetComponent<NameComponent>()->name == "Root");
+
     assert(fixture.edits.UpdatePrefab(assets, placed, PrefabSerializer::Update::Apply));
     Level applied;
     assert(PrefabSerializer::Load(file, applied));

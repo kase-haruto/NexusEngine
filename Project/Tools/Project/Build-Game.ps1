@@ -109,8 +109,12 @@ if($Kind -eq 'Editor') { $projects += $targets.editorProject }
 $runtimeOutput = Within $projectRoot (Resolve-OutputReference $targets.runtimeExecutable)
 # 追加Native Moduleは依存順に先行Buildする。主DLLとHostは既存ProjectReferenceを使う。
 & (Join-Path $PSScriptRoot 'Complete-GameDeployment.ps1') -ProjectFile $projectFilePath -EngineManifest $engineFilePath -OutputDirectory ([IO.Path]::GetDirectoryName($runtimeOutput)) -Configuration $Configuration -BuildProfile $BuildProfile -LivePPDirectory $LivePPDirectory -NativeOnly -Rebuild:$Rebuild
+$outputDirectories = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach($relative in $projects) {
     $path = Within $projectRoot $relative
+    $executableRelative = if($relative -eq $targets.editorProject) { $targets.editorExecutable } else { $targets.runtimeExecutable }
+    $executablePath = Within $projectRoot (Resolve-OutputReference $executableRelative)
+    $outputDirectory = [IO.Path]::GetDirectoryName($executablePath)
     $arguments = @($path, '/m', '/verbosity:minimal', "/p:Configuration=$Configuration", '/p:Platform=x64',
         ('/p:NexusEngineRoot=' + (Escape-Property $sdk)), ('/p:NexusEngineManifest=' + (Escape-Property $engineFilePath)),
         ('/p:NexusEngineAssociation=' + $engine.association), ('/p:NexusHostEngineId=' + (Escape-Property $engine.id)),
@@ -120,6 +124,12 @@ foreach($relative in $projects) {
     $arguments += '/p:NexusDeferredModuleDeployment=true'
     $arguments += '/p:NexusManagedRuntime=' + $managedRuntime
     $arguments += '/p:NexusSkipDeploymentTarget=true'
+    # 同じ出力先の最初のHostが配置したMonoを再利用し、全BCLのハッシュ比較を繰り返さない。
+    $monoOutput = Join-Path $outputDirectory 'Mono'
+    if($managedRuntime -ceq 'Mono' -and $outputDirectories.Contains($outputDirectory) -and
+        [IO.File]::Exists((Join-Path $monoOutput 'bin/mono.exe'))) {
+        $arguments += '/p:NexusMonoRoot=' + (Escape-Property $monoOutput)
+    }
     # Scriptsだけの再構築も既存Managed targetsへ伝え、NativeのtargetはBuildのまま維持する。
     $arguments += '/p:NexusManagedRebuild=' + $(if($Rebuild -or $RebuildManaged) { 'true' } else { 'false' })
     if($BuildProfile -ceq 'NativeLivePatch') { $arguments += '/p:NexusLivePPDir=' + (Escape-Property $LivePPDirectory) }
@@ -136,12 +146,14 @@ foreach($relative in $projects) {
     $copyError = $process.StandardError.BaseStream.CopyToAsync([Console]::OpenStandardError())
     $process.WaitForExit(); $null = $copyOutput.GetAwaiter().GetResult(); $null = $copyError.GetAwaiter().GetResult()
     if($process.ExitCode -ne 0) { exit $process.ExitCode }
-    $executableRelative = if($relative -eq $targets.editorProject) { $targets.editorExecutable } else { $targets.runtimeExecutable }
-    $executablePath = Within $projectRoot (Resolve-OutputReference $executableRelative)
-    & (Join-Path $PSScriptRoot 'Complete-GameDeployment.ps1') -ProjectFile $projectFilePath -EngineManifest $engineFilePath -OutputDirectory ([IO.Path]::GetDirectoryName($executablePath)) -Configuration $Configuration -BuildProfile $BuildProfile -LivePPDirectory $LivePPDirectory -SkipNativeBuild -Rebuild:$Rebuild -RebuildManaged:$RebuildManaged
+    [void]$outputDirectories.Add($outputDirectory)
+}
+# 両HostのBuild完了後、共有出力先のModule配置・Metadata生成・DLL照合を一度だけ実行する。
+foreach($outputDirectory in $outputDirectories) {
+    & (Join-Path $PSScriptRoot 'Complete-GameDeployment.ps1') -ProjectFile $projectFilePath -EngineManifest $engineFilePath -OutputDirectory $outputDirectory -Configuration $Configuration -BuildProfile $BuildProfile -LivePPDirectory $LivePPDirectory -SkipNativeBuild -Rebuild:$Rebuild -RebuildManaged:$RebuildManaged
     foreach($dependency in $engine.runtimeFiles) {
         $source = Within $engineRoot $dependency
-        $destination = Join-Path ([IO.Path]::GetDirectoryName($executablePath)) ([IO.Path]::GetFileName($source))
+        $destination = Join-Path $outputDirectory ([IO.Path]::GetFileName($source))
         if([IO.File]::Exists($destination) -and (Content-Hash $source) -ceq (Content-Hash $destination)) { continue }
         try { Copy-Item -LiteralPath $source -Destination $destination -Force }
         catch { throw "Cannot update runtime dependency '$destination'. Close applications using a different version of this DLL before rebuilding." }

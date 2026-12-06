@@ -3,6 +3,7 @@
 
 // c++
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <vector>
 #include <unordered_map>
@@ -68,6 +69,7 @@ namespace NexusEngine {
 		 * \return Shader CompileからVertexBuffer生成までの初期化結果
 		 */
 		[[nodiscard]] Result<void> Initialize(const GraphicsRendererInitializationContext& context) override;
+		void QueueStartupShaders(const std::filesystem::path& shaderDirectory);
 
 		/** \brief Device破棄前にPrimitive用GPU Resourceを解放する */
 		void Shutdown() noexcept override;
@@ -110,6 +112,12 @@ namespace NexusEngine {
 		}
 
 	private:
+		struct StartupShaders {
+			Shader vertex;
+			Shader pixel;
+		};
+		static Result<StartupShaders> CompileStartupShaders(const std::filesystem::path& shaderDirectory);
+		std::future<Result<StartupShaders>> startupShaders_;
         Result<DeformationData> PrepareDeformation(size_t object, uint32_t node, const ModelInstance& pose, uint32_t frame);
         std::vector<std::unique_ptr<FrameDataBuffer>> deformationBuffers_;
 #if defined(NEXUS_GRAPHICS_TESTS)

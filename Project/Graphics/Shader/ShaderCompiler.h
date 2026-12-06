@@ -14,6 +14,7 @@ namespace NexusEngine {
 		std::wstring targetProfile;       //< 例: vs_6_0、ps_6_0
 		bool optimize = true; //< Shader debugging can opt out; CPU Debug need not disable GPU optimization.
         std::vector<std::filesystem::path> includeDirectories;
+        bool cacheAcrossLaunches = false;
 	};
 
 	/*-----------------------------------------------------------------------------------------

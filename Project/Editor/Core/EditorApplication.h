@@ -104,6 +104,11 @@ namespace NexusEngine {
 			intptr_t  lParam) noexcept;
 
 	private:
+		friend class EditorStartup;
+		friend class EditorRenderPreparation;
+		friend class EditorPreviewExtraction;
+		friend class EditorRendererDiagnostics;
+
         ProjectThumbnailService projectThumbnail_; //< 保存と終了に連動するPreview処理
 		ApplicationPaths paths_; //< ホストが選択したGame / Engineのルート
         InputFrame frameInput_; //< Platform値の借用コピー。Editorのfocus判定後だけPlayへ渡す
@@ -135,6 +140,10 @@ namespace NexusEngine {
 		std::future<Result<DecodedImage>> thumbnailBuild_; //< サムネイルの生成もUIスレッドを使わない
 		std::string thumbnailBuildKey_;
 		std::set<std::string> failedThumbnails_;
+		/** \brief 起動と再構成で共通のWorkspaceを組み立てる。
+		 * \param dpiScale 初期のDPI倍率。
+		 * \return Workspaceの構築結果。
+		 */
 		[[nodiscard]] Result<void> CreateWorkspace(float dpiScale);
 		ReflectionValue CaptureReinstancing();
 		void ReleaseReinstancing() noexcept;

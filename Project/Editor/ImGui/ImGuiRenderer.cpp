@@ -88,34 +88,24 @@ void ImGuiRenderer::LoadIconTheme() {
         }
     }
 }
-    void ImGuiRenderer::LoadEditorIcons() {
+    void ImGuiRenderer::QueueInitialEditorIcons() {
         if (iconDirectory_.empty()) {
             return;
-        }
-        std::error_code error;
-        std::filesystem::directory_iterator files(iconDirectory_, error), end;
-        for (; !error && files != end && icons_.size() < 128; files.increment(error)) {
-            if (files->path().extension() != ".png") {
-                continue;
-            }
-            auto image = ReadEditorIcon(files->path());
-            if (!image) {
-                NEXUS_LOG_WARNING("Editor", image.error().GetMessageText());
-                continue;
-            }
-            auto texture = std::make_unique<ImTextureData>();
-            texture->Create(ImTextureFormat_RGBA32, static_cast<int>(image->width), static_cast<int>(image->height));
-            std::memcpy(texture->Pixels, image->rgbaPixels.data(), image->rgbaPixels.size());
-            ImGui::RegisterUserTexture(texture.get());
-            const auto key = files->path().stem().string();
-            UI::SetEditorIcon(key, texture->GetTexRef());
-            icons_.emplace(key, std::move(texture));
         }
         LoadIconTheme();
         iconReloadPaused_ = false;
         const auto started = iconWatcher_.Start(iconDirectory_, false);
         if (!started) {
             NEXUS_LOG_WARNING("Editor", started.error().GetMessageText());
+        }
+
+        // 初回描画前はパスだけを集める。画像のデコードとTextureの登録はフレーム間に分散する。
+        std::error_code error;
+        std::filesystem::directory_iterator files(iconDirectory_, error), end;
+        for (; !error && files != end; files.increment(error)) {
+            if (files->path().extension() == ".png") {
+                initialIcons_.insert(files->path());
+            }
         }
     }
     void ImGuiRenderer::PollEditorIcons() {
@@ -137,38 +127,47 @@ void ImGuiRenderer::LoadIconTheme() {
                 NEXUS_LOG_WARNING("Editor", image.error().GetMessageText());
             }
         }
-        if (iconReloadPaused_) {
-            return;
-        }
-        const auto changed = iconWatcher_.Poll();
-        if (!changed) {
-            NEXUS_LOG_WARNING("Editor", changed.error().GetMessageText());
-            return;
-        }
-        for (const auto &path : changed->paths) {
-            if (path.filename() == "IconSources.json" || path.filename() == "IconTheme.json") {
-                LoadIconTheme();
+        if (!iconReloadPaused_) {
+            const auto changed = iconWatcher_.Poll();
+            if (!changed) {
+                NEXUS_LOG_WARNING("Editor", changed.error().GetMessageText());
+            } else {
+                for (const auto &path : changed->paths) {
+                    if (path.filename() == "IconSources.json" || path.filename() == "IconTheme.json") {
+                        LoadIconTheme();
+                    }
+                    if (path.extension() == ".png") {
+                        changedIcons_.insert(path);
+                        iconsChangedAt_ = std::chrono::steady_clock::now();
+                    }
+                }
+                // GPU使用中の旧SRVを保持し、際限なく差替えた場合は安全に自動更新を停止する。
+                if (retiredIcons_.size() >= 128 || changedIcons_.size() > 128 || changed->overflow) {
+                    iconWatcher_.Stop();
+                    changedIcons_.clear();
+                    iconReloadPaused_ = true;
+                    NEXUS_LOG_WARNING("Editor",
+                                      "Icon reload budget exceeded; restart the editor to load further icon changes.");
+                }
             }
-            if (path.extension() == ".png") {
-                changedIcons_.insert(path);
-                iconsChangedAt_ = std::chrono::steady_clock::now();
-            }
         }
-        // GPU使用中の旧SRVを保持し、際限なく差替えた場合は安全に自動更新を停止する。
-        if (retiredIcons_.size() >= 128 || changedIcons_.size() > 128 || changed->overflow) {
-            iconWatcher_.Stop();
-            changedIcons_.clear();
-            iconReloadPaused_ = true;
-            NEXUS_LOG_WARNING("Editor",
-                              "Icon reload budget exceeded; restart the editor to load further icon changes.");
+        if (iconTask_.valid()) {
             return;
         }
-        if (iconTask_.valid() || changedIcons_.empty() ||
-            std::chrono::steady_clock::now() - iconsChangedAt_ < std::chrono::milliseconds(300)) {
+        // 保存直後のファイルは更新通知が落ち着いてから読み、初回キューとの重複を防ぐ。
+        const bool reloadReady = !changedIcons_.empty() &&
+            std::chrono::steady_clock::now() - iconsChangedAt_ >= std::chrono::milliseconds(300);
+        auto &pending = reloadReady ? changedIcons_ : initialIcons_;
+        if (pending.empty()) {
             return;
         }
-        loadingIcon_ = *changedIcons_.begin();
-        changedIcons_.erase(changedIcons_.begin());
+        loadingIcon_ = *pending.begin();
+        pending.erase(pending.begin());
+        if (reloadReady) {
+            initialIcons_.erase(loadingIcon_);
+        } else if (changedIcons_.contains(loadingIcon_)) {
+            return;
+        }
         std::error_code error;
         if (!std::filesystem::exists(loadingIcon_, error)) {
             const auto key = loadingIcon_.stem().string();
@@ -315,7 +314,7 @@ void ImGuiRenderer::LoadIconTheme() {
 			MulDiv(38, static_cast<int>(GetDpiForWindow(static_cast<HWND>(nativeWindow_))), 96),
 			MulDiv(138, static_cast<int>(GetDpiForWindow(static_cast<HWND>(nativeWindow_))), 96));
 		graphicsSystem_ = context.graphicsSystem;
-		LoadEditorIcons();
+		QueueInitialEditorIcons();
 		return {};
 	}
 
@@ -489,9 +488,9 @@ void ImGuiRenderer::LoadIconTheme() {
 
 	void ImGuiRenderer::Shutdown() noexcept {
             iconWatcher_.Stop();
-            if (iconTask_.valid()) {
-                iconTask_.wait();
-            }
+            // Futureの破棄でデコード終了を待ち、次の初期化に古い画像を持ち越さない。
+            iconTask_ = {};
+            initialIcons_.clear();
             changedIcons_.clear();
             ProjectWindow::ConfigureCustomTitleBar(static_cast<HWND>(nativeWindow_), 0, 0);
             nativeWindow_ = nullptr;

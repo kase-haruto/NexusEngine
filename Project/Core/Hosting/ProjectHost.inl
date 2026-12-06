@@ -419,6 +419,8 @@ int wmain(int argc, wchar_t** argv) {
 	}
 	primitiveRenderer.SetRenderScene(&editor.GetRenderScene());
 	primitiveRenderer.SetModelInput(&editor.GetModelAsset(), &editor.GetModelPose());
+	// Levelの検証済みSceneを接続してから、Graphics Deviceの初期化とShader準備を重ねる。
+	primitiveRenderer.QueueStartupShaders(desc.graphics.shaderDirectory);
 	desc.mode = NexusEngine::FrameworkMode::Editor;
 	desc.deferWindowUntilReady = !hidden;
 	desc.startupProgress = [&startup](NexusEngine::FrameworkStartupStage stage) {

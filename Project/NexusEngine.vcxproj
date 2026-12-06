@@ -278,6 +278,12 @@ xcopy /E /I /Y "$(ProjectDir)Resources" "$(OutDir)Resources"</Command>
     <ClCompile Include="Editor\ImGui\ImGuiStyle.cpp" />
     <ClInclude Include="Editor\ImGui\ImGuiStyle.h" />
     <ClCompile Include="Editor\Core\EditorApplication.cpp" />
+    <ClCompile Include="Editor\Core\EditorStartup.cpp" />
+    <ClInclude Include="Editor\Core\EditorApplicationParts.h" />
+    <ClCompile Include="Editor\Core\EditorAssetPreparation.cpp" />
+    <ClCompile Include="Editor\Core\EditorRenderPreparation.cpp" />
+    <ClCompile Include="Editor\Core\EditorPreviewExtraction.cpp" />
+    <ClCompile Include="Editor\Core\EditorRendererDiagnostics.cpp" />
     <ClCompile Include="Editor\Gui\Core\GuiContext.cpp" />
     <ClCompile Include="Editor\Gui\Widgets\SearchBar.cpp" />
     <ClCompile Include="ThirdParty\imgui\imgui.cpp">
@@ -705,6 +711,15 @@ xcopy /E /I /Y "$(ProjectDir)Resources" "$(OutDir)Resources"</Command>
 <ItemGroup>
     <ClCompile Include="Editor\Services\AnimationStudioDocument.cpp" />
     <ClCompile Include="Editor\Gui\Panels\AnimationStudioPanel.cpp" />
+    <ClCompile Include="Editor\Gui\Panels\AnimationStudioView.cpp" />
+    <ClInclude Include="Editor\Gui\Panels\AnimationStudioView.h" />
+    <ClCompile Include="Editor\Gui\Panels\AnimationStudioToolbar.cpp" />
+    <ClCompile Include="Editor\Gui\Panels\AnimationStudioInput.cpp" />
+    <ClCompile Include="Editor\Gui\Panels\AnimationStudioDiagnostics.cpp" />
+    <ClCompile Include="Editor\Gui\Panels\AnimationStudioPreview.cpp" />
+    <ClCompile Include="Editor\Gui\Panels\AnimationStudioWidgets.cpp" />
+    <ClCompile Include="Editor\Gui\Panels\AnimationStudioController.cpp" />
+    <ClCompile Include="Editor\Gui\Panels\AnimationStudioTracks.cpp" />
   </ItemGroup>
 <ItemGroup><ClCompile Include="Editor\Gui\Nodes\NodeEditor.cpp" /></ItemGroup>
 <ItemGroup>

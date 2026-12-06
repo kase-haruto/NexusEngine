@@ -1,6 +1,7 @@
 #include "Prefab.h"
 
 #include "LevelSerializer.h"
+#include "Foundation/Logging/Logger.h"
 #include "Foundation/Reflection/ReflectionTextArchive.h"
 #include <locale>
 #include "Platform/FileSystem/AssetIdentity.h"
@@ -25,6 +26,11 @@ namespace NexusEngine {
     }
 
     namespace {
+        class OverrideConflict : public std::runtime_error {
+        public:
+            using std::runtime_error::runtime_error;
+        };
+
         using LocalKey = std::pair<uint64_t, uint64_t>;
         using References = std::map<LocalKey, PersistentId>;
 
@@ -156,7 +162,7 @@ namespace NexusEngine {
                 return local;
             }
             if (!base.is_object() || !local.is_object() || !incoming.is_object()) {
-                throw std::runtime_error("Prefab override conflicts at " + path);
+                throw OverrideConflict("Prefab override conflicts at " + path);
             }
             std::set<std::string> keys;
             for (const auto* object : {&base, &local, &incoming}) {
@@ -197,7 +203,7 @@ namespace NexusEngine {
             const auto* edited = std::get_if<Values>(&local.data);
             const auto* updated = std::get_if<Values>(&incoming.data);
             if (!before || !edited || !updated) {
-                throw std::runtime_error("Prefab override conflicts at " + path);
+                throw OverrideConflict("Prefab override conflicts at " + path);
             }
             std::set<std::string> keys;
             for (const auto* values : {before, edited, updated}) {
@@ -653,15 +659,15 @@ namespace NexusEngine {
         }
     }
 
-    Result<void> PrefabSerializer::Save(const std::filesystem::path& path, Level& source, Entity root,
-        bool replace, bool retainRootLink) {
+    static Result<std::string> SerializePrefab(const std::filesystem::path& path, Level& source,
+        Entity root, bool retainRootLink) {
         if(path.extension() != ".nxprefab" || !root.IsAlive() || root.GetScene() != source.GetScene()) {
             return std::unexpected(PrefabError("Invalid prefab output path or source root."));
         }
         try {
             Level staging("Prefab", source.GetReflectionRegistration());
             if(auto loaded = staging.LoadEmpty(); !loaded) {
-                return loaded;
+                return std::unexpected(loaded.error());
             }
             CopySubtree(CollectSubtree(root), staging, true, {}, nullptr, nullptr, false, retainRootLink);
             if (!source.ResourceRoot().empty() || !source.InputAssetRoot().empty()) {
@@ -672,12 +678,21 @@ namespace NexusEngine {
             std::ostringstream output;
             output << "NEXUS_PREFAB 1\n";
             if(auto saved = LevelSerializer::Save(output, staging); !saved) {
-                return saved;
+                return std::unexpected(saved.error());
             }
-            return WriteFileAtomically(path, output.str(), replace);
+            return output.str();
         } catch(const std::exception& exception) {
             return std::unexpected(PrefabError(exception.what()));
         }
+    }
+
+    Result<void> PrefabSerializer::Save(const std::filesystem::path& path, Level& source, Entity root,
+        bool replace, bool retainRootLink) {
+        auto bytes = SerializePrefab(path, source, root, retainRootLink);
+        if (!bytes) {
+            return std::unexpected(bytes.error());
+        }
+        return WriteFileAtomically(path, *bytes, replace);
     }
 
     Result<void> PrefabSerializer::SaveDocument(const std::filesystem::path& path, Level& level, bool replace) {
@@ -691,21 +706,26 @@ namespace NexusEngine {
         }
     }
 
+    static Result<void> ReadPrefabDocument(std::istream& input, const std::filesystem::path& path,
+        Level& destination) {
+        std::string header;
+        if (path.extension() != ".nxprefab" || !std::getline(input, header) || header != "NEXUS_PREFAB 1") {
+            return std::unexpected(PrefabError("Invalid prefab header or version."));
+        }
+        return LevelSerializer::Load(input, destination, true);
+    }
+
     Result<void> PrefabSerializer::Load(const std::filesystem::path& path, Level& destination) {
         try {
             std::ifstream input(NativeFilePath(path), std::ios::binary);
-            std::string header;
-            if(path.extension() != ".nxprefab" || !std::getline(input, header) || header != "NEXUS_PREFAB 1") {
-                return std::unexpected(PrefabError("Invalid prefab header or version."));
-            }
-            return LevelSerializer::Load(input, destination, true);
+            return ReadPrefabDocument(input, path, destination);
         } catch(const std::exception& exception) {
             return std::unexpected(PrefabError(exception.what()));
         }
     }
 
-    Result<void> PrefabSerializer::LoadResolved(const std::filesystem::path& path, Level& destination,
-        const std::filesystem::path& assets) {
+    static Result<void> LoadResolvedPrefab(const std::filesystem::path& path, Level& destination,
+        const std::filesystem::path& assets, std::istream* staged = nullptr) {
         // Runtimeとサムネイルのworkerは、それぞれの読込経路だけで循環を検出する。
         thread_local std::vector<std::filesystem::path> resolving;
         try {
@@ -721,7 +741,8 @@ namespace NexusEngine {
                 }
             } pop{resolving};
 
-            if (auto loaded = Load(path, destination); !loaded) {
+            if (auto loaded = staged ? ReadPrefabDocument(*staged, path, destination)
+                                     : PrefabSerializer::Load(path, destination); !loaded) {
                 return loaded;
             }
             std::vector<PersistentId> instances;
@@ -733,7 +754,8 @@ namespace NexusEngine {
                 });
             for (const auto id : instances) {
                 // 依存先アセットは元のUUIDで解決し、Prefab文書内の上書き値を三者比較で維持する。
-                auto updated = UpdateInstance(assets, destination, destination.FindEntity(id), Update::Refresh);
+                auto updated = PrefabSerializer::UpdateInstance(assets, destination, destination.FindEntity(id),
+                    PrefabSerializer::Update::Refresh);
                 if (!updated) {
                     return updated;
                 }
@@ -742,6 +764,11 @@ namespace NexusEngine {
         } catch (const std::exception& exception) {
             return std::unexpected(PrefabError(exception.what()));
         }
+    }
+
+    Result<void> PrefabSerializer::LoadResolved(const std::filesystem::path& path, Level& destination,
+        const std::filesystem::path& assets) {
+        return LoadResolvedPrefab(path, destination, assets);
     }
 
     Result<void> PrefabSerializer::SaveVariant(const std::filesystem::path& path, Level& host,
@@ -789,93 +816,159 @@ namespace NexusEngine {
         }
     }
 
-    Result<void> PrefabSerializer::UpdateInstance(const std::filesystem::path& assets, Level& level,
-        Entity selected, Update operation, bool* changed) {
-        if (changed) {
-            *changed = false;
+    // 候補Scene内の一つのインスタンスを更新する。競合はSceneを書き換える前に判定する。
+    static bool MergeInstance(Level& level, Entity selected, PrefabSerializer::Update operation,
+        Level& definition, std::unique_ptr<Scene>* original = nullptr) {
+        using Update = PrefabSerializer::Update;
+        const auto* selectedLink = selected.GetComponent<PrefabInstanceComponent>();
+        if (!selectedLink) {
+            throw std::runtime_error("Select a Prefab instance.");
         }
-        std::unique_ptr<Scene> original;
+        const auto instance = selectedLink->instance;
+        const auto assetId = selectedLink->assetId;
+        auto root = level.FindEntity(instance);
+        if (!root.IsAlive() || !root.HasComponent<PrefabInstanceComponent>()) {
+            throw std::runtime_error("Prefab instance root is missing.");
+        }
+        const auto* link = root.GetComponent<PrefabInstanceComponent>();
+        const auto rootKey = FormatEntityReference(link->localId);
+        const bool inheritRootTransform = link->inheritRootTransform;
+        const auto sourceRoot = SingleRoot(*definition.GetScene());
+        const auto source = DefinitionMembers(sourceRoot);
+        ComponentReflection registry;
+        level.GetReflectionRegistration().RegisterComponents(registry);
+        const auto incoming = CaptureGraph(sourceRoot, source, registry, false, inheritRootTransform);
+        const auto current = CaptureGraph(root, InstanceMembers(level, root), registry, true, inheritRootTransform);
+        const bool apply = operation == Update::Apply;
+        const auto local = apply ? CaptureGraph(root, InstanceMembers(level, root), registry,
+            false, inheritRootTransform) : current;
+        auto merged = incoming;
+        if (operation != Update::Revert) {
+            if (link->baseline.empty()) {
+                if (!SameValue(current, incoming)) {
+                    throw OverrideConflict("Prefab baseline is missing. Revert the instance to establish a baseline.");
+                }
+            } else {
+                merged = Merge(DecodeBaseline(link->baseline), local, incoming);
+            }
+        }
+        const auto& assetValues = apply ? merged : incoming;
+        const auto newBaseline = EncodeBaseline(assetValues);
+        const auto sceneValues = apply ? Merge(local, current, merged) : merged;
+        if (SameValue(sceneValues, current) && newBaseline == link->baseline &&
+            (!apply || SameValue(merged, incoming))) {
+            return false;
+        }
+        if (apply) {
+            RestoreGraph(definition, sourceRoot, source, merged, registry, rootKey, nullptr, {}, {}, inheritRootTransform);
+        }
+
+        // Runtimeの単独更新では、変更が確定した時点でだけ作業用Sceneを作る。
+        if (original) {
+            auto candidate = level.GetScene()->Clone();
+            if (!candidate) {
+                throw std::runtime_error("Cannot copy the Prefab instance scene.");
+            }
+            *original = level.ExchangeScene(std::move(candidate));
+            root = level.FindEntity(instance);
+        }
+        RestoreGraph(level, root, InstanceMembers(level, root), sceneValues, registry, rootKey,
+            &std::get<Values>(assetValues.data), assetId, newBaseline, inheritRootTransform);
+        return true;
+    }
+
+    static Result<bool> UpdateCandidate(const std::filesystem::path& assets, Level& level,
+        Entity selected, PrefabSerializer::Update operation, bool refreshPeers,
+        const PrefabSerializer::AssetStaging& stage, std::unique_ptr<Scene>* original = nullptr) {
+        using Update = PrefabSerializer::Update;
         try {
-            const auto* selectedLink = selected.GetComponent<PrefabInstanceComponent>();
-            if (!selectedLink) {
-                throw std::runtime_error("Select a Prefab instance.");
+            const auto* link = selected.GetComponent<PrefabInstanceComponent>();
+            if (!link) {
+                return std::unexpected(PrefabError("Select a Prefab instance."));
             }
-            const auto instance = selectedLink->instance;
-            const auto assetId = selectedLink->assetId;
-            auto root = level.FindEntity(instance);
-            if (!root.IsAlive() || !root.HasComponent<PrefabInstanceComponent>()) {
-                throw std::runtime_error("Prefab instance root is missing.");
-            }
-            const auto* link = root.GetComponent<PrefabInstanceComponent>();
-            const auto rootKey = FormatEntityReference(link->localId);
-            const bool inheritRootTransform = link->inheritRootTransform;
+            const auto assetId = link->assetId;
+            const auto instance = link->instance;
             auto path = ResolveAssetIdentity(assets, assetId);
             if (!path) {
                 return std::unexpected(path.error());
             }
             const auto modified = std::filesystem::last_write_time(*path);
             Level definition("Prefab", level.GetReflectionRegistration());
-            if (auto loaded = LoadResolved(*path, definition, assets); !loaded) {
-                return loaded;
+            if (auto loaded = PrefabSerializer::LoadResolved(*path, definition, assets); !loaded) {
+                return std::unexpected(loaded.error());
             }
-            const auto sourceRoot = SingleRoot(*definition.GetScene());
-            const auto source = DefinitionMembers(sourceRoot);
-            ComponentReflection registry;
-            level.GetReflectionRegistration().RegisterComponents(registry);
-            const auto incoming = CaptureGraph(sourceRoot, source, registry, false, inheritRootTransform);
-            const auto current = CaptureGraph(root, InstanceMembers(level, root), registry, true, inheritRootTransform);
-            const bool apply = operation == Update::Apply;
-            const auto local = apply ? CaptureGraph(root, InstanceMembers(level, root), registry,
-                false, inheritRootTransform) : current;
-            auto merged = incoming;
-            if (operation != Update::Revert) {
-                if (link->baseline.empty()) {
-                    if (!SameValue(current, incoming)) {
-                        throw std::runtime_error("Prefab baseline is missing. Revert the instance to establish a baseline.");
-                    }
-                } else {
-                    merged = Merge(DecodeBaseline(link->baseline), local, incoming);
-                }
+            if (!MergeInstance(level, selected, operation, definition, original)) {
+                return false;
             }
-            const auto& assetValues = apply ? merged : incoming;
-            const auto newBaseline = EncodeBaseline(assetValues);
-            const auto sceneValues = apply ? Merge(local, current, merged) : merged;
-            if (SameValue(sceneValues, current) && newBaseline == link->baseline &&
-                (!apply || SameValue(merged, incoming))) {
-                return {};
-            }
-            if (apply) {
-                RestoreGraph(definition, sourceRoot, source, merged, registry, rootKey, nullptr, {}, {}, inheritRootTransform);
+            if (operation != Update::Apply) {
+                return true;
             }
 
-            // 反映・Hierarchy検証・安定した参照の付け替えを候補Sceneで行う。失敗は一括で戻す。
-            auto candidate = level.GetScene()->Clone();
-            if (!candidate) {
-                throw std::runtime_error("Cannot copy the Prefab instance scene.");
+            auto bytes = SerializePrefab(*path, definition, SingleRoot(*definition.GetScene()), true);
+            if (!bytes) {
+                return std::unexpected(bytes.error());
             }
-            original = level.ExchangeScene(std::move(candidate));
-            root = level.FindEntity(instance);
-            RestoreGraph(level, root, InstanceMembers(level, root), sceneValues, registry, rootKey,
-                &std::get<Values>(assetValues.data), assetId, newBaseline, inheritRootTransform);
-            if (apply) {
-                if (std::filesystem::last_write_time(*path) != modified) {
-                    throw std::runtime_error("Prefab asset changed during Apply.");
+            if (refreshPeers) {
+                // 保存後の再読込で初めて発覚していた書式エラーを、アセットの置換前に検出する。
+                std::istringstream input(*bytes);
+                Level validated("Prefab", level.GetReflectionRegistration());
+                if (auto loaded = LoadResolvedPrefab(*path, validated, assets, &input); !loaded) {
+                    return std::unexpected(loaded.error());
                 }
-                if (auto saved = SaveDocument(*path, definition, true); !saved) {
-                    level.ExchangeScene(std::move(original));
-                    return saved;
+
+                std::vector<PersistentId> peers;
+                level.GetScene()->ForEach<PrefabInstanceComponent, PersistentIdComponent>(
+                    [&](Entity, const PrefabInstanceComponent& other, const PersistentIdComponent& id) {
+                        if (other.assetId == assetId && other.instance == id.value && id.value != instance) {
+                            peers.push_back(id.value);
+                        }
+                    });
+                for (const auto id : peers) {
+                    try {
+                        MergeInstance(level, level.FindEntity(id), Update::Refresh, validated);
+                    } catch (const OverrideConflict& conflict) {
+                        // 編集内容が競合するインスタンスは既存の基準値と上書き値を維持する。
+                        NEXUS_LOG_WARNING("Prefab", conflict.what());
+                    }
                 }
             }
-            if (changed) {
-                *changed = true;
+            if (std::filesystem::last_write_time(*path) != modified) {
+                return std::unexpected(PrefabError("Prefab asset changed during Apply."));
             }
-            return {};
+            if (auto staged = stage(*path, std::move(*bytes)); !staged) {
+                return std::unexpected(staged.error());
+            }
+            return true;
         } catch (const std::exception& exception) {
-            if (original) {
-                level.ExchangeScene(std::move(original));
-            }
             return std::unexpected(PrefabError(exception.what()));
         }
+    }
+
+    Result<bool> PrefabSerializer::UpdateEditingCandidate(const std::filesystem::path& assets, Level& level,
+        Entity selected, Update operation, const AssetStaging& stage) {
+        return UpdateCandidate(assets, level, selected, operation, true, stage);
+    }
+
+    Result<void> PrefabSerializer::UpdateInstance(const std::filesystem::path& assets, Level& level,
+        Entity selected, Update operation, bool* changed) {
+        if (changed) {
+            *changed = false;
+        }
+        std::unique_ptr<Scene> original;
+        const auto updated = UpdateCandidate(assets, level, selected, operation, false,
+            [](const std::filesystem::path& path, std::string bytes) {
+                return WriteFileAtomically(path, bytes, true);
+            }, &original);
+        if (!updated && original) {
+            level.ExchangeScene(std::move(original));
+        }
+        if (!updated) {
+            return std::unexpected(updated.error());
+        }
+        if (changed) {
+            *changed = *updated;
+        }
+        return {};
     }
 
     Result<Entity> Level::DuplicatePrefab(Entity root) {

@@ -194,6 +194,7 @@ bool SceneEditService::Execute(std::string label, const std::function<bool(Level
     if(!candidate) return false;
     const std::vector<PersistentId> selected(session_.Selection().All().begin(), session_.Selection().All().end());
     auto original = level->ExchangeScene(std::move(candidate));
+    bool assetCommitted = false;
     try {
         if(!apply(*level)) {
             level->ExchangeScene(std::move(original));
@@ -201,14 +202,17 @@ bool SceneEditService::Execute(std::string label, const std::function<bool(Level
         }
         auto result = level->GetScene()->Clone();
         if(!result) {
-            if (restoreAsset) {
-                restoreAsset(true);
-            }
             level->ExchangeScene(std::move(original));
             session_.Selection().Replace(selected); return false;
         }
         // immutable snapshotはUndo/Redo closure間だけで共有。GPU資源は含まない。
-        std::shared_ptr<const Scene> before(original->Clone()), after(std::move(result));
+        auto beforeSnapshot = original->Clone();
+        if (!beforeSnapshot) {
+            level->ExchangeScene(std::move(original));
+            session_.Selection().Replace(selected);
+            return false;
+        }
+        std::shared_ptr<const Scene> before(std::move(beforeSnapshot)), after(std::move(result));
         const std::vector<PersistentId> selectionAfter(session_.Selection().All().begin(), session_.Selection().All().end());
         const auto restore = [this, level, restoreAsset](const std::shared_ptr<const Scene>& snapshot,
             const std::vector<PersistentId>& selection, bool undo) {
@@ -223,12 +227,22 @@ bool SceneEditService::Execute(std::string label, const std::function<bool(Level
             session_.Selection().Replace(selection);
             return true;
         };
-        properties_.History().Record({std::move(label),
+        EditorHistory::Operation history{std::move(label),
             [restore, before, selected] { return restore(before, selected, true); },
-            [restore, after, selectionAfter] { return restore(after, selectionAfter, false); }});
+            [restore, after, selectionAfter] { return restore(after, selectionAfter, false); }};
+        // スナップショットと履歴の生成が済むまでアセットを確定しない。
+        if (restoreAsset) {
+            if (!restoreAsset(false)) {
+                level->ExchangeScene(std::move(original));
+                session_.Selection().Replace(selected);
+                return false;
+            }
+            assetCommitted = true;
+        }
+        properties_.History().Record(std::move(history));
         return true;
     } catch(...) {
-        if (restoreAsset) {
+        if (assetCommitted) {
             restoreAsset(true);
         }
         level->ExchangeScene(std::move(original));
@@ -411,37 +425,20 @@ Result<void> SceneEditService::UpdatePrefab(const std::filesystem::path& assets,
     Result<void> result;
     bool changed = true;
     const auto edited = Execute(label, [&](Level& level) {
-        const auto selected = level.FindEntity(entity);
-        const auto* link = selected.GetComponent<PrefabInstanceComponent>();
-        const auto assetId = link ? link->assetId : std::string{};
-        const auto instance = link ? link->instance : PersistentId{};
-        result = PrefabSerializer::UpdateInstance(assets, level, selected, operation, &changed);
-        if (!result || !changed || !apply) {
-            return result.has_value() && changed;
-        }
-        const auto after = ReadPrefabBytes(assetEdit->file);
-        if (!after) {
-            result = std::unexpected(Error(ErrorCategory::FileSystem, 50, "Could not read the updated Prefab asset."));
+        const auto update = PrefabSerializer::UpdateEditingCandidate(assets, level, level.FindEntity(entity),
+            operation, [&](const std::filesystem::path& path, std::string bytes) -> Result<void> {
+                if (!assetEdit || path != assetEdit->file) {
+                    return std::unexpected(Error(ErrorCategory::FileSystem, 50, "Prefab asset path changed during Apply."));
+                }
+                assetEdit->after = std::move(bytes);
+                return {};
+            });
+        if (!update) {
+            result = std::unexpected(update.error());
             return false;
         }
-        assetEdit->after = *after;
-
-        // 同じアセットの配置済みインスタンスも更新し、競合しているインスタンスは保持する。
-        std::vector<PersistentId> instances;
-        level.GetScene()->ForEach<PrefabInstanceComponent, PersistentIdComponent>(
-            [&](Entity, const PrefabInstanceComponent& other, const PersistentIdComponent& id) {
-                if (other.assetId == assetId && other.instance == id.value && other.instance != instance) {
-                    instances.push_back(id.value);
-                }
-            });
-        for (const auto id : instances) {
-            const auto refreshed = PrefabSerializer::UpdateInstance(assets, level, level.FindEntity(id),
-                PrefabSerializer::Update::Refresh);
-            if (!refreshed) {
-                NEXUS_LOG_WARNING("Prefab", refreshed.error().GetMessageText());
-            }
-        }
-        return true;
+        changed = *update;
+        return changed;
     }, std::move(restoreAsset));
     if (!edited && changed && result) {
         return std::unexpected(Error(ErrorCategory::Scene, 50, "Could not complete the Prefab operation."));

@@ -249,6 +249,8 @@ void GitService::ReadOperation() {
     std::string output(256 * 1024, '\0');
     input.read(output.data(), static_cast<std::streamsize>(output.size()));
     output.resize(static_cast<size_t>(input.gcount()));
+    // 上限と同じ長さの出力は省略扱いにしない。
+    result_.truncated |= input.peek() != std::char_traits<char>::eof();
     result_.output += output;
 }
 

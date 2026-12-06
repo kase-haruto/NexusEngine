@@ -458,7 +458,6 @@ void EditorWorkspace::RequestExit() {
     }
     if(animationStudio_.HasUnsaved()) {
         animationStudio_.exitRequested = true;
-        panels_.Open("AnimationStudio");
         return;
     }
     curveExitApproved_ = false;
@@ -869,6 +868,48 @@ void EditorWorkspace::Draw(const InputFrame* editorInput) {
             rigExitApproved_ = true;
             ImGui::CloseCurrentPopup();
             RequestExit();
+        }
+        ImGui::EndPopup();
+    }
+    auto& studioDocument = animationStudio_;
+    if(studioDocument.exitRequested) {
+        if(studioDocument.HasUnsaved() && !ImGui::IsPopupOpen("未保存のアニメーション")) {
+            ImGui::OpenPopup("未保存のアニメーション");
+        } else if(!studioDocument.HasUnsaved()) {
+            studioDocument.exitRequested = false;
+            studioDocument.exitReady = true;
+        }
+    }
+    // Studioのドッキング状態に依存せず、メイン画面で終了確認を操作できるようにする。
+    if(ImGui::IsPopupOpen("未保存のアニメーション")) {
+        ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
+    }
+    if(ImGui::BeginPopupModal("未保存のアニメーション", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("編集中のすべてのアニメーションを保存しますか？");
+        bool proceed = false;
+        if(ImGui::Button("すべて保存して終了")) {
+            const auto result = studioDocument.SaveAll();
+            studioDocument.Report(result);
+            proceed = result.has_value();
+        }
+        ImGui::SameLine();
+        if(ImGui::Button("破棄して終了")) {
+            studioDocument.DiscardOnExit();
+            proceed = true;
+        }
+        ImGui::SameLine();
+        if(ImGui::Button("キャンセル")) {
+            studioDocument.exitRequested = false;
+            ImGui::CloseCurrentPopup();
+        }
+        if(proceed) {
+            studioDocument.StopPreview(session_);
+            studioDocument.exitRequested = false;
+            studioDocument.exitReady = true;
+            ImGui::CloseCurrentPopup();
+        } else if(studioDocument.error) {
+            ImGui::TextWrapped("%s", studioDocument.status.c_str());
         }
         ImGui::EndPopup();
     }
