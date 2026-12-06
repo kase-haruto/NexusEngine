@@ -53,7 +53,6 @@ namespace NexusEngine {
         /** \brief Managed bootstrapの起動・停止はPlay用GameRuntimeへ委譲する */
         [[nodiscard]] bool SetCSharpRuntime(CSharpRuntimeSettings settings) { return session_.SetCSharpRuntime(std::move(settings)); }
 		/** \brief 既存Renderer診断画面を必要時だけ描く */
-		void ShowLegacyDiagnostics();
 		/** \brief Application所有Rendererの設定窓口を非所有接続する */
 		void SetShadowSystem(ShadowSystem* shadows) noexcept {
 			shadows_ = shadows;
@@ -179,7 +178,6 @@ namespace NexusEngine {
 		// panels
 		std::unique_ptr<EditorWorkspace> workspace_; //< PanelとEditorサービスの組立
 		std::vector<std::function<void(EditorWorkspace&)>> editorExtensions_; //< Workspace初期化時に一度呼ぶ機能登録
-		bool showLegacyDiagnostics_ = false; //< 既存描画診断の表示要求
 		std::optional<ModelInstance> editPose_; //< 再生中だけ保持する編集時のAnimation状態
 
 		// demo用モデル描画

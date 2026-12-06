@@ -5,6 +5,7 @@
 #include "../Common/DDGI.hlsli"
 RaytracingAccelerationStructure opticalScene : register(t0);
 ByteAddressBuffer surfaceData : register(t1);
+ByteAddressBuffer hitVertices : register(t2); // BLASと同じ変形済みストリーム
 // ローカル定数で形状を識別し、GeometryIndex()を持たないDXR Tier1.0にも対応する。
 cbuffer GeometryRecord : register(b1) { uint geometryRecordIndex; };
 cbuffer OpticalConstants : register(b0)
@@ -59,13 +60,12 @@ void OpticalHit(inout Surface payload, BuiltInTriangleIntersectionAttributes att
             bool reject = mr.x == 0 || rayParameters.w == 0 || reflectionTargets.z == 0;
             if(!reject) {
                 uint4 streams=surfaceData.Load4(geometry), range=surfaceData.Load4(geometry+16);
-                ByteAddressBuffer vb=ResourceDescriptorHeap[NonUniformResourceIndex(streams.x)];
                 ByteAddressBuffer ib=ResourceDescriptorHeap[NonUniformResourceIndex(streams.y)];
                 uint start=range.x+PrimitiveIndex()*3;
                 uint3 indices=uint3(ReadIndex(ib,start,streams.w),ReadIndex(ib,start+1,streams.w),ReadIndex(ib,start+2,streams.w))+range.y;
                 float3 bary=float3(1-attr.barycentrics.x-attr.barycentrics.y,attr.barycentrics);
-                float2 uv=asfloat(vb.Load2(indices.x*streams.z+24))*bary.x +
-                    asfloat(vb.Load2(indices.y*streams.z+24))*bary.y + asfloat(vb.Load2(indices.z*streams.z+24))*bary.z;
+                float2 uv=asfloat(hitVertices.Load2(indices.x*streams.z+24))*bary.x +
+                    asfloat(hitVertices.Load2(indices.y*streams.z+24))*bary.y + asfloat(hitVertices.Load2(indices.z*streams.z+24))*bary.z;
                 float4 uvTransform = asfloat(surfaceData.Load4(geometry + 144));
                 uv = uv * uvTransform.xy + uvTransform.zw;
                 uint4 maps=surfaceData.Load4(geometry+96);
@@ -84,32 +84,31 @@ void OpticalHit(inout Surface payload, BuiltInTriangleIntersectionAttributes att
     payload.padding = geometryRecordIndex + 1;
     const uint4 buffers = surfaceData.Load4(geometry);
     const uint4 draw = surfaceData.Load4(geometry + 16);
-    ByteAddressBuffer vertices = ResourceDescriptorHeap[NonUniformResourceIndex(buffers.x)];
     ByteAddressBuffer indices = ResourceDescriptorHeap[NonUniformResourceIndex(buffers.y)];
     const uint first = draw.x + PrimitiveIndex() * 3;
     const uint3 vertex = uint3(ReadIndex(indices, first, buffers.w), ReadIndex(indices, first + 1, buffers.w),
         ReadIndex(indices, first + 2, buffers.w)) + draw.y;
     const uint3 addresses = vertex * buffers.z;
     const float3 weights = float3(1 - attr.barycentrics.x - attr.barycentrics.y, attr.barycentrics);
-    float3 normal = asfloat(vertices.Load3(addresses.x + 12)) * weights.x +
-        asfloat(vertices.Load3(addresses.y + 12)) * weights.y + asfloat(vertices.Load3(addresses.z + 12)) * weights.z;
+    float3 normal = asfloat(hitVertices.Load3(addresses.x + 12)) * weights.x +
+        asfloat(hitVertices.Load3(addresses.y + 12)) * weights.y + asfloat(hitVertices.Load3(addresses.z + 12)) * weights.z;
     const row_major float4x4 transform = float4x4(asfloat(surfaceData.Load4(instance)),
         asfloat(surfaceData.Load4(instance + 16)), asfloat(surfaceData.Load4(instance + 32)), asfloat(surfaceData.Load4(instance + 48)));
     payload.normal = normalize(mul(float4(normal, 0), transform).xyz);
     // 法線マップによって法線が三角形の裏へ向くことがある。
     // 幾何法線でレイの始点をずらし、自己交差や光漏れを防ぐ。
-    float3 edgeOrigin = asfloat(vertices.Load3(addresses.x));
-    float3 edgeA = mul(ObjectToWorld3x4(), float4(asfloat(vertices.Load3(addresses.y)) - edgeOrigin, 0));
-    float3 edgeB = mul(ObjectToWorld3x4(), float4(asfloat(vertices.Load3(addresses.z)) - edgeOrigin, 0));
+    float3 edgeOrigin = asfloat(hitVertices.Load3(addresses.x));
+    float3 edgeA = mul(ObjectToWorld3x4(), float4(asfloat(hitVertices.Load3(addresses.y)) - edgeOrigin, 0));
+    float3 edgeB = mul(ObjectToWorld3x4(), float4(asfloat(hitVertices.Load3(addresses.z)) - edgeOrigin, 0));
     payload.geometricNormal = SafeNormalize(cross(edgeA, edgeB), payload.normal);
     if(dot(payload.geometricNormal, payload.normal) < 0) payload.geometricNormal = -payload.geometricNormal;
     payload.front = dot(payload.geometricNormal, WorldRayDirection()) < 0;
-    float2 uv = asfloat(vertices.Load2(addresses.x + 24)) * weights.x +
-        asfloat(vertices.Load2(addresses.y + 24)) * weights.y + asfloat(vertices.Load2(addresses.z + 24)) * weights.z;
+    float2 uv = asfloat(hitVertices.Load2(addresses.x + 24)) * weights.x +
+        asfloat(hitVertices.Load2(addresses.y + 24)) * weights.y + asfloat(hitVertices.Load2(addresses.z + 24)) * weights.z;
     float4 uvTransform = asfloat(surfaceData.Load4(geometry + 144));
     uv = uv * uvTransform.xy + uvTransform.zw;
-    float3 vertexColor = asfloat(vertices.Load3(addresses.x + 32)) * weights.x +
-        asfloat(vertices.Load3(addresses.y + 32)) * weights.y + asfloat(vertices.Load3(addresses.z + 32)) * weights.z;
+    float3 vertexColor = asfloat(hitVertices.Load3(addresses.x + 32)) * weights.x +
+        asfloat(hitVertices.Load3(addresses.y + 32)) * weights.y + asfloat(hitVertices.Load3(addresses.z + 32)) * weights.z;
     payload.color = asfloat(surfaceData.Load4(geometry + 32)).rgb * vertexColor;
     if (draw.z != 0)
     {
@@ -146,19 +145,19 @@ void OpticalHit(inout Surface payload, BuiltInTriangleIntersectionAttributes att
         payload.ao = MaterialOcclusion(map.SampleLevel(state, uv, 0).r, emissionAO.w);
     }
     if(maps.x != 0) {
-        float4 tangent = asfloat(vertices.Load4(addresses.x + 80)) * weights.x +
-            asfloat(vertices.Load4(addresses.y + 80)) * weights.y + asfloat(vertices.Load4(addresses.z + 80)) * weights.z;
+        float4 tangent = asfloat(hitVertices.Load4(addresses.x + 80)) * weights.x +
+            asfloat(hitVertices.Load4(addresses.y + 80)) * weights.y + asfloat(hitVertices.Load4(addresses.z + 80)) * weights.z;
         float3 n = payload.normal, t, b;
         if(abs(tangent.w) > 0.5 && dot(tangent.xyz, tangent.xyz) > 1e-12) {
             t = mul(ObjectToWorld3x4(), float4(tangent.xyz, 0));
             t = SafeNormalize(t - n * dot(n, t), float3(1, 0, 0));
             b = cross(n, t) * tangent.w * (determinant((float3x3)ObjectToWorld3x4()) < 0 ? -1 : 1);
         } else {
-            float3 p0 = asfloat(vertices.Load3(addresses.x));
-            float3 e1 = asfloat(vertices.Load3(addresses.y)) - p0, e2 = asfloat(vertices.Load3(addresses.z)) - p0;
-            float2 uv0 = asfloat(vertices.Load2(addresses.x + 24));
-            float2 uv1 = (asfloat(vertices.Load2(addresses.y + 24)) - uv0) * uvTransform.xy;
-            float2 uv2 = (asfloat(vertices.Load2(addresses.z + 24)) - uv0) * uvTransform.xy;
+            float3 p0 = asfloat(hitVertices.Load3(addresses.x));
+            float3 e1 = asfloat(hitVertices.Load3(addresses.y)) - p0, e2 = asfloat(hitVertices.Load3(addresses.z)) - p0;
+            float2 uv0 = asfloat(hitVertices.Load2(addresses.x + 24));
+            float2 uv1 = (asfloat(hitVertices.Load2(addresses.y + 24)) - uv0) * uvTransform.xy;
+            float2 uv2 = (asfloat(hitVertices.Load2(addresses.z + 24)) - uv0) * uvTransform.xy;
             float det = uv1.x * uv2.y - uv1.y * uv2.x;
             t = abs(det) > 1e-10 ? mul(ObjectToWorld3x4(), float4((e1 * uv2.y - e2 * uv1.y) / det, 0)) : 0;
             b = abs(det) > 1e-10 ? mul(ObjectToWorld3x4(), float4((e2 * uv1.x - e1 * uv2.x) / det, 0)) : 0;
@@ -234,7 +233,7 @@ float3 MetalReflectedRadiance(Surface receiver, float3 position, float3 v, uint2
             float3 normal = hit.front != 0 ? hit.normal : -hit.normal;
             SurfaceData s = MakeSurface(hit.color,hit.metallic,hit.roughness,normal,hit.ao,hit.emissive);
             float3 light = SafeNormalize(lightDirectionIntensity.xyz,float3(0,1,0));
-            float visible = !Occluded(Offset(p,hit.geometricNormal,light),light);
+            float visible = !Occluded(Offset(p,hit.geometricNormal,light), light, 3.402823e+38);
             float4 gi = EvaluateBakedLighting(s,-l,p,0,bakedLighting,environment);
             float4 dynamicGI = EvaluateDDGILighting(s,-l,p,ddgi,environment);
             if(dynamicGI.a > .5) gi = dynamicGI;
@@ -281,7 +280,7 @@ void OpticalRaygen()
         float3 p = nearPosition + direction * primary.distance;
         SurfaceData s = MakeSurface(primary.color,primary.metallic,primary.roughness,primary.normal,primary.ao,primary.emissive);
         float3 light = SafeNormalize(lightDirectionIntensity.xyz,float3(0,1,0));
-        float visible = !Occluded(Offset(p,primary.geometricNormal,light),light);
+        float visible = !Occluded(Offset(p,primary.geometricNormal,light), light, 3.402823e+38);
         float4 gi = EvaluateBakedLighting(s,-direction,p,0,bakedLighting,environment);
         float4 dynamicGI = EvaluateDDGILighting(s,-direction,p,ddgi,environment);
         if(dynamicGI.a > .5) gi = dynamicGI;
@@ -319,7 +318,7 @@ void OpticalRaygen()
         const float3 normal = hit.front != 0 ? hit.normal : -hit.normal;
         const float diffuse = (1 - hit.reflectivity) * (1 - hit.transmission);
         float3 l = SafeNormalize(lightDirectionIntensity.xyz, float3(0, 1, 0));
-        float visibility = lightDirectionIntensity.w > 0 && Occluded(Offset(position, hit.geometricNormal, l), l) ? 0 : 1;
+        float visibility = lightDirectionIntensity.w > 0 && Occluded(Offset(position, hit.geometricNormal, l), l, 3.402823e+38) ? 0 : 1;
         SurfaceData surface = MakeSurface(hit.color, hit.metallic, hit.roughness, normal, hit.ao, hit.emissive);
         // 通常PBRローブと理想反射・透過の重みを分配し、
         // 同じエネルギーをIBLとDXRで二重加算しない。

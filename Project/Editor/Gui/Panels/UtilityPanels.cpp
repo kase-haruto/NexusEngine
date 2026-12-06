@@ -335,10 +335,18 @@ namespace NexusEngine {
 		}
 		ImGui::TextUnformatted(context.text.Text("console.help").c_str());
 	}
+    PreferencesPanel::PreferencesPanel(EditorSettingsStore& settings, std::function<void()> changed,
+        std::function<void(const LocalizationService&)> rendering)
+        : settings_(settings), changed_(std::move(changed)), rendering_(std::move(rendering)) {
+    }
+    std::array<float, 2> PreferencesPanel::InitialSize() const noexcept {
+        // 翻訳された項目名と値を並べて表示できる幅を初回表示で確保する。
+        return {740, 410};
+    }
 	void PreferencesPanel::Draw(const EditorContext& context) {
 		bool changed = false;
 		if(!ImGui::BeginTable("PreferencesLayout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) return;
-		ImGui::TableSetupColumn("Categories", ImGuiTableColumnFlags_WidthFixed, 180);
+		ImGui::TableSetupColumn("Categories", ImGuiTableColumnFlags_WidthFixed, 144);
 		ImGui::TableSetupColumn("Settings", ImGuiTableColumnFlags_WidthStretch);
 		ImGui::TableNextRow();
 		ImGui::TableSetColumnIndex(0);
@@ -369,7 +377,8 @@ namespace NexusEngine {
             changed |= ImGui::Checkbox(context.text.Label("settings.grid", "grid").c_str(), &settings_.editor.grid);
 			changed |= ImGui::Checkbox(context.text.Label("settings.viewportStartup", "viewportStartup").c_str(), &settings_.editor.viewport);
 		} else {
-			const char* modes[] = {"Off", "DDGI", "RTGI", "Baked"};
+			ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.43f);
+            const char* modes[] = {"Off", "DDGI", "RTGI", "Baked"};
 			int			mode	= 0;
 			for(int i = 0; i < 4; ++i)
 				if(settings_.editor.giMode == modes[i]) mode = i;
@@ -379,6 +388,8 @@ namespace NexusEngine {
 				changed					= true;
 			}
 			ImGui::TextWrapped("%s", context.text.Text("settings.giHelp").c_str());
+            rendering_(context.text);
+            ImGui::PopItemWidth();
 		}
 		ImGui::EndChild();
 		ImGui::EndTable();

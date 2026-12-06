@@ -220,12 +220,10 @@ namespace NexusEngine {
             return std::unexpected(
                 Error(ErrorCategory::Graphics, 103, "Failed to connect local scene viewport."));
         }
-        app.workspace_->Commands().Register("tools.rendererDiagnostics", {[&app] {
-                                                                          app.showLegacyDiagnostics_ =
-                                                                              !app.showLegacyDiagnostics_;
-                                                                      },
-                                                                      {}});
-        app.workspace_->Menu().RegisterTool({"tools.rendererDiagnostics", "tools.rendererDiagnostics"});
+        // 設定パネルはGPU資源を所有せず、アプリが持つ設定をここで接続する。
+        app.workspace_->SetRenderingSettingsDrawer([&app](const LocalizationService& text) {
+            EditorRendererDiagnostics::DrawRenderingSettings(app, text);
+        });
         app.workspace_->Viewport().SetCameraPreviewTexture(ImGuiRenderer::CameraPreviewTexture);
         if(const auto* document = app.session_.GetLevelDocument()) {
             app.projectThumbnail_.Initialize(app.paths_, document->GetFilePath().value_or(std::filesystem::path{}));

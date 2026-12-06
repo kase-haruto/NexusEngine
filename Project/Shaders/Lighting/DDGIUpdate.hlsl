@@ -59,16 +59,17 @@ void DDGIUpdate(uint3 group : SV_GroupID,uint thread : SV_GroupIndex) {
     for(uint texel=thread;texel<100;texel+=64) {
         uint2 local=uint2(texel%10,texel/10),pixel=DDGITile(probe,previous)*10+local;
         float3 direction=DDGIOctDecode((float2(DDGIBorderCoord(local))-1+.5)/8*2-1);
-        float4 sum=0;float2 moments=0;float distanceWeight=0;
+        float4 sum=0;float2 moments=0;float distanceWeight=0,cosineWeight=0;
         [loop] for(uint ray=0;ray<previous.counts.w;++ray) {
             float4 sample=cachedRays[ray];bool back=sample.a<0;float t=abs(sample.a);
             float cosine=max(dot(direction,cachedDirections[ray]),0);
-            // 一様球面PDF=1/(4π)。照度E/πの推定器なので係数は4/N。
+            // 離散コサイン重みを正規化し、一様入射光でE/π=Lを保つ。
+            cosineWeight+=cosine;
             sum.rgb+=max(sample.rgb,0)*cosine;sum.a+=(t>=filter.z*.999 && !back)?cosine:0;
             float weight=pow(cosine,filter.y),depth=min(t*(back?.2:1),distanceLimit);
             moments+=float2(depth,depth*depth)*weight;distanceWeight+=weight;
         }
-        sum*=4.0/previous.counts.w;
+        sum/=max(cosineWeight,1e-8);
         moments=distanceWeight>1e-8?moments/distanceWeight:float2(distanceLimit,distanceLimit*distanceLimit);
         float history=probeHistory;
         if(history>0) {

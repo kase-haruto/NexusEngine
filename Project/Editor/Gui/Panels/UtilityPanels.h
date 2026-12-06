@@ -120,14 +120,17 @@ private:
  *---------------------------------------------------------------------------------------*/
 class PreferencesPanel final : public IEditorPanel {
 public:
-    PreferencesPanel(EditorSettingsStore& settings, std::function<void()> changed) : settings_(settings), changed_(std::move(changed)) {}
+    PreferencesPanel(EditorSettingsStore& settings, std::function<void()> changed,
+        std::function<void(const LocalizationService&)> rendering);
     std::string_view Id() const noexcept override { return "Preferences"; }
     std::string_view TitleKey() const noexcept override { return "edit.preferences"; }
+    std::array<float, 2> InitialSize() const noexcept override;
     void Draw(const EditorContext& context) override;
 private:
     int category_ = 0;
     EditorSettingsStore& settings_; //< host所有
     std::function<void()> changed_; //< 次frameのstyle適用と保存要求
+    std::function<void(const LocalizationService&)> rendering_;
 };
 /*-----------------------------------------------------------------------------------------
  * ViewportPanel

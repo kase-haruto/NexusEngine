@@ -540,9 +540,13 @@ namespace NexusEngine {
 						if(!palette || palette->size() > kMaxSkinJoints) continue;
 						draw.jointPalette = *palette;
 					}
-					shadowDraws_.push_back(draw);
-					// VSだけで変形するSkinningはASへ投入できない。DDGIの受光自体はRasterで利用する。
-                    if(!draw.deformation.targetCount && (!dynamicGI || !skinned)) opticalDraws_.push_back({draw, object.tint, object.material, object.materialBegin, object.uvTransform});
+					// 変形前の頂点と描画に使うポーズをDXRにも渡す。
+                    if(skinned || draw.deformation.targetCount) {
+                        draw.deformationSource = &modelAsset_->meshes[meshIndex];
+                        draw.morphWeights = objectPose->GetMorphWeights(static_cast<uint32_t>(nodeIndex));
+                    }
+                    shadowDraws_.push_back(draw);
+                    opticalDraws_.push_back({draw, object.tint, object.material, object.materialBegin, object.uvTransform});
 				}
 			}
 		}

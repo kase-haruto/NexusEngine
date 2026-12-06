@@ -12,6 +12,7 @@ NEXUS_REFLECT_VALUE(DirectionalLightData, "DirectionalLightData", direction, ang
 
 namespace NexusEngine {
 	class MeshResource;
+	struct MeshAssetData;
 
 	enum class ShadowMode : uint8_t { Auto, RayTracing, ShadowMap };
 	enum class ShadowTechnique : uint8_t { Disabled, RayTracing, ShadowMap };
@@ -51,9 +52,11 @@ namespace NexusEngine {
 	struct ShadowDrawItem {
 		const MeshResource* mesh = nullptr; //< 共有Mesh Geometry
 		Matrix4x4 world; //< InstanceのLocal->World変換
-		std::span<const Matrix4x4> jointPalette; //< 空ならStatic Geometry。変形の拡張点
+		std::span<const Matrix4x4> jointPalette; //< 空ならスキン変形なし
 		uint64_t instanceId = 0; //< 上位識別方式を公開しない描画Instance識別値
         DeformationData deformation; //< Forwardと同じpose/morph snapshot
+        const MeshAssetData* deformationSource = nullptr; //< 記録中だけ参照する元頂点とモーフ差分
+        std::span<const float> morphWeights; //< Forwardと同じノードのウェイト
 	};
 
 	struct ShadowStatistics {

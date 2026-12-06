@@ -57,13 +57,13 @@ namespace NexusEngine {
         static Result<void> PrepareCamera(EditorApplication& app, bool extracted, bool studioExtracted);
     };
 
-    /** 従来のレンダラー診断UIと主カメラの競合診断を担当する。 */
+    /** レンダリング設定UIと主カメラの競合診断を担当する。 */
     class EditorRendererDiagnostics final {
     public:
         /** \brief 描画設定とレンダラー診断を描画する。
          * \param app Editorのセッションと描画資源の所有者。
          */
-        static void Draw(EditorApplication& app);
+        static void DrawRenderingSettings(EditorApplication& app, const LocalizationService& text);
         /** \brief 有効な主カメラの重複を診断する。
          * \param app Editorのセッションと描画資源の所有者。
          * \param preview 現在描画対象になっているLevel。

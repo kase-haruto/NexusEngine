@@ -295,12 +295,7 @@ namespace NexusEngine {
 		}
 		const bool wasFallback = fallback_;
 		const bool wantRt = settings.mode != ShadowMode::ShadowMap;
-		// Existing Skinning is Vertex Shader-only. Until a deformed Geometry buffer is
-		// available, Map rasterizes the same palette instead of tracing incorrect bind-pose BLAS.
-        const bool skinned = std::any_of(draws.begin(), draws.end(), [](const auto& draw) {
-            return !draw.jointPalette.empty() || draw.deformation.jointCount || draw.deformation.targetCount;
-        });
-		fallback_ = wantRt && (!capabilities.SupportsRayTracing() || rtFailed_ || skinned);
+		fallback_ = wantRt && (!capabilities.SupportsRayTracing() || rtFailed_);
 		if(wantRt && !fallback_ && !rayTracing_) {
 			rayTracing_ = std::make_unique<RayTracedShadowTechnique>();
 			auto result = rayTracing_->Initialize(*this);
@@ -312,7 +307,6 @@ namespace NexusEngine {
 		current_ = wantRt && !fallback_ ? static_cast<IShadowTechnique*>(rayTracing_.get()) : map_.get();
 		if(fallback_ && (!wasFallback || previousMode_ != settings.mode || selected_ != current_->GetTechnique())) {
 			NEXUS_LOG_WARNING("Shadow", "Ray Tracing unavailable. Falling back to Shadow Map.");
-			if(skinned) NEXUS_LOG_WARNING("Shadow", "Skinned geometry has no deformed AS input buffer; using rasterized palette shadows.");
 		}
 		previousMode_ = settings.mode;
 		if(selected_ != current_->GetTechnique()) {

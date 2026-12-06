@@ -35,12 +35,12 @@ namespace NexusEngine {
 		[[nodiscard]] OpticalGpuTimings GetGpuTimings() const noexcept {return timings_;}
 	private:
 		struct GeometryViews {
-			Microsoft::WRL::ComPtr<ID3D12Resource> vertices, indices; //< Asset解放後もGPU入力を保持
-			ShaderResourceRef vertexView, indexView;
+			Microsoft::WRL::ComPtr<ID3D12Resource> indices; //< Asset解放後もGPU入力を保持
+			ShaderResourceRef indexView;
 		};
 		struct InstanceData { Matrix4x4 normalTransform; std::array<uint32_t, 4> geometryBase {}; };
 		struct GeometryData {
-			std::array<uint32_t, 8> indices {}; //< VB/IB/stride/wideIndex/firstIndex/baseVertex/texture/sampler
+			std::array<uint32_t, 8> indices {}; //< instance/IB/stride/wideIndex/firstIndex/baseVertex/texture/sampler
 			std::array<float, 4> color {};
 			std::array<float, 4> optical {}; //< reflection/transmission/IOR/padding
 			std::array<float, 4> absorption {};

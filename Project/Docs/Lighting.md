@@ -100,7 +100,7 @@ Generated/Outputs/GraphicsTests/Debug/NexusGraphicsTests.exe --ddgi
 `--metal` は環境前処理の数値検証に加え、HDRなしの金属の色・粗さ・AO・空強度0を検証し、実際のGPU描画でDXR on/offと反射先の壁色変更を比較する。
 非対応capabilityの強制時に環境反射へ戻ることも確認する。画像は `Generated/PBRTestFallback.ppm` と `Generated/PBRTestReflections.ppm` に出力する。
 
-シーンに `DirectionalLightComponent` を追加すると、Transform のワールド行列で変換した方向を照明と影の両方に使用します。方向は表面から光源へ向かうベクトルです。色は線形RGB、intensityは直接光の倍率です。Editor の Shadows パネルで色・方向・強度・有効状態を変更できます。ライトと静的GIフラグはLevel形式v4で保存され、v1～v3も読み込みできます。有効なDirectional Lightは1個までです。無効時・未配置時の直接光は0です。
+シーンに `DirectionalLightComponent` を追加すると、Transform のワールド行列で変換した方向を照明と影の両方に使用します。方向は表面から光源へ向かうベクトルです。色は線形RGB、intensityは直接光の倍率です。エディターでライトを選択し、詳細パネルから色・方向・強度・有効状態を変更できます。ライトと静的GIフラグはLevel形式v4で保存され、v1～v3も読み込みできます。有効なDirectional Lightは1個までです。無効時・未配置時の直接光は0です。
 
 鏡面反射はGGX分布・height-correlated Smith visibility・Schlick FresnelによるMetallic/Roughness PBRで計算します。直接拡散はLambertの1/πにBurleyの角度応答を適用し、照明側でNdotLを一度だけ乗算します。旧Half-LambertはRenderScene::environment.legacyHalfLambertで比較できます。カメラ位置から視線方向を求めるため、鏡面ハイライトは視点に応じて移動します。金属は拡散反射が0になり、Base Colorが鏡面反射色になります。非金属のF0は0.04です。粗さは数値安定性とサブピクセルのハイライト対策として描画時に0.05以上へ制限します。
 
@@ -117,9 +117,9 @@ Metallic/Roughnessと法線画像にはそれぞれ独立したSamplerを使用�
 
 従来VSとMesh Shaderは同じPBR Pixel Shaderを使用します。Skinned Meshは位置・法線・接線へJoint Paletteを適用します。非一様スケールでは法線に逆転置行列を使い、接線は直交化し、負スケールでhandednessを補正します。PrimitiveDrawDataは4720bytes、ModelVertexは104bytesです。
 
-レイトレーシングの鏡・透過パスで交差した物体にも同じPBR係数とマップを適用し、直接光の遮蔽を評価します。既存の鏡面反射・屈折・吸収はOpticalMaterialで別途指定します。RTのVS-only skinningには引き続き対応していません。
+レイトレーシングの鏡・透過パスで交差した物体にも同じPBR係数とマップを適用し、直接光の遮蔽を評価します。既存の鏡面反射・屈折・吸収はOpticalMaterialで別途指定します。スキンとモーフの変形済み頂点を交差判定とヒット属性の両方に使用します。
 
-`RenderScene::ambientIrradiance` は簡易な一定環境拡散光で、RasterとRTで共有します。Sponzaデモの既定値は `{1.5, 1.8, 2.4}` です。EditorのShadowsパネルにある **Fallback Sky Intensity** で環境光の強さを調整できます（既定3、範囲0～10）。環境光を強めると影の中の拡散反射が明るくなります。この調整値は実行中のみ保持し、Levelには保存しません。HDR環境を指定した場合は、この一定環境光をDiffuse/Specular IBLで置き換えます。Editorデモは[DDGI](DDGI.md)を選択し、DXRでプローブを動的に更新します。ベイクGIとpixel RTGIは比較用に選択できます。DDGIの収束には数フレームが必要です。GIの設定・検証・制約は[拡散GI設計](GlobalIllumination.md)を参照してください。通常材質の粗さ付き環境反射とOpticalMaterial/DXRによる鏡映りの合成規則は[PBR / IBL設計](IBL.md)を参照してください。
+`RenderScene::ambientIrradiance` は簡易な一定環境拡散光で、RasterとRTで共有します。Sponzaデモの既定値は `{1.5, 1.8, 2.4}` です。「編集 → エンジン設定 → レンダリング → 環境光とライティング表示」にある **既定の天空光の強度** で環境光の強さを調整できます（既定3、範囲0～10）。環境光を強めると影の中の拡散反射が明るくなります。この調整値は実行中のみ保持し、Levelには保存しません。HDR環境を指定した場合は、この一定環境光をDiffuse/Specular IBLで置き換えます。Editorデモは[DDGI](DDGI.md)を選択し、DXRでプローブを動的に更新します。ベイクGIとpixel RTGIは比較用に選択できます。DDGIの収束には数フレームが必要です。GIの設定・検証・制約は[拡散GI設計](GlobalIllumination.md)を参照してください。通常材質の粗さ付き環境反射とOpticalMaterial/DXRによる鏡映りの合成規則は[PBR / IBL設計](IBL.md)を参照してください。
 
 参照: [Khronos glTF PBR](https://www.khronos.org/gltf/pbr)、[glTF 2.0仕様](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html)。
 

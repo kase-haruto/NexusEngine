@@ -18,7 +18,9 @@ GI有効pixelでは一定ambient/Diffuse IBLをGIで置換し、加算しない�
 cosine-weighted経路で実際の遮蔽を判定し、交差面の直接光と発光を積分する。追加bounceで色の照り返しと環境の反射を追跡する。
 ray missだけにHDR環境を与え、HDR未指定時のambientはE/πの一様な遠方radianceとして扱う。
 二次面へ未遮蔽のIBLやambientを足さない。閉じた箱の内部は光源/発光がなければ暗くなる。
-Lambertの1/πとcosine PDFは相殺し、経路throughputには反射率とFresnelによる拡散エネルギー配分を掛ける。
+Lambertの1/πとcosine PDFは相殺し、経路throughputには反射率とFresnelによる拡散エネルギー配分を掛ける。後続のバウンスは経路と区間ごとにサンプルを生成し、一次面のサンプル方向との相関を抑える。
+
+間接光と天空光の遮蔽、および間接照明の設定項目を確認する際に参照した資料。 [Epic Games の Lumen 概要](https://dev.epicgames.com/documentation/unreal-engine/lumen-global-illumination-and-reflections-in-unreal-engine?lang=ja) [SIGGRAPH 2022 Lumen](https://advances.realtimerendering.com/s2022/SIGGRAPH2022-Advances-Lumen-Wright%20et%20al.pdf#page=146) [SIGGRAPH 2021 Radiance Caching](https://advances.realtimerendering.com/s2021/)
 
 参考: [PBRT cosine hemisphere sampling](https://www.pbr-book.org/3ed-2018/Monte_Carlo_Integration/2D_Sampling_with_Multidimensional_Transformations)、[DXR specification](https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html)。
 TLAS共有、別出力texture、既存GI未対応Sceneのopt-inは本エンジン固有の設計判断。
@@ -80,9 +82,9 @@ ray biasと最大距離は既存OpticalSettingsのrayBias/rayDistanceを共有�
 
 ## 設定と表示
 
-EditorのShadowsパネルで以下を利用する。
+エディターの「編集 → エンジン設定 → レンダリング」で RTGI を選択し、RTGI セクションで品質を調整する。
 
-- Diffuse RTGI Enabled：有効化。現在のEditorデモは初期状態で無効。ベイク方式を無効にした場合だけ選択できる。
+- グローバルイルミネーション：無効・DDGI・RTGI・ベイク済みから一つを選択。
 - RTGI output (last frame)：直近の描画でGI出力が利用可能か表示。
 - GI Samples Per Pixel：1～64、既定8。
 - GI Diffuse Segments：1～4、既定2。
@@ -93,9 +95,9 @@ EditorのShadowsパネルで以下を利用する。
 - Fallback Sky Intensity：HDR未指定時の遠方の一様環境。GI有効時は遮蔽を通過した経路だけに作用。
 
 一般のRenderSceneはglobalIllumination.enabled=falseを既定とし、既存Sceneの挙動を維持する。
-RTGI設定は現時点では実行中のみ保持する。別途追加した静的ベイク対象フラグはLevel形式v4で保存する。
+選択したGI方式はプロジェクトへ保存し、RTGIの品質調整値は実行中に保持する。別途追加した静的ベイク対象フラグはLevel形式v4で保存する。
 DXR非対応時は既存Raster/IBLへフォールバックする。その場合の明るさはGIの検証結果ではない。
-VS-only skinningは共有ASが対応していないためGIも未対応で、エラーと既存描画へのフォールバックとなる。
+スキンとモーフは描画と同じポーズから変形し、交差判定とヒット属性に同じ頂点を使う。
 
 ## 性能と制約
 

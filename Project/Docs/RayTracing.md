@@ -70,7 +70,7 @@ Autoは対応GPUでRT、非対応でMap。明示RayTracingの非対応時も警�
 
 OFF/空DrawではPrepass/Mask/AS更新を省き、無効Mask参照を返す。Lightingはvisibility=1。生成済み資源はOFF中も保持し、再ONの再確保を避ける。
 
-EditorのShadowsパネルで対応/Tier/方式/BLAS/TLAS/Build数、Mode/OFF/Bias/Soft/sampleを表示・変更できる。Light方向/Angular Radius/強度も編集可能。ImGuiはEditor内のみ。設定保存とLight ComponentのLevel serializationは今回追加していない。
+エディターの「編集 → エンジン設定 → レンダリング → 影」で対応状況や使用中の方式を確認し、影方式・バイアス・ソフトシャドウ・シャドウマップの品質を調整できる。
 
 ## DXR Architecture
 
@@ -128,7 +128,7 @@ MapはCamera近傍を中心に設定可能な正射影volume、D32 Depth、比�
 
 非対応Capability、RT library/StateObject/AS初期化・更新失敗では原因/native codeと警告を記録してMapへ切り替える。反復失敗はBackend寿命中にlatched fallbackとし、毎frame再試行しない。
 
-既存SkinningはVS内だけで変形するため、Skinned Drawを含むFrameはMapで同じPaletteをRasterizeする。Bind Pose BLASの誤った影は使わない。Skinned RTは変形済みGeometry Bufferが必要でFuture Work。Static Meshとnode Transform animationはRT対応。
+スキンとモーフの頂点は描画と同じポーズからCPUで変形し、フレームスロットごとのアップロードバッファとBLASを使用する。同じポーズの再描画では変形結果を再利用する。静的メッシュのBLASは従来どおり共有する。
 
 ## Shader Management
 
@@ -163,7 +163,7 @@ Static BLAS scratchはcache寿命まで保持するため、Fence後回収/共�
 
 ## Future Work
 
-Reflection/AO/GIはAS基盤を共有する独立Pass。Denoiser/TemporalはSoft品質測定後に追加。SkinnedはRaster/AS共有の変形済みVB/versionと変形->AS同期。Procedural/ParticleはAABB種別とintersection export、更新通知。Instancingは既存BLAS共有/TLASを利用。Async Computeはcross-queue Fenceと所有/状態遷移を定義して導入。
+Reflection/AO/GIはAS基盤を共有する独立Pass。Denoiser/TemporalはSoft品質測定後に追加。スキンとモーフの変形をGPUで共有する場合は、変形とAS構築の同期が必要。Procedural/ParticleはAABB種別とintersection export、更新通知。Instancingは既存BLAS共有/TLASを利用。Async Computeはcross-queue Fenceと所有/状態遷移を定義して導入。
 
 Map Cascades/安定化/Slope/Normal bias、Scene serialization、BLAS compaction/Scratch回収、Pipeline cache、GPU timing、half-resolution Maskも拡張候補。
 

@@ -7,7 +7,7 @@
 
 ## 使用方法
 
-1. Shadowsパネルの **Baked GI / Light Probes** でサンプル数、反射回数、Chart Resolution、Probe Countsを指定する。
+1. 「編集 → エンジン設定 → レンダリング → ベイク GI とライトプローブ」 でサンプル数、反射回数、Chart Resolution、Probe Countsを指定する。
 2. **Bake and Save (CPU)** を押す。計算中は編集を停止する同期処理で、大きなシーンでは時間がかかる。
 3. 成功後は次の描画でキャッシュをロードし、`Loaded: ... lightmaps / ... probes` を表示する。
 4. Intensity、Enable、**Diffuse GI Only** / **Indirect Lighting Only** / **Final Lighting** で比較する。

@@ -7,7 +7,7 @@
 
 ## 使用方法
 
-EditorのShadowsパネルに **DDGI / Dynamic Irradiance Field** を追加した。
+エディターの「編集 → エンジン設定 → レンダリング → DDGI（動的照度プローブ）」で調整する。
 
 - **DDGI Enabled**：動的GIを有効にする。デモでは既定で有効。
 - **DDGI Origin / Spacing / Counts**：最小格子点、XYZ間隔、点数。設定変更で履歴をリセットする。
@@ -83,7 +83,7 @@ RenderScene.ddgi + 抽出済みのGeometry / Material / Light
 各点から球面Fibonacci列でサンプルする。既定では方向を固定し、時間方向にサンプル模様を動かさない。
 任意で方位を回転し、履歴と合わせて積分する。画面pixelごとの乱数は使わない。
 
-照度は法線方向ごとの八面体マップへ保存する。保存値は **E/π** で、球面一様PDF=1/(4π)に対し `4/N × Σ(L × max(NdotL,0))` を使う。
+照度は法線方向ごとの八面体マップへ保存する。保存値は **E/π** で、各レイのコサイン重みを `w = max(NdotL,0)` として `Σ(L × w) / Σ(w)` で近似する。有限のサンプル数でも一様な入射放射輝度 L に対して E/π = L を保つ。
 受光材質のBase Color・Metallic・積分Fresnel・AOは共通の`ApplyDiffuseIrradiance`で一度だけ適用する。
 同じ関数をベイクGIでも使用し、π係数と材質評価の重複を防ぐ。
 直接光には既存BRDFを使用し、DDGIのAOを直接光のShadowへ掛けない。
@@ -132,7 +132,7 @@ CPU↔GPUの照度転送やreadbackは通常描画に追加していない。
 ## 互換性と制約
 
 - ラスタによる受光は維持するが、動的プローブ更新にはDXRが必要。DXR非対応設定ではDDGIを有効と報告しない。
-- 剛体の移動、光源変更、発光面の影響に対応する。VSだけで変形するSkinned MeshはASに含めず、受光だけを行う。
+- 剛体の移動、光源変更、発光面の影響に対応する。スキンとモーフの現在のポーズもASに含め、遮蔽と受光に使う。
 - 拡散GIであり、透過GI、コースティクス、局所の粗い鏡面反射を解く機能ではない。透過物もプローブ追跡では不透明として扱う。
 - 通常材質の鏡面IBLは空の可視率で遮蔽する近似。鏡・ガラスの専用DXR経路は維持する。
 - 固定rayでちらつきを減らす一方、有限サンプルの偏りや小さな発光体の取りこぼしが残る。完全な無ノイズ・無光漏れを保証しない。
@@ -174,7 +174,7 @@ PrimitiveDrawDataは4720byte、Optical定数は400byte。従来の材質・Verte
 - [Hu et al., Signed Distance Fields Dynamic Diffuse Global Illumination (2020)](https://arxiv.org/html/2007.14394): SDFを使う代替方式との比較、プローブ単位の共有メモリ利用と履歴管理の参考。
 
 既存OpticalBackendの共有、同一Queueのping-pong、単一Computeでの境界生成、固定ray既定、既存PBRへ渡すE/πの規約はNexusEngine固有の設計判断。
-次は更新の分割とGPU時間計測、距離解像度・再配置の改善、プローブ可視化、Skinned MeshのGPU変形AS対応を優先する。
+次は更新の分割とGPU時間計測、距離解像度・再配置の改善、プローブ可視化、スキンとモーフの変形処理のGPU化を優先する。
 
 ## 検証記録（2026-10-16）
 

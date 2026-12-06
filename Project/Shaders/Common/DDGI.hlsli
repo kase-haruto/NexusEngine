@@ -41,7 +41,7 @@ float4 DDGISampleIrradiance(float3 position,float3 normal,float3 view,DDGIData d
     Texture2D<float4> states=ResourceDescriptorHeap[d.textures.z];
     SamplerState state=SamplerDescriptorHeap[d.textures.w];
     float3 biased=position+normal*d.sampling.x+view*d.sampling.y;
-    float4 sum=0;float total=0;
+    float4 sum=0;float total=0,classifiedWeight=0;
     // Majercikら(2019): 距離の1次・2次モーメントによる可視性付き三線形補間。
     [loop] for(uint k=0;k<8;++k) {
         uint3 corner=uint3(k&1,(k>>1)&1,(k>>2)&1),p=cell+corner;
@@ -56,11 +56,15 @@ float4 DDGISampleIrradiance(float3 position,float3 normal,float3 view,DDGIData d
         visibility=pow(saturate(variance/(variance+excess*excess)),3);
         float facing=pow(saturate(dot(normal,-direction)*.5+.5),2)+.02;
         float3 tri=lerp(1-fraction,fraction,float3(corner));
-        float weight=tri.x*tri.y*tri.z*facing*visibility;
+        float trilinear=tri.x*tri.y*tri.z;
+        classifiedWeight+=trilinear;
+        float weight=trilinear*facing*visibility;
         // 極小の可視率を正規化で持ち上げず、遮蔽の信頼度を保つ。
         if(weight<.2) weight*=weight*weight/(.2*.2);
         sum+=irradiance.SampleLevel(state,DDGIAtlasUV(id,normal,d),0)*weight;total+=weight;
     }
+    // 分類済みプローブがない領域は未計算。遮蔽で寄与が消えた場合は黒い照度を返す。
+    if(classifiedWeight<=1e-8) return 0;
     float4 value=total>1e-8?sum/total:0;
     return float4(max(value.rgb,0),1+saturate(value.a));
 }

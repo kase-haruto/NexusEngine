@@ -67,7 +67,8 @@ namespace NexusEngine {
         AnimationStudioDocument& AnimationStudio() noexcept;
         CurveEditDocument& CurveDocument() noexcept;
         AnimationRigDocument& AnimationRig() noexcept;
-		const EditorSettingsStore::Editor& EditorPreferences() const { return settings_.editor; }
+		void SetRenderingSettingsDrawer(std::function<void(const LocalizationService&)> drawer);
+        const EditorSettingsStore::Editor& EditorPreferences() const { return settings_.editor; }
 		MainMenuBar&					   Menu() { return menu_; }
 		EditorCommandRegistry&			   Commands() { return commands_; }
 		/** \brief 拡張commandの失敗も既存のログと通知へ表示する */
@@ -138,6 +139,7 @@ namespace NexusEngine {
           ViewportTools viewportTools_;         //< 編集CameraとGizmo、CPU picking
           LocalizationService text_;            //< UTF-8辞書
           EditorSettingsStore settings_;        //< scope別設定
+        std::function<void(const LocalizationService&)> renderingSettingsDrawer_;
           EditorCommandRegistry commands_;      //< Menuの操作窓口
           EditorToolbarRegistry toolbar_;       //< コマンドボタンと機能別UIの登録先
           ConsoleService console_;              //< 登録済みConsoleのみ

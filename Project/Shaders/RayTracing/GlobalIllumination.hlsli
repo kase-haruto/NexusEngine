@@ -2,12 +2,12 @@
 #define NEXUS_GLOBAL_ILLUMINATION
 // 以下はraygenから呼び出し、closesthitは属性収集だけを担当する。
 // 拡散・反射経路を複数区間追跡しても、DXRの再帰深度は1に保つ。
-bool Occluded(float3 origin, float3 direction) {
+bool Occluded(float3 origin, float3 direction, float maxDistance) {
     Surface blocker = (Surface)0; blocker.hit = 1;
     RayDesc ray; ray.Origin = origin; ray.Direction = direction;
     // 始点は既に幾何法線で移動済み。TMinにも同じbiasを掛けると、
     // 角付近で隣接する壁を飛び越えて光が漏れるため二重の除外を避ける。
-    ray.TMin = 0; ray.TMax = rayParameters.y;
+    ray.TMin = 0; ray.TMax = maxDistance;
     TraceRay(opticalScene, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,
         255, 0, 1, 0, ray, blocker);
     return blocker.hit != 0;
@@ -26,6 +26,11 @@ uint GIHash(uint value) {
 float2 GISample(uint sampleIndex, uint seed, uint segment) {
     // Cranley-Patterson回転で経路の次元間相関を抑える。フレーム番号は含めず、
     // 履歴や再投影なしでも静止シーンのサンプルを時間方向に固定する。
+    if(segment != 0) {
+        // 同じHammersley点を平行移動するだけでは、反射ごとの方向に相関が残る。
+        uint path = GIHash(seed ^ GIHash(sampleIndex + 1) ^ GIHash(segment * 0x9e3779b9u));
+        return float2(path >> 8, GIHash(path + 1) >> 8) * (1.0 / 16777216.0);
+    }
     float2 shift = float2(GIHash(seed + segment * 2), GIHash(seed + segment * 2 + 1)) * 2.3283064365386963e-10;
     return frac(float2((sampleIndex + 0.5) / giOptions.y, reversebits(sampleIndex) * 2.3283064365386963e-10) + shift);
 }
@@ -70,7 +75,7 @@ float3 EvaluateDiffuseGI(Surface receiver, float3 position, float3 v, uint2 pixe
             float3 incoming = s.emissive;
             if(lightDirectionIntensity.w > 0) {
                 float3 l = SafeNormalize(lightDirectionIntensity.xyz,float3(0,1,0));
-                float visibility = dot(geometricNormal,l) > 0 && !Occluded(Offset(p,geometricNormal,l),l) ? 1 : 0;
+                float visibility = dot(geometricNormal,l) > 0 && !Occluded(Offset(p,geometricNormal,l),l,3.402823e+38) ? 1 : 0;
                 incoming += EvaluateDirectLighting(s,-direction,l,lightColor.rgb * lightDirectionIntensity.w,visibility,false) *
                     (1 - hit.reflectivity) * (1 - hit.transmission);
             }
@@ -92,7 +97,7 @@ float4 EvaluateGI(Surface receiver, float3 position, float3 v, uint2 pixel) {
         float3 n = receiver.front != 0 ? receiver.normal : -receiver.normal;
         float3 ng = receiver.front != 0 ? receiver.geometricNormal : -receiver.geometricNormal;
         float3 r = reflect(-v,n);
-        visibility = dot(ng,r) > 0 && !Occluded(Offset(position,ng,r),r) ? 1 : 0;
+        visibility = dot(ng,r) > 0 && !Occluded(Offset(position,ng,r),r,rayParameters.y) ? 1 : 0;
     }
     // 同じ出力のalphaへ有効フラグと鏡面環境の可視率を詰め、texture追加を避ける。
     return float4(diffuse,1 + visibility);

@@ -18,7 +18,7 @@ void DDGIProbeRaygen() {
     float3 position=origin+direction*hit.distance;
     SurfaceData s=MakeSurface(hit.color,hit.metallic,hit.roughness,hit.normal,hit.ao,hit.emissive);
     float3 light=SafeNormalize(lightDirectionIntensity.xyz,float3(0,1,0));
-    float visibility=lightDirectionIntensity.w>0 && dot(hit.geometricNormal,light)>0 && !Occluded(Offset(position,hit.geometricNormal,light),light)?1:0;
+    float visibility=lightDirectionIntensity.w>0 && dot(hit.geometricNormal,light)>0 && !Occluded(Offset(position,hit.geometricNormal,light),light,3.402823e+38)?1:0;
     float3 radiance=hit.emissive;
     float diffuse=(1-hit.reflectivity)*(1-hit.transmission);
     radiance+=diffuse*EvaluateDirectLighting(s,-direction,light,lightColor.rgb*max(lightDirectionIntensity.w,0),visibility,false);

@@ -89,7 +89,7 @@ namespace NexusEngine {
 			const bool valid = (binding.type == ShaderResourceType::ConstantBuffer && binding.bindPoint == 0 && binding.constantBufferSize <= sizeof(Constants)) ||
 				(binding.type == ShaderResourceType::ConstantBuffer && binding.bindPoint == 1 && binding.constantBufferSize <= 16) ||
 				(binding.type == ShaderResourceType::AccelerationStructure && binding.bindPoint == 0) ||
-				(binding.type == ShaderResourceType::ByteAddressBuffer && binding.bindPoint == 1);
+				(binding.type == ShaderResourceType::ByteAddressBuffer && (binding.bindPoint == 1 || binding.bindPoint == 2));
 			if(!valid || binding.registerSpace != 0 || binding.bindCount != 1)
 				return std::unexpected(Error(ErrorCategory::Graphics, 70, "Optical shader/root contract mismatch."));
 		}
@@ -108,9 +108,14 @@ namespace NexusEngine {
 		if(FAILED(hr)) return std::unexpected(MakeDirectXError(70, hr, "Optical root serialization failed."));
 		hr = device_->CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(), IID_PPV_ARGS(&root_));
 		if(FAILED(hr)) return std::unexpected(MakeDirectXError(70, hr, "Optical root creation failed."));
-		D3D12_ROOT_PARAMETER1 localParameter {}; localParameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-		localParameter.Constants = {1, 0, 1}; localParameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-		root.Desc_1_1.NumParameters = 1; root.Desc_1_1.pParameters = &localParameter;
+        // Local hit recordは頂点VAと形状番号を保持する。変形頂点はFrame別に切り替わる。
+        D3D12_ROOT_PARAMETER1 localParameters[2] {};
+        localParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+        localParameters[0].Descriptor = {2, 0, D3D12_ROOT_DESCRIPTOR_FLAG_DATA_STATIC_WHILE_SET_AT_EXECUTE};
+        localParameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        localParameters[1].Constants = {1, 0, 1};
+        root.Desc_1_1.NumParameters = 2;
+        root.Desc_1_1.pParameters = localParameters;
 		root.Desc_1_1.Flags = D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE;
 		hr = D3D12SerializeVersionedRootSignature(&root, &serialized, &errors);
 		if(FAILED(hr)) return std::unexpected(MakeDirectXError(70, hr, "Optical local root serialization failed."));
@@ -228,16 +233,12 @@ namespace NexusEngine {
 		if(mesh.vertexBuffer_.GetStride() != sizeof(ModelVertex))
 			return std::unexpected(Error(ErrorCategory::Graphics, 70, "Optical hit attributes require ModelVertex layout."));
 		auto& views = views_[generation];
-		views.vertices = static_cast<ID3D12Resource*>(mesh.vertexBuffer_.GetNativeResource());
 		views.indices = static_cast<ID3D12Resource*>(mesh.indexBuffer_.GetNativeResource());
 		D3D12_SHADER_RESOURCE_VIEW_DESC desc {}; desc.Format = DXGI_FORMAT_R32_TYPELESS;
 		desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER; desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 		desc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
-		desc.Buffer.NumElements = static_cast<UINT>(views.vertices->GetDesc().Width / 4);
-		auto view = bindless_->CreateShaderResourceView(views.vertices.Get(), desc);
-		if(!view) { views_.erase(generation); return std::unexpected(std::move(view.error())); } views.vertexView = *view;
-		desc.Buffer.NumElements = static_cast<UINT>(views.indices->GetDesc().Width / 4);
-		view = bindless_->CreateShaderResourceView(views.indices.Get(), desc);
+        desc.Buffer.NumElements = static_cast<UINT>(views.indices->GetDesc().Width / 4);
+        auto view = bindless_->CreateShaderResourceView(views.indices.Get(), desc);
 		if(!view) { ReleaseViews(views); views_.erase(generation); return std::unexpected(std::move(view.error())); } views.indexView = *view;
 		return &views;
 	}
@@ -264,8 +265,6 @@ namespace NexusEngine {
 			if(!warned_) { NEXUS_LOG_WARNING("Optics", "DXR GI/optical rendering unavailable; using raster/IBL fallback."); warned_ = true; }
 			return ShaderResourceRef {};
 		}
-		for(const auto& draw : draws) if(!draw.geometry.jointPalette.empty())
-			return std::unexpected(Error(ErrorCategory::Graphics, 70, "Optical scene requires static/deformed geometry; VS-only skinning is unsupported."));
 		for(const auto& material : materials) {
 			const auto& o = material.optics;
 			if(!std::isfinite(o.reflectivity) || o.reflectivity < 0 || o.reflectivity > 1 ||
@@ -301,7 +300,7 @@ namespace NexusEngine {
                 // Rasterと同じCPU値をFrame metadataへコピーし、共有Materialは書き換えない。
                 if(draw.material.AppliesTo(submesh.materialSlot, draw.materialBegin))
                     draw.material.Apply(m.color, m.pbr, m.emissiveOcclusion);
-				geometry.indices = {(*views)->vertexView.index, (*views)->indexView.index, mesh->vertexBuffer_.GetStride(),
+				geometry.indices = {static_cast<uint32_t>(instances_.size() - 1), (*views)->indexView.index, mesh->vertexBuffer_.GetStride(),
 					mesh->indexBuffer_.GetFormat() == IndexFormat::UInt32 ? 1U : 0U, submesh.firstIndex,
 					static_cast<uint32_t>(submesh.vertexOffset), m.texture.index, m.sampler.index};
 				for(size_t i = 0; i < 4; ++i) geometry.color[i] = m.color[i] * draw.tint[i];
@@ -333,14 +332,6 @@ namespace NexusEngine {
 			auto result = UploadBuffer(device_.Get(), hitTableBytes, hitTable);
 			if(!result) return std::unexpected(std::move(result.error()));
 		}
-		const auto tableMap = hitTable->Map(0, &noReads, &mapped);
-		if(FAILED(tableMap)) return std::unexpected(MakeDirectXError(70, tableMap, "Optical HitTable Map failed."));
-		for(uint32_t i = 0; i < geometries_.size(); ++i) {
-			auto* record = static_cast<uint8_t*>(mapped) + static_cast<size_t>(i) * 64;
-			std::memset(record, 0, 64); std::memcpy(record, hitIdentifier_.data(), hitIdentifier_.size());
-			std::memcpy(record + 32, &i, sizeof(i)); // ローカルb1へ形状・材質レコードの番号を格納する
-		}
-		hitTable->Unmap(0, nullptr);
 		// 実行中の全フレームから参照されなくなった属性viewだけを回収する。
 		// 通常更新時にQueueを停止せず、形状の世代交代による使用量を制限する。
 		for(auto it = views_.begin(); it != views_.end();) {
@@ -369,7 +360,22 @@ namespace NexusEngine {
 		const uint32_t timingBase=context.GetFrameIndex()*5;
 		BeginTimings(commands.Get(),context.GetFrameIndex());
 		auto update = scene_.Update(commands.Get(), context.GetFrameIndex(), accelerationDraws_, hitGroupOffsets_);
-		if(!update) return std::unexpected(std::move(update.error()));
+		if(!update) {
+            return std::unexpected(std::move(update.error()));
+        }
+        const auto tableMap = hitTable->Map(0, &noReads, &mapped);
+        if(FAILED(tableMap)) {
+            return std::unexpected(MakeDirectXError(70, tableMap, "Optical HitTable Map failed."));
+        }
+        for(uint32_t i = 0; i < geometries_.size(); ++i) {
+            auto* record = static_cast<uint8_t*>(mapped) + static_cast<size_t>(i) * 64;
+            const auto vertices = scene_.GetVertexAddress(context.GetFrameIndex(), geometries_[i].indices[0]);
+            std::memset(record, 0, 64);
+            std::memcpy(record, hitIdentifier_.data(), hitIdentifier_.size());
+            std::memcpy(record + 32, &vertices, sizeof(vertices));
+            std::memcpy(record + 40, &i, sizeof(i));
+        }
+        hitTable->Unmap(0, nullptr);
 		commands->EndQuery(timingQueries_.Get(),D3D12_QUERY_TYPE_TIMESTAMP,timingBase+1);
 		const auto base = shaderTable_->GetGPUVirtualAddress();
 		D3D12_DISPATCH_RAYS_DESC probeDispatch {};
@@ -445,9 +451,13 @@ namespace NexusEngine {
 		backend.recording_ = false;
 	}
 	void OpticalBackend::ReleaseViews(GeometryViews& views) noexcept {
-		for(auto* view : {&views.vertexView, &views.indexView}) if(view->IsValid()) {
-			auto result = bindless_->Retire(*view, queue_->GetCompletedFenceValue()); if(!result) NEXUS_LOG_ERROR("Optics", result.error().GetMessageText()); *view = {};
-		}
+        if(views.indexView.IsValid()) {
+            auto result = bindless_->Retire(views.indexView, queue_->GetCompletedFenceValue());
+            if(!result) {
+                NEXUS_LOG_ERROR("Optics", result.error().GetMessageText());
+            }
+            views.indexView = {};
+        }
 	}
 	void OpticalBackend::Shutdown() noexcept {
 		if(queue_ && supported_) {

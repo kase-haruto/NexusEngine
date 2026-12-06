@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 
+#include "Graphics/Model/ModelAssetData.h"
 #include "Graphics/Resource/MeshResource.h"
 #include "Foundation/Logging/Logger.h"
 
@@ -69,16 +70,29 @@ namespace NexusEngine {
 		return {};
 	}
 
-	Result<std::shared_ptr<RayTracingScene::Blas>> RayTracingScene::GetOrCreateBlas(const MeshResource& mesh) {
+	Result<std::shared_ptr<RayTracingScene::Blas>> RayTracingScene::GetOrCreateBlas(const MeshResource& mesh, const bool deformed) {
 		const uint64_t generation = mesh.GetGeometryGeneration();
-		if(auto found = cache_.find(generation); found != cache_.end()) return found->second;
+		if(!deformed) {
+            if(const auto found = cache_.find(generation); found != cache_.end()) {
+                return found->second;
+            }
+        }
 		if(!mesh.IsInitialized() || generation == 0 || mesh.vertexBuffer_.GetStride() < sizeof(float) * 3) {
 			return std::unexpected(Error(ErrorCategory::Graphics, kInvalidInput, "BLAS requires a valid triangle Mesh with float3 position at offset zero."));
 		}
 		auto blas = std::make_shared<Blas>();
 		// Copying COM ownership is essential: a Scene snapshot is non-owning, but the GPU may
 		// still read these Buffers after an Asset is replaced on the CPU.
-		blas->vertices = static_cast<ID3D12Resource*>(mesh.vertexBuffer_.GetNativeResource());
+		blas->generation = generation;
+        if(deformed) {
+            auto result = CreateBuffer(device_.Get(), static_cast<uint64_t>(mesh.vertexBuffer_.GetVertexCount()) * mesh.vertexBuffer_.GetStride(),
+                D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, blas->vertices);
+            if(!result) {
+                return std::unexpected(std::move(result.error()));
+            }
+        } else {
+            blas->vertices = static_cast<ID3D12Resource*>(mesh.vertexBuffer_.GetNativeResource());
+        }
 		blas->indices = static_cast<ID3D12Resource*>(mesh.indexBuffer_.GetNativeResource());
 		for(const SubmeshRange& range : mesh.submeshes_) {
 			if(range.indexCount % 3 != 0 || range.vertexOffset < 0 ||
@@ -119,9 +133,78 @@ namespace NexusEngine {
 		result = CreateBuffer(device_.Get(), sizes.ScratchDataSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
 			D3D12_RESOURCE_STATE_UNORDERED_ACCESS, blas->scratch);
 		if(!result) return std::unexpected(std::move(result.error()));
-		cache_.emplace(generation, blas);
+		if(!deformed) {
+            cache_.emplace(generation, blas);
+        }
 		return blas;
 	}
+
+    Result<void> RayTracingScene::WriteDeformedVertices(Blas& blas, const ShadowDrawItem& draw) {
+        const auto* source = draw.deformationSource;
+        const size_t vertexCount = draw.mesh->vertexBuffer_.GetVertexCount();
+        if(!source || draw.mesh->vertexBuffer_.GetStride() != sizeof(ModelVertex) ||
+            source->vertexStride != sizeof(ModelVertex) || source->vertexData.size() != vertexCount * sizeof(ModelVertex) ||
+            source->morphDeltas.size() != vertexCount * source->morphTargetCount ||
+            (draw.deformation.jointCount && draw.jointPalette.size() != draw.deformation.jointCount)) {
+            return std::unexpected(Error(ErrorCategory::Graphics, kInvalidInput, "Invalid DXR deformation input."));
+        }
+        void* mapped = nullptr;
+        const D3D12_RANGE noReads { 0, 0 };
+        const HRESULT hr = blas.vertices->Map(0, &noReads, &mapped);
+        if(FAILED(hr)) {
+            return std::unexpected(MakeDirectXError(kAsMapFailed, hr, "DXR deformation upload Map failed."));
+        }
+
+        // Forwardと同じくモーフを先に適用し、スキンはモデル空間で合成する。
+        // 位置だけでなく法線・接線も書き込み、GIのヒット属性と交差形状を一致させる。
+        const size_t targetCount = (std::min)(static_cast<size_t>(source->morphTargetCount), draw.morphWeights.size());
+        const Matrix4x4 identity;
+        auto* destination = static_cast<uint8_t*>(mapped);
+        for(size_t index = 0; index < vertexCount; ++index) {
+            ModelVertex vertex;
+            const size_t vertexOffset = index * sizeof(vertex);
+            std::memcpy(&vertex, source->vertexData.data() + vertexOffset, sizeof(vertex));
+            for(size_t target = 0; target < targetCount; ++target) {
+                const float weight = draw.morphWeights[target];
+                const auto& delta = source->morphDeltas[target * vertexCount + index];
+                for(size_t axis = 0; axis < 3; ++axis) {
+                    vertex.position[axis] += delta.position[axis] * weight;
+                    vertex.normal[axis] += delta.normal[axis] * weight;
+                    vertex.tangent[axis] += delta.tangent[axis] * weight;
+                }
+            }
+            if(!draw.jointPalette.empty()) {
+                float position[3]{}, normal[3]{}, tangent[3]{};
+                for(size_t influence = 0; influence < 4; ++influence) {
+                    const float weight = vertex.jointWeights[influence];
+                    if(weight == 0) {
+                        continue;
+                    }
+                    const float joint = vertex.jointIndices[influence];
+                    const auto& matrix = joint >= 0 && joint < draw.jointPalette.size()
+                        ? draw.jointPalette[static_cast<size_t>(joint)] : identity;
+                    for(size_t axis = 0; axis < 3; ++axis) {
+                        position[axis] += matrix.At(3, axis) * weight;
+                        for(size_t component = 0; component < 3; ++component) {
+                            const float weighted = matrix.At(component, axis) * weight;
+                            position[axis] += vertex.position[component] * weighted;
+                            normal[axis] += vertex.normal[component] * weighted;
+                            tangent[axis] += vertex.tangent[component] * weighted;
+                        }
+                    }
+                }
+                std::copy_n(position, 3, vertex.position);
+                std::copy_n(normal, 3, vertex.normal);
+                std::copy_n(tangent, 3, vertex.tangent);
+            }
+            std::memcpy(destination + vertexOffset, &vertex, sizeof(vertex));
+        }
+        blas.vertices->Unmap(0, nullptr);
+        blas.jointPalette.assign(draw.jointPalette.begin(), draw.jointPalette.end());
+        blas.morphWeights.assign(draw.morphWeights.begin(), draw.morphWeights.end());
+        blas.built = false;
+        return {};
+    }
 
 	Result<void> RayTracingScene::Update(ID3D12GraphicsCommandList4* commands, const uint32_t frameIndex,
 		const std::span<const ShadowDrawItem> instances, const std::span<const uint32_t> hitGroupOffsets) {
@@ -137,16 +220,42 @@ namespace NexusEngine {
 		frame.pendingBuilds.reserve(instances.size());
 		frame.references.reserve(instances.size());
 		frame.current.reserve(instances.size());
+        frame.deformed.resize(instances.size());
+        bool geometryChanged = false;
 		for(const auto& instance : instances) {
-            if(instance.mesh == nullptr || !instance.jointPalette.empty() || instance.deformation.jointCount || instance.deformation.targetCount) {
-				return std::unexpected(Error(ErrorCategory::Graphics, kInvalidInput,
-					"RT Geometry requires a Mesh; skinned geometry must provide a deformed buffer before AS build."));
-			}
+            if(!instance.mesh) {
+                return std::unexpected(Error(ErrorCategory::Graphics, kInvalidInput, "RT Geometry requires a Mesh."));
+            }
 			for(const float value : instance.world.elements) {
 				if(!std::isfinite(value)) return std::unexpected(Error(ErrorCategory::Graphics, kInvalidInput, "TLAS instance transform is not finite."));
 			}
-			auto blas = GetOrCreateBlas(*instance.mesh);
-			if(!blas) return std::unexpected(std::move(blas.error()));
+			const bool deformed = !instance.jointPalette.empty() || instance.deformation.jointCount ||
+                (instance.deformation.targetCount && instance.deformation.weightCount);
+            auto& slot = frame.deformed[frame.current.size()];
+            if(!deformed) {
+                slot.reset();
+            }
+            // 他のフレームが使うBLASは書き換えない。このスロットはFence待機済み。
+            auto blas = deformed && slot && slot->generation == instance.mesh->GetGeometryGeneration()
+                ? Result<std::shared_ptr<Blas>>{slot} : GetOrCreateBlas(*instance.mesh, deformed);
+            if(!blas) {
+                return std::unexpected(std::move(blas.error()));
+            }
+            if(deformed) {
+                auto& geometry = **blas;
+                // 停止中も毎フレームポーズは渡される。同じ頂点を再生成せず、BLASとTLASを再利用する。
+                const bool samePose = geometry.built &&
+                    std::ranges::equal(geometry.jointPalette, instance.jointPalette, {}, &Matrix4x4::elements, &Matrix4x4::elements) &&
+                    std::ranges::equal(geometry.morphWeights, instance.morphWeights);
+                if(!samePose) {
+                    auto written = WriteDeformedVertices(geometry, instance);
+                    if(!written) {
+                        return written;
+                    }
+                    geometryChanged = true;
+                }
+                slot = *blas;
+            }
 			D3D12_RAYTRACING_INSTANCE_DESC desc {};
 			// Engine uses row-vector matrices. DXR consumes a row-major 3x4 column-vector
 			// affine transform, so transpose the upper three output coordinates including translation.
@@ -182,7 +291,7 @@ namespace NexusEngine {
 				if(frame.previous[index].AccelerationStructure != frame.current[index].AccelerationStructure) topologyUnchanged = false;
 			}
 		}
-		const bool unchanged = frame.built && sameCount && std::memcmp(frame.previous.data(), frame.current.data(),
+		const bool unchanged = !geometryChanged && frame.built && sameCount && std::memcmp(frame.previous.data(), frame.current.data(),
 			frame.current.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC)) == 0;
 		if(!unchanged) {
 			D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs {};
@@ -269,7 +378,8 @@ namespace NexusEngine {
 			if(it->second.use_count() == 1) it = cache_.erase(it);
 			else ++it;
 		}
-		statistics_.blasCount = static_cast<uint32_t>(cache_.size());
+		statistics_.blasCount = static_cast<uint32_t>(cache_.size()) + static_cast<uint32_t>(std::count_if(
+            frame.deformed.begin(), frame.deformed.end(), [](const auto& entry) { return static_cast<bool>(entry); }));
 		return {};
 	}
 
@@ -284,6 +394,10 @@ namespace NexusEngine {
 		return frameIndex < frames_.size() && frames_[frameIndex].built && frames_[frameIndex].result
 			? frames_[frameIndex].result->GetGPUVirtualAddress() : 0;
 	}
+    D3D12_GPU_VIRTUAL_ADDRESS RayTracingScene::GetVertexAddress(const uint32_t frameIndex, const size_t instance) const noexcept {
+        return frames_[frameIndex].references[instance]->vertices->GetGPUVirtualAddress();
+    }
+
 	ShadowStatistics RayTracingScene::GetStatistics() const noexcept { return statistics_; }
 	void RayTracingScene::Shutdown() noexcept {
 		frames_.clear();
@@ -298,7 +412,7 @@ namespace NexusEngine {
 	}
 	void RayTracingScene::RetainGeometry(std::span<const uint64_t> generations) {
 		for(auto& frame : frames_) {
-			frame.references.clear(); frame.pendingBuilds.clear(); frame.previous.clear(); frame.current.clear(); frame.built = false;
+			frame.deformed.clear(); frame.references.clear(); frame.pendingBuilds.clear(); frame.previous.clear(); frame.current.clear(); frame.built = false;
 		}
 		std::erase_if(cache_, [&](const auto& entry) {
 			return std::find(generations.begin(), generations.end(), entry.first) == generations.end();

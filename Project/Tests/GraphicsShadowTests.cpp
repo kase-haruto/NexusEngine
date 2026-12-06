@@ -597,6 +597,19 @@ namespace {
             const auto moved = render(ShadowMode::ShadowMap, true);
             Require(bind != moved, "Animated model did not move GPU pixels.");
             Require(render(ShadowMode::ShadowMap, true) == moved, "Rendering advanced animation time.");
+            const bool useDxr = !forceUnsupported && test.device.GetCapabilities().SupportsRayTracing();
+            if(useDxr) {
+                const auto unshadowed = render(ShadowMode::RayTracing, false);
+                const auto rayTraced = render(ShadowMode::RayTracing, true);
+                Require(renderer.GetShadows().GetStatistics().technique == ShadowTechnique::RayTracing,
+                    "Animated geometry fell back from DXR shadows.");
+                Require(rayTraced != unshadowed, "Animated geometry did not cast a ray-traced shadow.");
+                Require(render(ShadowMode::RayTracing, true) == rayTraced, "DXR shadow differed across frame slots.");
+                const auto stable = renderer.GetShadows().GetStatistics();
+                Require(render(ShadowMode::RayTracing, true) == rayTraced &&
+                    renderer.GetShadows().GetStatistics().blasBuildCount == stable.blasBuildCount,
+                    "An unchanged animation pose rebuilt its DXR geometry.");
+            }
             auto second = scene.primitives[0]; second.sourceObject = {2}; second.animation->time = .25f;
             scene.primitives.push_back(second);
             render(ShadowMode::ShadowMap, true);
@@ -611,6 +624,14 @@ namespace {
                 }
                 Require(std::abs(transform.At(3,0) - (i == 0 ? .4f : .2f)) < .0001f,
                     "Shadow pose does not match the individual animation time.");
+            }
+            if(useDxr) {
+                scene.globalIllumination.enabled = true;
+                render(ShadowMode::RayTracing, true);
+                Require(renderer.GetShadows().GetStatistics().tlasInstanceCount == 2,
+                    "DXR shadows did not trace the two poses independently.");
+                Require(renderer.IsGlobalIlluminationActive(), "RTGI rejected animated geometry.");
+                scene.globalIllumination.enabled = false;
             }
             scene.primitives.resize(1);
             scene.primitives[0].animation->blendIndex = 0;
@@ -1155,6 +1176,12 @@ int main(int argc, char** argv) {
         }
         if(argc==2 && std::strcmp(argv[1],"--animation")==0) {
             for(uint32_t kind : {1U, 2U, 3U, 4U, 5U}) ForwardIntegration(true,false,false,0,false,false,0,0,4,0,false,false,false,PrimitiveShape::Asset,kind);
+            return 0;
+        }
+        if(argc==2 && std::strcmp(argv[1],"--animation-dxr")==0) {
+            for(uint32_t kind : {2U, 3U, 5U}) {
+                ForwardIntegration(false,false,false,0,false,false,0,0,4,0,false,false,false,PrimitiveShape::Asset,kind);
+            }
             return 0;
         }
         if(argc==2 && std::strcmp(argv[1],"--sky")==0) { SkyRenderingTests(); return 0; }

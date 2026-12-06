@@ -17,14 +17,6 @@ namespace NexusEngine {
         if (workspace_) {
             workspace_->Draw(&frameInput_);
         }
-        if (showLegacyDiagnostics_) {
-            ShowLegacyDiagnostics();
-        }
-    }
-
-    ////////////////////////////////////////////////////////////////////////////////////////////
-    void EditorApplication::ShowLegacyDiagnostics() {
-        EditorRendererDiagnostics::Draw(*this);
     }
 
     ////////////////////////////////////////////////////////////////////////////////////////////

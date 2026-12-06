@@ -112,6 +112,10 @@ Result<void> EditorWorkspace::ReloadCSharp(const std::filesystem::path& assembly
     properties_.Reset(session_.GetLevel()); types_ = std::move(candidate);
     return {};
 }
+void EditorWorkspace::SetRenderingSettingsDrawer(std::function<void(const LocalizationService&)> drawer) {
+    renderingSettingsDrawer_ = std::move(drawer);
+}
+
 void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::vector<std::function<void(EditorWorkspace&)>>& extensions,
                                  const std::filesystem::path& engineRoot, const ProjectContext* project) {
     settings_.Load(root, project); recent_ = settings_.user.recentLevels;
@@ -347,6 +351,10 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
         return std::make_unique<PreferencesPanel>(settings_, [this] {
             settingsChanged_ = true;
             if(!settings_.SaveEditor()) notifications_.Push(text_.Text("settings.saveFailed"), true);
+        }, [this](const LocalizationService& text) {
+            if(renderingSettingsDrawer_) {
+                renderingSettingsDrawer_(text);
+            }
         });
     }, false);
     RegisterCommands();
