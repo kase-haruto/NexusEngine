@@ -14,6 +14,8 @@ internal sealed class MigrationWindow : Window
     readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 0) };
     readonly CheckBox acknowledge = new() { Content = "エディタを閉じました。変更後に再ビルドと動作確認を行います。", Margin = new(0, 10, 0, 10) };
     readonly Button inspect = new() { Content = "互換性を確認" }, apply = new() { Content = "確認した変更を適用" }, restore = new() { Content = "復旧ファイルから元に戻す…" };
+    readonly Button cancelReview = new() { Content = "確認をキャンセル", Visibility = Visibility.Collapsed };
+    CancellationTokenSource? reviewCancellation;
     string? plan;
     bool busy;
 
@@ -38,6 +40,8 @@ internal sealed class MigrationWindow : Window
         header.Children.Add(new TextBlock { Text = "移行先のエンジン", Margin = new(0, 0, 0, 6) });
         header.Children.Add(targets);
         header.Children.Add(inspect);
+        header.Children.Add(cancelReview);
+        cancelReview.Click += (_, _) => reviewCancellation?.Cancel();
         DockPanel.SetDock(header, Dock.Top);
         layout.Children.Add(header);
         var footer = new StackPanel();
@@ -100,7 +104,26 @@ internal sealed class MigrationWindow : Window
         var folder = Path.Combine(Distribution.DataRoot, "MigrationReviews", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         string file = Path.Combine(folder, "Review.json");
-        var result = await Distribution.Run(tool, ["migration-plan", project.File, engine.Manifest, file], CancellationToken.None);
+        using var cancellation = new CancellationTokenSource();
+        reviewCancellation = cancellation;
+        cancelReview.Visibility = Visibility.Visible;
+        status.Text = "SDKとレベルの互換性を確認しています…";
+        string result;
+        try
+        {
+            // 確認は読み取り専用。大きなSDKの照合中でも中断して移行先を選び直せる。
+            result = await Distribution.Run(tool, ["migration-plan", project.File, engine.Manifest, file], cancellation.Token);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            status.Text = "互換性の確認をキャンセルしました。";
+            return;
+        }
+        finally
+        {
+            reviewCancellation = null;
+            cancelReview.Visibility = Visibility.Collapsed;
+        }
         if (!File.Exists(file)) throw new IOException("移行計画が作成されませんでした。");
         review.Text = $"変更前: {project.EngineId} {project.Version} ({project.Association})\n変更後: {engine.Id} {engine.Version} ({engine.Association})\n\n" +
             "エンジン指定を更新します。ゲーム固有コードやAssetの互換性は再ビルド後に確認してください。元の設定と復旧記録は適用時に保存されます。\n\n" + result;

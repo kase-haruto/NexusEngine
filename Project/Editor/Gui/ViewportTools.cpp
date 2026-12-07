@@ -313,15 +313,41 @@ PersistentId ViewportTools::HitTest(float x, float y) const {
             }
         }
     }
-    if(!model_ || !pose_) {
+    const auto hit = QuerySurface(x, y);
+    if (hit && level && level->GetScene()) {
+        const auto entity = level->GetScene()->GetEntity(hit->entity);
+        if (const auto* persistent = entity.GetComponent<PersistentIdComponent>()) {
+            return persistent->value;
+        }
+    }
+    return {};
+}
+
+std::optional<std::pair<Vector3, Vector3>> ViewportTools::ViewRay(float x, float y) const {
+    if (!frame_ || !frame_->camera || !std::isfinite(x) || !std::isfinite(y) || x < 0 || x > 1 || y < 0 || y > 1) {
         return {};
     }
-    auto inverse = TryInverse(frame_->camera->viewProjectionMatrix);
-    if(!inverse) return {};
-    auto near = Unproject({2*x-1,1-2*y,0},*inverse), far = Unproject({2*x-1,1-2*y,1},*inverse);
-    if(!near || !far) return {};
-    const auto direction = (*far-*near).Normalized();
-    float closest = std::numeric_limits<float>::max(); EntityId picked;
+    const auto inverse = TryInverse(frame_->camera->viewProjectionMatrix);
+    if (!inverse) {
+        return {};
+    }
+    const auto near = Unproject({2*x-1,1-2*y,0},*inverse);
+    const auto far = Unproject({2*x-1,1-2*y,1},*inverse);
+    if (!near || !far) {
+        return {};
+    }
+    return std::pair{*near, (*far-*near).Normalized()};
+}
+
+std::optional<ViewportTools::SurfaceHit> ViewportTools::QuerySurface(float x, float y) const {
+    const auto viewRay = ViewRay(x, y);
+    if (!viewRay || !model_ || !pose_) {
+        return {};
+    }
+    const auto& [near, direction] = *viewRay;
+    float closest = std::numeric_limits<float>::max();
+    std::optional<SurfaceHit> surface;
+    // 描画用スナップショットの三角形を使い、ColliderやGPU readbackを必要としない。
     for(const auto& object : frame_->primitives) {
         ModelInstance sampled;
         const ModelInstance* objectPose = pose_;
@@ -360,9 +386,10 @@ PersistentId ViewportTools::HitTest(float x, float y) const {
                     }
                 }
             }
-            auto local = TryInverse(skinned ? object.worldMatrix : Multiply(transforms[node],object.worldMatrix));
+            const auto world = skinned ? object.worldMatrix : Multiply(transforms[node],object.worldMatrix);
+            auto local = TryInverse(world);
             if(!local) continue;
-            const auto origin = Point(*near,*local), ray = Point(direction,*local,0);
+            const auto origin = Point(near,*local), ray = Point(direction,*local,0);
             const auto& bound = skinned ? deformedBounds[meshIndex] : bounds_[meshIndex];
             if(!HitBox(origin,ray,bound.low,bound.high,closest)) continue;
             const size_t count = mesh.indexData.size()/(mesh.indexFormat == IndexFormat::UInt16 ? 2 : 4);
@@ -377,20 +404,101 @@ PersistentId ViewportTools::HitTest(float x, float y) const {
                     const int64_t c = static_cast<int64_t>(Index(mesh,triangle+2))+sub.vertexOffset;
                     if(a < 0 || b < 0 || c < 0 || static_cast<uint64_t>(a) >= vertices ||
                         static_cast<uint64_t>(b) >= vertices || static_cast<uint64_t>(c) >= vertices) continue;
-                    auto hit = HitTriangle(origin,ray,vertex(static_cast<uint32_t>(a)),vertex(static_cast<uint32_t>(b)),vertex(static_cast<uint32_t>(c)));
-                    if(hit && *hit < closest) {
-                        closest = *hit; picked = {static_cast<uint32_t>(object.sourceObject.value), static_cast<uint32_t>(object.sourceObject.value >> 32)};
+                    const auto va = vertex(static_cast<uint32_t>(a));
+                    const auto vb = vertex(static_cast<uint32_t>(b));
+                    const auto vc = vertex(static_cast<uint32_t>(c));
+                    const auto hit = HitTriangle(origin,ray,va,vb,vc);
+                    if (hit && *hit < closest) {
+                        closest = *hit;
+                        auto normal = Vector3::Cross(Point(vb-va,world,0), Point(vc-va,world,0)).Normalized();
+                        if (Vector3::Dot(normal,direction) > 0) {
+                            normal = normal * -1.f;
+                        }
+                        surface = SurfaceHit{near + direction * closest, normal, closest,
+                            {static_cast<uint32_t>(object.sourceObject.value), static_cast<uint32_t>(object.sourceObject.value >> 32)},
+                            meshIndex};
                     }
                 }
             }
         }
     }
     }
-    auto entity = level && level->GetScene() ? level->GetScene()->GetEntity(picked) : Entity{};
-    if (const auto* persistent = entity.GetComponent<PersistentIdComponent>()) {
-        return persistent->value;
+    return surface;
+}
+
+std::optional<ViewportTools::PlacementPose> ViewportTools::ResolvePlacement(
+    float x, float y, Vector3 halfExtent, bool surfacePlacement) const {
+    const auto ray = ViewRay(x, y);
+    if (!ray) {
+        return {};
     }
-    return {};
+    const auto& [origin, direction] = *ray;
+    const auto hit = surfacePlacement && placementSurfaceSnap_ ? QuerySurface(x, y) : std::nullopt;
+    const float groundDistance = surfacePlacement && std::abs(direction.y) > .0001f ? -origin.y / direction.y : -1.f;
+    const auto normal = hit ? hit->normal : Vector3::Up();
+    auto position = hit ? hit->position : origin + direction * (groundDistance >= 0 ? groundDistance : placementDistance_);
+    if (snapping_ && snapSteps_[0] > 0) {
+        const auto snap = [step = snapSteps_[0]](float value) {
+            return std::round(value / step) * step;
+        };
+        const Vector3 snapped{snap(position.x), snap(position.y), snap(position.z)};
+        if (hit) {
+            // 斜面の接平面内にグリッド補正を投影して、配置点の高さを維持する。
+            const auto delta = snapped - position;
+            position = position + delta - hit->normal * Vector3::Dot(delta, hit->normal);
+        } else {
+            position = snapped;
+        }
+    }
+    Quaternion rotation;
+    if (hit && placementAlignNormal_) {
+        // Upからヒット面への最短回転。天井の反平行ケースだけ回転軸を固定する。
+        const auto axis = Vector3::Cross(Vector3::Up(), normal);
+        rotation = normal.y < -.9999f ? Quaternion{1.f, 0.f, 0.f, 0.f}
+            : Quaternion{axis.x, axis.y, axis.z, 1.f + normal.y}.Normalized();
+    }
+    float support = 0.f;
+    if ((hit || groundDistance >= 0) && placementBounds_) {
+        const auto world = MakeAffineMatrix(Vector3::One(), rotation, {});
+        support = halfExtent.x * std::abs(Vector3::Dot(normal, Point({1,0,0}, world, 0))) +
+            halfExtent.y * std::abs(Vector3::Dot(normal, Point({0,1,0}, world, 0))) +
+            halfExtent.z * std::abs(Vector3::Dot(normal, Point({0,0,1}, world, 0)));
+    }
+    return PlacementPose{position, position + normal * (support + (surfacePlacement ? placementOffset_ : 0.f)),
+        normal, rotation};
+}
+
+void ViewportTools::DrawPlacementMarker(const PlacementPose& pose, Vector3 halfExtent, float x, float y,
+    float width, float height) const {
+    const auto& vp = frame_->camera->viewProjectionMatrix;
+    const auto clip = ToClip(pose.contact, vp);
+    if (clip.w <= 0) {
+        return;
+    }
+    auto* draw = ImGui::GetWindowDrawList();
+    const auto center = Screen(clip, x, y, width, height);
+    draw->PushClipRect({x,y}, {x+width,y+height}, true);
+    draw->AddCircleFilled(center, 7.f, IM_COL32(80, 215, 170, 85));
+    constexpr auto color = IM_COL32(80, 215, 170, 210);
+    draw->AddCircle(center, 7.f, color);
+    GuideLine(*draw, pose.contact, pose.contact + pose.normal * .45f, vp, x, y, width, height, color);
+    // ゴーストの境界はViewportオーバーレイにのみ描く。WorldやPickingに形状を登録しない。
+    if (halfExtent.x > 0.f) {
+        const auto world = MakeAffineMatrix(Vector3::One(), pose.rotation, pose.position);
+        std::array<Vector3, 8> corners;
+        for (size_t i = 0; i < corners.size(); ++i) {
+            corners[i] = Point({i & 1 ? halfExtent.x : -halfExtent.x,
+                i & 2 ? halfExtent.y : -halfExtent.y, i & 4 ? halfExtent.z : -halfExtent.z}, world);
+        }
+        for (size_t i = 0; i < corners.size(); ++i) {
+            for (const size_t axis : {1, 2, 4}) {
+                if (!(i & axis)) {
+                    GuideLine(*draw, corners[i], corners[i | axis], vp, x, y, width, height, color);
+                }
+            }
+        }
+    }
+    draw->PopClipRect();
 }
 bool ViewportTools::SelectRectangle(float left, float top, float right, float bottom, bool additive, bool toggle) {
     if (session_.IsPlaying() || session_.HasAnimationPreview() || !frame_ || !frame_->camera || !session_.GetLevel() ||
@@ -508,6 +616,15 @@ void ViewportTools::DrawSetting(const LocalizationService& text, int item) {
         ImGui::SameLine(0,0); ViewportDetailArrow("##SnapDetails","ViewportSnap",side);
         if(ImGui::BeginPopup("ViewportSnap")) {
             ImGui::Checkbox(text.Text("viewport.snapEnabled").c_str(), &snapping_);
+            ImGui::Checkbox(text.Text("place.surfaceSnap").c_str(), &placementSurfaceSnap_);
+            ImGui::Checkbox(text.Text("place.alignNormal").c_str(), &placementAlignNormal_);
+            ImGui::Checkbox(text.Text("place.bounds").c_str(), &placementBounds_);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize()*8);
+            ImGui::DragFloat(text.Text("place.offset").c_str(), &placementOffset_, .01f, -1000.f, 1000.f,
+                "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize()*8);
+            ImGui::DragFloat(text.Text("place.distance").c_str(), &placementDistance_, .1f, .1f, 1000.f,
+                "%.2f", ImGuiSliderFlags_AlwaysClamp);
             for(int i=0;i<3;++i) {
                 ImGui::SetNextItemWidth(ImGui::GetFontSize()*8);
                 ImGui::DragFloat(text.Text(keys[i]).c_str(), &snapSteps_[i], i==1 ? 1.0f : .05f, .001f, i==1 ? 180.0f : 1000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);

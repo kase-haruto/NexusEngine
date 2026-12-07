@@ -1,4 +1,5 @@
 #include "ModelAssetLibrary.h"
+#include <charconv>
 #include "ModelLoader.h"
 #include "Graphics/Renderer/RenderScene.h"
 #include "PrimitiveMeshBuilder.h"
@@ -38,7 +39,7 @@ std::filesystem::path Path(const std::string &text) {
     return std::filesystem::path(reinterpret_cast<const char8_t *>(text.c_str()));
 }
 std::string MeshKey(PrimitiveShape shape, const std::string &mesh) {
-    return shape == PrimitiveShape::Asset ? mesh : ":primitive/" + std::to_string(static_cast<uint32_t>(shape));
+    return shape == PrimitiveShape::Asset ? mesh : ModelAssetLibrary::PrimitiveReference(shape);
 }
 } // namespace
 ModelAssetLibrary::ModelAssetLibrary(std::filesystem::path root, const ModelAssetData& initial)
@@ -224,7 +225,24 @@ bool ModelAssetLibrary::MatchesRequests(std::span<const Request> requests) const
     }
     return true;
 }
+std::string ModelAssetLibrary::PrimitiveReference(PrimitiveShape shape) {
+    return ":primitive/" + std::to_string(static_cast<uint32_t>(shape));
+}
+
 Result<const ModelAssetData *> ModelAssetLibrary::Model(const std::string &reference) {
+    constexpr std::string_view prefix = ":primitive/";
+    if (reference.starts_with(prefix)) {
+        const auto digits = std::string_view(reference).substr(prefix.size());
+        uint32_t value = 0;
+        const auto converted = std::from_chars(digits.data(), digits.data() + digits.size(), value);
+        const auto shape = static_cast<PrimitiveShape>(value);
+        if (converted.ec != std::errc{} || converted.ptr != digits.data() + digits.size() ||
+            shape == PrimitiveShape::Asset || !IsValidPrimitiveShape(shape) || reference != PrimitiveReference(shape)) {
+            return std::unexpected(Invalid("Invalid built-in mesh reference."));
+        }
+        // 描画とTriangle Mesh Colliderが同じ単位メッシュを共有する。
+        return CachedModel(reference, [shape] { return PrimitiveMeshBuilder::Build(shape); });
+    }
     if (reference.empty()) {
         return std::unexpected(Invalid("No mesh is assigned."));
     }
@@ -677,12 +695,6 @@ Result<ModelAssetLibrary::Range> ModelAssetLibrary::Resolve(PrimitiveShape shape
         return Resolve(mesh, texture);
     }
     const auto key = MeshKey(shape, mesh);
-    auto generated = CachedModel(key, [shape]() {
-        return PrimitiveMeshBuilder::Build(shape);
-    });
-    if (!generated) {
-        return std::unexpected(generated.error());
-    }
     return Resolve(key, texture);
 }
 } // namespace NexusEngine

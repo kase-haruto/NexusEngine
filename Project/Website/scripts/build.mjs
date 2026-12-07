@@ -74,6 +74,13 @@ async function build() {
       releases.push(release);
       continue;
     }
+    // Imported releases are public references, not local package paths. Accept only the exact verified asset.
+    if (typeof r.url === 'string' && r.url.startsWith('https://')) {
+      const download = publishedDownload(release, published);
+      if (!download.available || download.url !== r.url) throw new Error('Public package reference is not verified: ' + r.version);
+      releases.push(release);
+      continue;
+    }
     if (process.env.NEXUS_PUBLISH_VERSION && r.version !== process.env.NEXUS_PUBLISH_VERSION && publishedDownload(release, published).available) {
       releases.push(release);
       continue;

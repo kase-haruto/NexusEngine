@@ -1,4 +1,5 @@
 #include "SceneEditService.h"
+#include "Graphics/Model/ModelAssetLibrary.h"
 #include "Runtime/Level/Prefab.h"
 #include "Platform/FileSystem/AtomicFile.h"
 #include "Platform/FileSystem/AssetIdentity.h"
@@ -7,6 +8,7 @@
 #include "Runtime/Scene/TransformSystem.h"
 #include "Runtime/Scene/Components/HierarchyComponent.h"
 #include "Runtime/Scene/Components/CameraComponent.h"
+#include "Runtime/Scene/Components/ColliderComponent.h"
 #include "Runtime/Scene/Components/DirectionalLightComponent.h"
 #include "Runtime/Scene/Components/SkyRendererComponent.h"
 #include "Runtime/Scene/Components/SkyAtmosphereComponent.h"
@@ -483,11 +485,11 @@ bool SceneEditService::UnpackPrefab(PersistentId selected) {
     });
 }
 
-bool SceneEditService::PlacePrefabs(std::span<const std::string> references, PersistentId parent, bool viewport) {
+bool SceneEditService::PlacePrefabs(std::span<const std::string> references, PersistentId parent, bool viewport, std::optional<Vector3> position) {
     if(references.empty() || references.size() > 256) {
         return false;
     }
-    return Execute("prefab.place", [this, references, parent, viewport](Level& level) {
+    return Execute("prefab.place", [this, references, parent, viewport, position](Level& level) {
         auto target = level.FindEntity(parent);
         if(parent.IsValid() && !target.IsAlive()) {
             return false;
@@ -519,7 +521,7 @@ bool SceneEditService::PlacePrefabs(std::span<const std::string> references, Per
             if(viewport) {
                 // モデルと同じ配置間隔で並べ、回転・scaleはPrefabから受け継ぐ。
                 const auto index = selected.size();
-                placement.translation = Vector3{static_cast<float>(index % 8) * 2, 0,
+                placement.translation = position.value_or(Vector3{}) + Vector3{static_cast<float>(index % 8) * 2, 0,
                     static_cast<float>(index / 8) * 2};
             }
             auto placed = level.Instantiate(PrefabReference{reference}, placement);
@@ -534,11 +536,11 @@ bool SceneEditService::PlacePrefabs(std::span<const std::string> references, Per
     });
 }
 
-bool SceneEditService::CreateModels(std::span<const std::pair<std::string, std::string>> models) {
+bool SceneEditService::CreateModels(std::span<const std::pair<std::string, std::string>> models, std::optional<Vector3> position) {
     if (models.empty() || models.size() > 256) {
         return false;
     }
-    return Execute("cb.dropModels", [this, models](Level &level) {
+    return Execute("cb.dropModels", [this, models, position](Level &level) {
         std::vector<PersistentId> created;
         size_t index = 0;
         for (const auto &[name, reference] : models) {
@@ -552,7 +554,7 @@ bool SceneEditService::CreateModels(std::span<const std::pair<std::string, std::
             }
             component->meshAsset = reference;
             // 重なった複数modelを後で選択できるよう、配置を一定間隔で並べる。
-            entity.GetComponent<TransformComponent>()->translation = {static_cast<float>(index % 8) * 2, 0,
+            entity.GetComponent<TransformComponent>()->translation = position.value_or(Vector3{}) + Vector3{static_cast<float>(index % 8) * 2, 0,
                                                                       static_cast<float>(index / 8) * 2};
             created.push_back(entity.GetComponent<PersistentIdComponent>()->value);
             ++index;
@@ -561,10 +563,89 @@ bool SceneEditService::CreateModels(std::span<const std::pair<std::string, std::
         return true;
     });
 }
-bool SceneEditService::Create(std::string_view kind, std::string_view name) {
-    if(kind != "Entity" && kind != "Camera" && kind != "DirectionalLight" && kind != "Model" && kind != "Sky") return false;
+std::span<const SceneEditService::Placeable> SceneEditService::Placeables() {
+    static constexpr Placeable entries[]{
+        {"Entity", "basic", "scene.entity"},
+        {"Model", "basic", "scene.model"},
+        {"Camera", "basic", "scene.camera"},
+        {"DirectionalLight", "lights", "scene.light"},
+        {"SkyLight", "lights", "scene.light"},
+        {"Sky", "environment", "scene.sky"},
+        {"HeightFog", "environment", "scene.sky"},
+        {"Cube", "shapes", "scene.model", PrimitiveShape::Cube},
+        {"Sphere", "shapes", "scene.model", PrimitiveShape::Sphere},
+        {"Plane", "shapes", "scene.model", PrimitiveShape::Plane},
+        {"Cylinder", "shapes", "place.cylinder", PrimitiveShape::Cylinder},
+        {"Cone", "shapes", "scene.model", PrimitiveShape::Cone},
+        {"Floor", "blockout", "scene.model", PrimitiveShape::Cube, {4.f, .2f, 4.f}, true},
+        {"Wall", "blockout", "scene.model", PrimitiveShape::Cube, {4.f, 3.f, .2f}, true},
+        {"Stairs", "blockout", "place.stairs", PrimitiveShape::Stairs, {2.f, 1.4f, 2.4f}, true},
+        {"Ramp", "blockout", "place.ramp", PrimitiveShape::Ramp, {2.f, 1.f, 3.f}, true},
+        {"DoorFrame", "blockout", "place.door", PrimitiveShape::DoorFrame, {1.2f, 2.3f, .25f}, true},
+        {"WindowFrame", "blockout", "place.window", PrimitiveShape::WindowFrame, {1.5f, 1.2f, .2f}, true},
+        {"BlockoutCylinder", "blockout", "place.cylinder", PrimitiveShape::Cylinder, {1.f, 2.f, 1.f}, true},
+        {"Tube", "blockout", "place.tube", PrimitiveShape::Tube, {1.5f, 2.f, 1.5f}, true},
+        {"Ceiling", "blockout", "scene.model", PrimitiveShape::Cube, {4.f, .2f, 4.f}, true},
+        {"Platform", "blockout", "scene.model", PrimitiveShape::Cube, {2.f, .5f, 2.f}, true},
+        {"Pillar", "blockout", "scene.model", PrimitiveShape::Cube, {.5f, 3.f, .5f}, true}
+    };
+    return entries;
+}
+
+std::span<const std::string_view> SceneEditService::RecentlyPlaced() const {
+    return recentlyPlaced_;
+}
+
+bool SceneEditService::PlaceActor(std::string_view id, Vector3 position, Quaternion rotation) {
+    const auto entries = Placeables();
+    const auto entry = std::ranges::find(entries, id, &Placeable::id);
+    if (entry == entries.end()) {
+        return false;
+    }
+    const auto placePrimitive = [&] {
+        return Execute("edit.create", [&](Level& level) {
+            auto entity = level.CreateEntity(std::string(entry->id));
+            if (!entity.IsAlive()) {
+                return false;
+            }
+            auto* renderer = entity.AddComponent<PrimitiveRenderComponent>();
+            if (!renderer) {
+                return false;
+            }
+            auto* transform = entity.GetComponent<TransformComponent>();
+            renderer->shape = entry->shape;
+            if (entry->staticCollider) {
+                auto* collider = entity.AddComponent<ColliderComponent>();
+                if (!collider) {
+                    return false;
+                }
+                // 箱形はBox Colliderを維持し、開口や段差のある形は表示メッシュで衝突を解決する。
+                if (entry->shape != PrimitiveShape::Cube) {
+                    collider->shape = 3;
+                    collider->meshAsset = ModelAssetLibrary::PrimitiveReference(entry->shape);
+                }
+                renderer->tint = {.65f, .65f, .65f, 1.f};
+            }
+            transform->translation = position;
+            transform->rotation = rotation;
+            transform->scale = entry->dimensions;
+            session_.Select(entity.GetComponent<PersistentIdComponent>()->value);
+            return true;
+        });
+    };
+    if (!(entry->shape == PrimitiveShape::Asset ? Create(entry->id, {}, position) : placePrimitive())) {
+        return false;
+    }
+    // 表示順は確定した配置だけを履歴に反映する。IDは静的な登録情報を参照する。
+    std::erase(recentlyPlaced_, entry->id);
+    recentlyPlaced_.insert(recentlyPlaced_.begin(), entry->id);
+    return true;
+}
+
+bool SceneEditService::Create(std::string_view kind, std::string_view name, std::optional<Vector3> position) {
+    if(kind != "Entity" && kind != "Camera" && kind != "DirectionalLight" && kind != "Model" && kind != "Sky" && kind != "SkyLight" && kind != "HeightFog") return false;
     if(name.size() > 1024 || name.find('\0') != name.npos) return false;
-    return Execute("edit.create", [this, kind, name](Level& level) {
+    return Execute("edit.create", [this, kind, name, position](Level& level) {
         auto entity = level.CreateEntity(std::string(name.empty() ? kind : name));
         if(!entity.IsAlive()) return false;
         if(kind == "Camera") {
@@ -601,7 +682,30 @@ bool SceneEditService::Create(std::string_view kind, std::string_view name) {
                 if(other.GetId() != entity.GetId() && existing.enabled) light->enabled = false;
             });
         }
-        session_.Select(entity.GetComponent<PersistentIdComponent>()->value); return true;
+        if (kind == "SkyLight") {
+            bool exists = false;
+            level.GetScene()->ForEach<SkyLightComponent>([&](Entity, const auto&) { exists = true; });
+            if (exists || !entity.AddComponent<SkyLightComponent>()) {
+                NEXUS_LOG_WARNING("Placement", "Only one Sky Light is supported per scene.");
+                return false;
+            }
+        }
+        if (kind == "HeightFog") {
+            auto* fog = entity.AddComponent<ExponentialHeightFogComponent>();
+            if (!fog) {
+                return false;
+            }
+            level.GetScene()->ForEach<ExponentialHeightFogComponent>([&](Entity other, const auto& existing) {
+                if (other.GetId() != entity.GetId() && existing.enabled) {
+                    fog->enabled = false;
+                }
+            });
+        }
+        if (position) {
+            entity.GetComponent<TransformComponent>()->translation = *position;
+        }
+        session_.Select(entity.GetComponent<PersistentIdComponent>()->value);
+        return true;
     });
 }
 bool SceneEditService::DeleteSelection() {

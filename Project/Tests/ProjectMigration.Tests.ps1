@@ -1,7 +1,9 @@
-﻿param(
+param(
     [Parameter(Mandatory=$true)][string]$TargetManifest,
     [string]$SourceManifest,
-    [ValidateSet('Debug','Develop','Release')][string]$Configuration = 'Debug'
+    [ValidateSet('Debug','Develop','Release')][string]$Configuration = 'Debug',
+    [switch]$LedgerOnly,
+    [string]$ProjectTool
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -10,7 +12,9 @@ $workspace = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $staticFixtures = Join-Path $PSScriptRoot 'Fixtures/StaticProjectTemplates'
 if(-not $SourceManifest) { $SourceManifest = Join-Path $workspace "NexusEngine.$Configuration.nxengine" }
 $SourceManifest = [IO.Path]::GetFullPath($SourceManifest); $TargetManifest = [IO.Path]::GetFullPath($TargetManifest)
-$tool = Join-Path $workspace "Generated/Modules/x64/$Configuration/NexusProjectTool/NexusProjectTool.exe"
+$tool = if ($ProjectTool) { (Resolve-Path -LiteralPath $ProjectTool).Path } else {
+    Join-Path $workspace "Generated/Modules/x64/$Configuration/NexusProjectTool/NexusProjectTool.exe"
+}
 $root = Join-Path $workspace ('Generated/MigrationValidation/' + [guid]::NewGuid().ToString())
 [IO.Directory]::CreateDirectory($root) | Out-Null
 $utf8 = [Text.UTF8Encoding]::new($false)
@@ -20,6 +24,42 @@ function Invoke-Expected([string[]]$Arguments,[int]$Expected = 0) {
     return $output
 }
 function Write-Json([string]$File,$Value) { [IO.File]::WriteAllText($File,($Value | ConvertTo-Json -Depth 12),$utf8) }
+function Assert-LedgerReview([string]$Plan) {
+    $review = Get-Content -Raw -LiteralPath $Plan | ConvertFrom-Json
+    if (@($review.levels | Where-Object { $_ -match 'Legacy\.json\t' }).Count -ne 1 -or
+        @($review.levels | Where-Object { $_ -match '\.nexusassets\.json\t' }).Count -ne 0) {
+        throw 'Migration review confused an asset ledger with a legacy Level.'
+    }
+}
+
+if ($LedgerOnly) {
+    $game = Join-Path $root 'Ledger'
+    $null = Invoke-Expected @('create-project',$game,'Ledger',$TargetManifest,$staticFixtures,'blank')
+    $file = Join-Path $game 'Ledger.nxproject'
+    $descriptor = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json
+    # No old engine installation is needed to review or restore a descriptor.
+    $descriptor.engine.version = '0.0.1'
+    Write-Json $file $descriptor
+    $before = [IO.File]::ReadAllText($file)
+    $ledger = Join-Path $game 'Levels/.nexusassets.json'
+    $ledgerBytes = '{"schemaVersion":1,"assets":[]}'
+    [IO.File]::WriteAllText($ledger,$ledgerBytes,$utf8)
+    $level = Join-Path $game 'Levels/Startup.level'
+    $legacy = Join-Path $game 'Levels/Legacy.json'
+    Copy-Item -LiteralPath $level -Destination $legacy
+    $plan = Join-Path $root 'LedgerReview.json'
+    $null = Invoke-Expected @('migration-plan',$file,$TargetManifest,$plan)
+    Assert-LedgerReview $plan
+    $output = Invoke-Expected @('migration-apply',$plan,'--accept-api-risk')
+    if ($output -notmatch 'Recovery: (.+)') { throw 'Apply did not return a recovery receipt.' }
+    $null = Invoke-Expected @('migration-restore',$file,$matches[1].Trim())
+    if ([IO.File]::ReadAllText($file) -cne $before -or [IO.File]::ReadAllText($ledger) -cne $ledgerBytes -or
+        [IO.File]::ReadAllText($legacy) -cne [IO.File]::ReadAllText($level)) {
+        throw 'Migration did not preserve the ledger and Level or restore the descriptor.'
+    }
+    Write-Output 'PASS: migration kept a legacy .json Level and ignored the asset ledger.'
+    return
+}
 $game = Join-Path $root '日本語 Migration Game'
 $null = Invoke-Expected @('create-project',$game,'Migration Game',$SourceManifest,$staticFixtures,'blank')
 $file = Join-Path $game '日本語 Migration Game.nxproject'
@@ -28,9 +68,16 @@ $asset = Join-Path $game 'Assets/Keep.txt'; [IO.File]::WriteAllText($asset,'Proj
 $sourceFile = Join-Path $game 'Source/Game/HealthComponent.h'; $sourceBytes = [IO.File]::ReadAllText($sourceFile)
 $configFile = Join-Path $game 'Config/BuildTargets.json'; $configBytes = [IO.File]::ReadAllText($configFile)
 $level = Join-Path $game 'Levels/Startup.level'; $originalLevel = [IO.File]::ReadAllText($level)
+# Asset BrowserがLevelsに作る台帳と、拡張子だけが同じ旧形式Levelを同居させる。
+$ledger = Join-Path $game 'Levels/.nexusassets.json'
+$ledgerBytes = '{"schemaVersion":1,"assets":[]}'
+[IO.File]::WriteAllText($ledger,$ledgerBytes,$utf8)
+$legacy = Join-Path $game 'Levels/Legacy.json'
+[IO.File]::WriteAllText($legacy,$originalLevel,$utf8)
 $plan = Join-Path $root 'Review.json'
 $null = Invoke-Expected @('migration-plan',$file,$TargetManifest,$plan)
 if([IO.File]::ReadAllText($file) -cne $original) { throw 'Review modified the Project.' }
+Assert-LedgerReview $plan
 $null = Invoke-Expected @('migration-apply',$plan) 1
 try {
     $descriptor = $original | ConvertFrom-Json; $descriptor.name = 'Externally edited'
@@ -67,6 +114,9 @@ $target = Get-Content -LiteralPath $TargetManifest -Raw -Encoding UTF8 | Convert
 $descriptor = $updated | ConvertFrom-Json
 if($descriptor.engine.id -cne $target.id -or $descriptor.engine.version -cne $target.version) { throw 'Migration selected another Engine.' }
 if([IO.File]::ReadAllText($level) -cne $originalLevel) { throw 'Migration rewrote Level data.' }
+if ([IO.File]::ReadAllText($ledger) -cne $ledgerBytes -or [IO.File]::ReadAllText($legacy) -cne $originalLevel) {
+    throw 'Migration rewrote the asset ledger or a legacy Level.'
+}
 if([IO.File]::ReadAllText($asset) -cne 'Project-owned asset bytes' -or [IO.File]::ReadAllText($sourceFile) -cne $sourceBytes -or [IO.File]::ReadAllText($configFile) -cne $configBytes) { throw 'Migration rewrote Asset/Source/Config data.' }
 $registry = Join-Path $root 'Engines.json'
 $null = Invoke-Expected @('engine-register',$SourceManifest,$registry)

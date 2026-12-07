@@ -11,10 +11,20 @@ File／編集／実行などのメニューは、タイトルバーのNXロゴ�
 `Resources/Editor/Icons/` にPNGを置き、エディタを再起動してください。
 ゲームのAssetsフォルダに置く必要はありません。
 
-Downloadsに用意された27枚を名前で対応付け、29個の表示先へコピー済みです。
-元ファイル名・配置名・用途・寸法・SHA-256は同梱の `IconSources.json` に記録しています。
-`physics.png` と `sqriptcomponent.png` は、既存の物理・スクリプトコンポーネント表示に使います。
-フォルダ・展開中フォルダ・モデル・画像用のテクスチャはContent Browserに適用しています。
+共通UI、Viewport、Details、Content Browser、Place Actorsの主要アイコンには
+[Material Symbols Outlined](https://fonts.google.com/icons) を使用しています。
+スロープ、中空の筒、物理コンポーネントは用途に合わせたNexusEngineの図形です。
+元のSVG、配布PNGの寸法・SHA-256・ライセンスは `IconSources.json` に記録しています。
+
+同梱アイコンのPNG（76×104）は、24px版を (2, 2)、72px版を (2, 30) に収めます。
+表示の実ピクセル幅が24以下なら24px版、それを超える場合は72px版から描画します。
+Content Browser用のアイコン（336×260）には、実ピクセル幅が72を超える場合の256px版を (78, 2) に追加しています。
+各アイコンはGPUテクスチャ1枚で、描画時に解像度に対応するUV座標と表示色を選びます。
+アイコン固有の色は IconSources.json の color（#RRGGBB）に記録し、ライトテーマでは同系色を暗くして表示します。
+既存形式の正方形PNGも差し替えに使えます。
+
+Place Actorsではカードまたは一覧の空欄を右クリックし、「表示密度」を選択できます。
+既定値はコンパクトです。
 
 | 操作 | ファイル名 |
 | --- | --- |

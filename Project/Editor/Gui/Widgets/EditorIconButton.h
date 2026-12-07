@@ -17,12 +17,23 @@ inline const ImTextureRef* FindEditorIcon(const std::string& key) {
     const auto found = context->second.find(key);
     return found == context->second.end() ? nullptr : &found->second;
 }
+struct EditorIconRegion {
+    ImVec2 uv0{0, 0};
+    ImVec2 uv1{1, 1};
+    bool monochrome = false;
+    ImVec4 tint{1, 1, 1, 1};
+};
+
+EditorIconRegion ResolveEditorIconRegion(const ImTextureRef& texture, float side);
+
 // 装飾画像の後ろへ既存Widgetを置く。操作IDやDrag/Dropの対象は後ろのWidgetが維持する。
 inline bool EditorInlineIcon(const std::string& key) {
     const auto* texture = FindEditorIcon(key);
     if(!texture) return false;
     const float side = ImGui::GetFontSize();
-    ImGui::Image(*texture,{side,side});
+    const auto region = ResolveEditorIconRegion(*texture, side);
+    ImGui::ImageWithBg(*texture, {side,side}, region.uv0, region.uv1, {},
+        region.tint);
     ImGui::SameLine(0,ImGui::GetStyle().ItemInnerSpacing.x);
     return true;
 }
@@ -35,7 +46,9 @@ inline std::string EditorComponentIconKey(std::string_view type) {
 inline bool EditorIconButton(const std::string& key, const char* label, ImVec2 fallbackSize = {}) {
     if(const auto* texture = FindEditorIcon(key)) {
         const float side = ImGui::GetFontSize();
-        const bool pressed = ImGui::ImageButton(label, *texture, {side, side});
+        const auto region = ResolveEditorIconRegion(*texture, side);
+        const bool pressed = ImGui::ImageButton(label, *texture, {side, side}, region.uv0, region.uv1, {},
+            region.tint);
         if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             auto title = std::string_view(label);
             title = title.substr(0, title.find("##"));

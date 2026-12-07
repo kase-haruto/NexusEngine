@@ -280,7 +280,9 @@ void RegisterSceneTypes(TypeRegistry& registry) {
             c.shape = next; return true;
         });
     shape.enumValues = {{0,"primitive.asset"},{1,"primitive.cube"},{2,"primitive.sphere"},
-        {3,"primitive.plane"},{4,"primitive.cylinder"},{5,"primitive.cone"}};
+        {3,"primitive.plane"},{4,"primitive.cylinder"},{5,"primitive.cone"},
+        {6,"primitive.stairs"},{7,"primitive.ramp"},{8,"primitive.tube"},
+        {9,"primitive.doorFrame"},{10,"primitive.windowFrame"}};
     primitive.properties.push_back(std::move(shape));
     const auto validPath = [](const std::string& v) {
         return v.size() <= 4096 && v.find('\0') == v.npos && v.find('\n') == v.npos && v.find('\r') == v.npos;

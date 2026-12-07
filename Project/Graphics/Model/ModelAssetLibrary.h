@@ -54,6 +54,7 @@ public:
     /** モデルと必要なアニメーションアセットをまとめて準備する。 */
     Result<Range> Resolve(const Request& request);
     /** 読み込みや完了待ちを発生させず、共有CPUキャッシュだけを参照する。 */
+    static std::string PrimitiveReference(PrimitiveShape shape);
     const ModelAssetData* FindModel(const std::string& reference) const;
     /** 描画済みsnapshotに存在する範囲だけを返す。未準備のアセットはnullopt。 */
     std::optional<Range> FindRange(PrimitiveShape shape, const std::string& mesh, const std::string& texture) const;

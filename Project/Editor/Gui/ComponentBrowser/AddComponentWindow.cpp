@@ -62,7 +62,9 @@ bool AddComponentWindow::DrawCard(const ComponentBrowserEntry& entry, const Comp
         icon = UI::FindEditorIcon("details.Object");
     }
     if(icon) {
-        draw->AddImage(*icon, iconMin, {iconMin.x + iconSide, iconMin.y + iconSide}, {0, 0}, {1, 1}, ImGui::GetColorU32(ImGuiCol_Text));
+        const auto region = UI::ResolveEditorIconRegion(*icon, iconSide);
+        draw->AddImage(*icon, iconMin, {iconMin.x + iconSide, iconMin.y + iconSide},
+            region.uv0, region.uv1, ImGui::GetColorU32(region.monochrome ? region.tint : ImGui::GetStyleColorVec4(ImGuiCol_Text)));
     } else {
         // 画像未配置の型にも同じ抽象アイコン領域を提供する。GPU資源は生成しない。
         const auto color = ImGui::GetColorU32(ImGuiCol_TextDisabled);

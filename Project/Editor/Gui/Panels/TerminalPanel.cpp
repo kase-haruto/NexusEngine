@@ -113,8 +113,9 @@ bool Tool(const char* icon, const char* id, const char* description, const char*
     const ImVec2 center{min.x + size.x * 0.5f, min.y + size.y * 0.5f};
     if (image) {
         const float half = side * 0.5f;
+        const auto region = UI::ResolveEditorIconRegion(*image, side);
         ImGui::GetWindowDrawList()->AddImage(*image, {center.x - half, center.y - half},
-            {center.x + half, center.y + half}, {0, 0}, {1, 1}, ImGui::GetColorU32(ImGuiCol_Text));
+            {center.x + half, center.y + half}, region.uv0, region.uv1, ImGui::GetColorU32(region.monochrome ? region.tint : ImGui::GetStyleColorVec4(ImGuiCol_Text)));
     } else if (custom) {
         ToolbarSymbol(symbol, center, ImGui::GetColorU32(ImGuiCol_Text));
     }

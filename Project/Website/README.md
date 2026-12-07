@@ -128,3 +128,8 @@ DetailsのC#スクリプト表示とC#生成テンプレートを改善したSDK
 ## 2026-11-19 SDK 1.5.4 公開記録
 
 Editor内Play前のC#自動ビルドを追加したSDK 1.5.4を[GitHub Releases](https://github.com/kase-haruto/NexusEngine/releases/tag/distribution-297ae1d900a7)と公式サイトへ公開しました。公開SDK全14版とLauncher 1.3.2の取得・SHA-256照合に成功しました。[検証記録](../Docs/Release-1.5.4-Verification.md)
+
+
+## 2026-12-07 SDK 1.10.1 公開記録
+
+SDK 1.10.1をGitHub ReleasesとWeb／Launcherカタログに公開しました。公開ZIPのサイズとSHA-256を照合し、既存Launcherと旧SDKを保持しました。[1.10.1 配布検証](../Docs/Release-1.10.1-Verification.md)
