@@ -27,9 +27,6 @@ $framework = if($runtime -ceq 'Mono') { 'net48' } else { 'net10.0' }
 $apiSource = Join-Path $sdk "Managed/Reference/$framework"
 if($engine.association -ceq 'development') {
     $apiSource = Join-Path ([IO.Path]::GetDirectoryName($enginePath)) "Generated/ManagedReference/$framework"
-    $arguments = Get-NexusManagedArguments $runtime
-    & dotnet build (Join-Path $sdk 'Managed/Nexus.Managed/Nexus.Managed.csproj') @arguments -c Release --output $apiSource --nologo -v:q
-    if($LASTEXITCODE -ne 0) { throw 'Development Managed SDK build failed.' }
 }
 $apiDirectory = Resolve-NexusProjectReference $root 'SDK/Managed'
 function Get-ApiHash([string]$Path) {
@@ -42,7 +39,47 @@ function Get-ApiHash([string]$Path) {
     }
     finally { $sha.Dispose(); $stream.Dispose() }
 }
-foreach($name in @('Nexus.Managed.dll','Nexus.Managed.xml')) {
+# 入力と出力を別々に照合し、設定変更や開発用APIの編集、生成物の欠落時だけ再構成する。
+$apiNames = @('Nexus.Managed.dll','Nexus.Managed.xml')
+$workspaceOutputs = @('.vscode/NexusScripts.sln','.vscode/Nexus.CSharp.code-snippets','Nexus.CSharp.props',
+    'Nexus.CSharp.code-workspace') | ForEach-Object { Join-Path $root $_ }
+$workspaceOutputs += @($apiNames | ForEach-Object { Join-Path $apiDirectory $_ })
+$inputFiles = @($ProjectFile, $enginePath, (Join-Path $root ($project.paths.config+'/BuildTargets.json')),
+    $PSCommandPath, (Join-Path $PSScriptRoot 'Managed-Runtime.ps1'), (Join-Path $PSScriptRoot 'Project-ModuleOrder.ps1'),
+    (Join-Path $root 'Directory.Build.props'), (Join-Path $root '.vscode/settings.json'))
+$inputFiles += @($managed | ForEach-Object { $_.project })
+if($engine.association -ceq 'development') {
+    $apiProject = Join-Path $sdk 'Managed/Nexus.Managed/Nexus.Managed.csproj'
+    $inputFiles += @(Get-ChildItem -LiteralPath ([IO.Path]::GetDirectoryName($apiProject)) -File |
+        Where-Object Extension -in @('.cs','.csproj','.props','.targets') | ForEach-Object FullName)
+    for($directory = [IO.DirectoryInfo]::new([IO.Path]::GetDirectoryName($apiProject)); $directory; $directory = $directory.Parent) {
+        $inputFiles += @('Directory.Build.props','Directory.Build.targets','Directory.Packages.props','global.json','NuGet.Config' |
+            ForEach-Object { Join-Path $directory.FullName $_ })
+    }
+} else {
+    $inputFiles += @($apiNames | ForEach-Object { Join-Path $apiSource $_ })
+}
+function Get-WorkspaceSnapshot([string[]]$Files) {
+    return (@($Files | Sort-Object -Unique | ForEach-Object {
+        [ordered]@{path=$_; sha256=$(if([IO.File]::Exists($_)) { Get-ApiHash $_ } else { '' })}
+    }) | ConvertTo-Json -Depth 4 -Compress)
+}
+$cache = Join-Path $root 'Intermediate/Managed/Workspace.inputs.json'
+$workspaceInputs = Get-WorkspaceSnapshot $inputFiles
+$workspaceKey = "$Configuration/$DebugPort/$runtime"
+if([IO.File]::Exists($cache) -and -not @($workspaceOutputs | Where-Object { -not [IO.File]::Exists($_) }).Count) {
+    try { $saved = [IO.File]::ReadAllText($cache) | ConvertFrom-Json } catch { $saved = $null }
+    if($saved.key -ceq $workspaceKey -and $saved.inputs -ceq $workspaceInputs -and
+        $saved.outputs -ceq (Get-WorkspaceSnapshot $workspaceOutputs)) {
+        return
+    }
+}
+if($engine.association -ceq 'development') {
+    $arguments = Get-NexusManagedArguments $runtime
+    & dotnet build $apiProject @arguments -c Release --output $apiSource --nologo -v:q
+    if($LASTEXITCODE -ne 0) { throw 'Development Managed SDK build failed.' }
+}
+foreach($name in $apiNames) {
     $source = Join-Path $apiSource $name
     if(-not [IO.File]::Exists($source)) { throw "Managed SDK file missing: $source" }
     $hash = Get-ApiHash $source
@@ -235,4 +272,7 @@ if($runtime -ceq 'Mono') {
 $workspace = [ordered]@{folders=@(@{path='.'});settings=$settings;extensions=@{recommendations=$extensions};launch=@{version='0.2.0';configurations=$configurations};tasks=@{version='2.0.0';tasks=$tasks}}
 $workspacePath = Join-Path $root 'Nexus.CSharp.code-workspace'
 Write-Changed $workspacePath ($workspace | ConvertTo-Json -Depth 20)
+# 正常完了後だけ記録し、旧形式のプロジェクト参照の移行結果も次回の入力に含める。
+$snapshot = [ordered]@{key=$workspaceKey; inputs=(Get-WorkspaceSnapshot $inputFiles); outputs=(Get-WorkspaceSnapshot $workspaceOutputs)}
+Write-Changed $cache ($snapshot | ConvertTo-Json -Depth 5 -Compress)
 Write-Output "C# workspace: $workspacePath"

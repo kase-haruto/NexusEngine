@@ -6,7 +6,8 @@
     [ValidateSet('Standard','NativeLivePatch')][string]$BuildProfile = 'Standard',
     [string]$LivePPDirectory = '',
     [switch]$Rebuild,
-    [switch]$RebuildManaged
+    [switch]$RebuildManaged,
+    [switch]$EditorOnly
 )
 $ErrorActionPreference = 'Stop'
 if($BuildProfile -cnotin @('Standard','NativeLivePatch')) { throw 'BuildProfile must use its canonical name.' }
@@ -91,6 +92,8 @@ function Content-Hash([string]$Path) {
     finally { $algorithm.Dispose(); $stream.Dispose() }
 }
 $localProps = '<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><PropertyGroup><NexusEngineRoot>' + (Xml (Escape-Property $sdk)) + '</NexusEngineRoot><NexusEngineDataRoot>' + (Xml (Escape-Property $dataRoot)) + '</NexusEngineDataRoot><NexusEngineManifest>' + (Xml (Escape-Property $engineFilePath)) + '</NexusEngineManifest><NexusEngineAssociation>' + (Xml $engine.association) + '</NexusEngineAssociation><NexusManagedRuntime>'+ (Xml $managedRuntime) +'</NexusManagedRuntime></PropertyGroup></Project>'
+$identityProps = '<NexusHostEngineId>' + (Xml (Escape-Property $engine.id)) + '</NexusHostEngineId><NexusHostEngineVersion>' + (Xml (Escape-Property $engine.version)) + '</NexusHostEngineVersion><NexusHostEngineAssociation>' + (Xml $engine.association) + '</NexusHostEngineAssociation>'
+$localProps = $localProps.Replace('</PropertyGroup>', $identityProps + '</PropertyGroup>')
 $localFile = Join-Path $projectRoot 'Nexus.Engine.local.props'
 $temporary = $localFile + '.' + [guid]::NewGuid().ToString() + '.tmp'
 $backup = $temporary + '.bak'
@@ -105,10 +108,18 @@ try {
     if([IO.File]::Exists($backup)) { [IO.File]::Delete($backup) }
 }
 $projects = @($targets.runtimeProject)
-if($Kind -eq 'Editor') { $projects += $targets.editorProject }
-$runtimeOutput = Within $projectRoot (Resolve-OutputReference $targets.runtimeExecutable)
+$firstExecutable = $targets.runtimeExecutable
+if($Kind -eq 'Editor') {
+    if($EditorOnly) {
+        $projects = @($targets.editorProject)
+        $firstExecutable = $targets.editorExecutable
+    } else {
+        $projects += $targets.editorProject
+    }
+}
+$firstOutput = Within $projectRoot (Resolve-OutputReference $firstExecutable)
 # 追加Native Moduleは依存順に先行Buildする。主DLLとHostは既存ProjectReferenceを使う。
-& (Join-Path $PSScriptRoot 'Complete-GameDeployment.ps1') -ProjectFile $projectFilePath -EngineManifest $engineFilePath -OutputDirectory ([IO.Path]::GetDirectoryName($runtimeOutput)) -Configuration $Configuration -BuildProfile $BuildProfile -LivePPDirectory $LivePPDirectory -NativeOnly -Rebuild:$Rebuild
+& (Join-Path $PSScriptRoot 'Complete-GameDeployment.ps1') -ProjectFile $projectFilePath -EngineManifest $engineFilePath -OutputDirectory ([IO.Path]::GetDirectoryName($firstOutput)) -Configuration $Configuration -BuildProfile $BuildProfile -LivePPDirectory $LivePPDirectory -NativeOnly -Rebuild:$Rebuild
 $outputDirectories = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach($relative in $projects) {
     $path = Within $projectRoot $relative
@@ -117,12 +128,10 @@ foreach($relative in $projects) {
     $outputDirectory = [IO.Path]::GetDirectoryName($executablePath)
     $arguments = @($path, '/m', '/verbosity:minimal', "/p:Configuration=$Configuration", '/p:Platform=x64',
         ('/p:NexusEngineRoot=' + (Escape-Property $sdk)), ('/p:NexusEngineManifest=' + (Escape-Property $engineFilePath)),
-        ('/p:NexusEngineAssociation=' + $engine.association), ('/p:NexusHostEngineId=' + (Escape-Property $engine.id)),
-        ('/p:NexusHostEngineVersion=' + (Escape-Property $engine.version)), ('/p:NexusHostEngineAssociation=' + $engine.association))
+        ('/p:NexusEngineAssociation=' + $engine.association))
     # profileをglobal propertyで全ProjectReferenceへ渡す。通常版・専用版の成果物を混在させない。
     $arguments += '/p:NexusNativeModuleLivePP=' + $(if($BuildProfile -ceq 'NativeLivePatch') { 'true' } else { 'false' })
     $arguments += '/p:NexusDeferredModuleDeployment=true'
-    $arguments += '/p:NexusManagedRuntime=' + $managedRuntime
     $arguments += '/p:NexusSkipDeploymentTarget=true'
     # 同じ出力先の最初のHostが配置したMonoを再利用し、全BCLのハッシュ比較を繰り返さない。
     $monoOutput = Join-Path $outputDirectory 'Mono'
@@ -159,7 +168,7 @@ foreach($outputDirectory in $outputDirectories) {
         catch { throw "Cannot update runtime dependency '$destination'. Close applications using a different version of this DLL before rebuilding." }
     }
 }
-# EditorとRuntimeは同じManaged配置を使う。最後のMetadata生成後に両方のstampを確定する。
+# 共有Managed配置のMetadata生成が完了してから、今回ビルドしたHostのstampを確定する。
 # Build中の別作業者の設定変更は保存したまま失敗させ、その変更へ古い成果物のstampを付けない。
 foreach($snapshot in @(@($projectFilePath,$projectSnapshot),@($engineFilePath,$engineSnapshot),@($targetsFile,$targetsSnapshot))) {
     if([Convert]::ToBase64String([IO.File]::ReadAllBytes($snapshot[0])) -cne [Convert]::ToBase64String($snapshot[1])) { throw 'Project / Engine / BuildTargets changed during Build. Configuration was preserved; rebuild explicitly.' }

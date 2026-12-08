@@ -229,7 +229,7 @@ int RunProjectTool(int argc, wchar_t** argv) {
             auto verified = ProjectBuild::Verify(*project, *engine, kind == ProjectHostKind::Editor ? targets->editorExecutable : targets->runtimeExecutable, kind, options.profile);
             return verified ? 0 : Fail(verified.error());
         }
-        if(std::filesystem::exists(project->Config() / "BuildTargets.json")) {
+        if(command != L"open" && std::filesystem::exists(project->Config() / "BuildTargets.json")) {
             auto id = CreateUuid(); if(!id) return Fail(id.error());
             auto built = ProjectBuild::Build(*project, *engine, kind, project->Root() / "Build/Logs" / (*id + ".log"), {}, options);
             if(!built) return Fail(built.error());
@@ -244,7 +244,12 @@ int RunProjectTool(int argc, wchar_t** argv) {
             }
             launch.log = project->Root() / "Build/Logs" / ("Editor-" + *id + ".log");
         }
-        auto process = ProjectBuild::Launch(*project, *engine, kind, launch); if(!process) return Fail(process.error());
+        auto process = command == L"open"
+            ? ProjectBuild::OpenEditor(*project, *engine, project->Root() / "Build/Logs" / (launch.log.stem().wstring() + L"-Build.log"), launch)
+            : ProjectBuild::Launch(*project, *engine, kind, launch);
+        if(!process) {
+            return Fail(process.error());
+        }
         if(command != L"check") { std::cout << "Started PID " << process->Id() << '\n'; return 0; }
         for(;;) { auto state = process->Poll(); if(!state) return Fail(state.error()); if(*state) return static_cast<int>(**state); std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
     }

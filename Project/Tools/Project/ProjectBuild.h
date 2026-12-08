@@ -59,6 +59,9 @@ public:
      */
     [[nodiscard]] static Result<std::filesystem::path> Build(const ProjectContext& project, const EngineInstallation& engine,
         ProjectHostKind kind, const std::filesystem::path& log, std::stop_token stop = {}, const ProjectBuildOptions& options = {});
+    /** \brief Editorの入力とstampが揃っていれば、成果物を検証して起動する */
+    [[nodiscard]] static Result<Process> OpenEditor(const ProjectContext& project, const EngineInstallation& engine,
+        const std::filesystem::path& buildLog, const ProjectLaunchOptions& options);
     /** \brief 要求したprofile・配置・identity・hashを照合し、開発用成果物の通常版への取り違えを拒否する */
     [[nodiscard]] static Result<void> Verify(const ProjectContext& project, const EngineInstallation& engine, const std::filesystem::path& executable,
                                             ProjectHostKind kind = ProjectHostKind::Runtime, ProjectBuildProfile profile = ProjectBuildProfile::Standard);

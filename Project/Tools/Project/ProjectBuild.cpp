@@ -220,10 +220,11 @@ Result<ProjectBuildTargets> ProjectBuild::Targets(const ProjectContext& project,
 ////////////////////////////
 // 単一Gameターゲットだけを起動し、終了までworkerで待機する
 ////////////////////////////
-Result<std::filesystem::path> ProjectBuild::Build(const ProjectContext& project, const EngineInstallation& engine,
-    ProjectHostKind kind, const std::filesystem::path& log, std::stop_token stop, const ProjectBuildOptions& options) {
+namespace {
+Result<std::filesystem::path> BuildHost(const ProjectContext& project, const EngineInstallation& engine,
+    ProjectHostKind kind, const std::filesystem::path& log, std::stop_token stop, const ProjectBuildOptions& options, bool openingEditor) {
     auto compatible = CheckProjectEngine(project.Descriptor().engine, engine.identity); if(!compatible) return std::unexpected(compatible.error());
-    auto targets = Targets(project, engine.configuration, options.profile); if(!targets) return std::unexpected(targets.error());
+    auto targets = ProjectBuild::Targets(project, engine.configuration, options.profile); if(!targets) return std::unexpected(targets.error());
     for(const auto& module : targets->modules) for(const auto& dependency : engine.runtimeFiles)
         if(SameFilePath(module.output, targets->runtimeExecutable.parent_path() / dependency.filename())) return std::unexpected(Invalid("Module output conflicts with an Engine runtime dependency."));
     if(options.profile == ProjectBuildProfile::NativeLivePatch) {
@@ -235,8 +236,13 @@ Result<std::filesystem::path> ProjectBuild::Build(const ProjectContext& project,
     const auto length = GetSystemDirectoryW(system, static_cast<UINT>(std::size(system)));
     if(!length || length >= std::size(system)) return std::unexpected(Invalid("Cannot locate Windows PowerShell."));
     const auto powershell = std::filesystem::path(system) / "WindowsPowerShell/v1.0/powershell.exe";
+    const auto tools = engine.sdk / "Tools/Project";
+    const auto editorScript = tools / "Build-Editor.ps1";
+    // 旧SDKでも従来のBuild-Game引数で起動できる。
+    const auto script = openingEditor && std::filesystem::is_regular_file(editorScript)
+        ? editorScript : tools / "Build-Game.ps1";
     std::vector<std::wstring> arguments{L"-NoProfile", L"-ExecutionPolicy", L"Bypass", L"-File",
-        (engine.sdk / "Tools/Project/Build-Game.ps1").wstring(), L"-ProjectFile", project.File().wstring(), L"-EngineManifest", engine.manifest.wstring(),
+        script.wstring(), L"-ProjectFile", project.File().wstring(), L"-EngineManifest", engine.manifest.wstring(),
         L"-Kind", kind == ProjectHostKind::Editor ? L"Editor" : L"Runtime", L"-Configuration", Path(engine.configuration).wstring(),
         L"-BuildProfile", options.profile == ProjectBuildProfile::NativeLivePatch ? L"NativeLivePatch" : L"Standard"};
     if(options.profile == ProjectBuildProfile::NativeLivePatch) { arguments.push_back(L"-LivePPDirectory"); arguments.push_back(options.livePPDirectory.wstring()); }
@@ -251,7 +257,6 @@ Result<std::filesystem::path> ProjectBuild::Build(const ProjectContext& project,
             if(**state != 0) {
                 return std::unexpected(Invalid("Project build failed (" + std::to_string(**state) + "). Log: " + Utf8(log) + Process::FailureOutput(log)));
             }
-            auto verified = Verify(project, engine, output, kind, options.profile); if(!verified) return std::unexpected(verified.error());
             return output;
         }
         if(stop.stop_requested() || std::chrono::steady_clock::now() > deadline) {
@@ -260,6 +265,144 @@ Result<std::filesystem::path> ProjectBuild::Build(const ProjectContext& project,
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
+}
+
+/** ビルド入出力を分け、ファイルの追加・削除と更新を同じ判定で扱う。 */
+std::optional<std::string> EditorInputs(const ProjectContext& project, const EngineInstallation& engine) {
+    namespace fs = std::filesystem;
+    try {
+        std::set<std::string> inputs;
+        const auto add = [&](const fs::directory_entry& entry) {
+            inputs.insert(Utf8(entry.path()) + "\n" + std::to_string(entry.file_size()) + "\n" +
+                std::to_string(entry.last_write_time().time_since_epoch().count()));
+        };
+        const auto walk = [&](const fs::path& root, bool game) {
+            for(auto it = fs::recursive_directory_iterator(root); it != fs::recursive_directory_iterator(); ++it) {
+                const auto& entry = *it;
+                const auto name = entry.path().filename();
+                const auto attributes = GetFileAttributesW(NativeFilePath(entry.path()).c_str());
+                if(attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                    throw std::runtime_error("Cannot track a build input");
+                }
+                if(entry.is_directory()) {
+                    if(name == L".git" || name == L".vs" || name == L".vscode" || name == L"obj" ||
+                       name == L"bin" || name == L"Intermediate" || name == L"Generated" ||
+                       (game && (entry.path() == project.Root() / "Build" / "Bin" ||
+                           entry.path() == project.Root() / "Build" / "Logs" ||
+                           entry.path() == project.Assets() || entry.path() == project.Levels()))) {
+                        it.disable_recursion_pending();
+                    }
+                } else if(entry.is_regular_file() && (entry.path() != project.Root() / "Nexus.Engine.local.props") &&
+                    name != L".nexus.deployment.lock" && entry.path().extension() != L".user") {
+                    add(entry);
+                }
+            }
+        };
+        walk(project.Root(), true);
+        walk(engine.sdk, false);
+        add(fs::directory_entry(engine.manifest));
+        for(const auto& dependency : engine.runtimeFiles) {
+            add(fs::directory_entry(dependency));
+        }
+        // MSBuildとdotnetは親ディレクトリからも共有設定を読み込む。
+        for(auto root : {project.Root(), engine.sdk}) {
+            for(;;) {
+                for(const auto* name : {L"Directory.Build.props", L"Directory.Build.targets", L"Directory.Build.rsp",
+                    L"Directory.Packages.props", L"global.json", L"NuGet.Config"}) {
+                    const auto file = root / name;
+                    if(fs::is_regular_file(file)) {
+                        add(fs::directory_entry(file));
+                    }
+                }
+                if(root == root.root_path()) {
+                    break;
+                }
+                root = root.parent_path();
+            }
+        }
+        std::string snapshot;
+        for(const auto& input : inputs) {
+            snapshot += input + '\n';
+        }
+        for(const auto* name : {L"CL", L"_CL_", L"INCLUDE", L"LIB", L"PATH", L"NEXUS_MONO_ROOT",
+            L"NEXUS_DOTNET_HOST_PACK_DIR", L"NexusEngineRoot", L"NexusBuildRoot", L"NexusMonoRoot",
+            L"NexusDotNetHostPackDir", L"NexusNativeModuleLivePP", L"NexusLivePPDir"}) {
+            wchar_t value[32768]{};
+            const auto length = GetEnvironmentVariableW(name, value, static_cast<DWORD>(std::size(value)));
+            if(length >= std::size(value)) {
+                return std::nullopt;
+            }
+            snapshot += ConvertString(std::wstring(value, length)) + '\n';
+        }
+        if(const auto hash = Sha256Bytes(snapshot); hash) {
+            return *hash;
+        }
+    } catch(const std::exception&) {
+        // 入力を確認できない場合は既存のビルド経路を使う。
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> EditorBuildRecord(const ProjectContext& project, const std::filesystem::path& executable) {
+    auto stamp = executable;
+    stamp += ".nxbuild";
+    const auto binding = Sha256File(project.Root() / "Nexus.Engine.local.props");
+    const auto stampHash = Sha256File(stamp);
+    const auto record = Read(stamp);
+    if(binding && stampHash && record && record->contains("projectHash") &&
+        record->contains("targetsHash") && record->contains("deploymentHash")) {
+        return *binding + *stampHash;
+    }
+    return std::nullopt;
+}
+}
+
+Result<std::filesystem::path> ProjectBuild::Build(const ProjectContext& project, const EngineInstallation& engine,
+    ProjectHostKind kind, const std::filesystem::path& log, std::stop_token stop, const ProjectBuildOptions& options) {
+    auto output = BuildHost(project, engine, kind, log, stop, options, false);
+    if(!output) {
+        return output;
+    }
+    if(auto verified = Verify(project, engine, *output, kind, options.profile); !verified) {
+        return std::unexpected(verified.error());
+    }
+    return output;
+}
+
+Result<Process> ProjectBuild::OpenEditor(const ProjectContext& project, const EngineInstallation& engine,
+    const std::filesystem::path& buildLog, const ProjectLaunchOptions& options) {
+    constexpr auto kind = ProjectHostKind::Editor;
+    if(!std::filesystem::exists(project.Config() / "BuildTargets.json")) {
+        return Launch(project, engine, kind, options);
+    }
+    const auto targets = Targets(project, engine.configuration, options.build.profile);
+    if(!targets) {
+        return std::unexpected(targets.error());
+    }
+    const auto inputs = options.build.profile == ProjectBuildProfile::Standard
+        ? EditorInputs(project, engine) : std::nullopt;
+    auto cache = targets->editorExecutable;
+    cache += ".nxinputs";
+    if(inputs) {
+        const auto previous = Read(cache);
+        const auto record = EditorBuildRecord(project, targets->editorExecutable);
+        if(previous && record && *previous == Json{{"inputs", *inputs}, {"build", *record}}) {
+            // 古い成果物の再stampを避け、改変の検出時はLaunchのエラーをそのまま返す。
+            return Launch(project, engine, kind, options);
+        }
+    }
+    auto output = BuildHost(project, engine, kind, buildLog, {}, options.build, true);
+    if(!output) {
+        return std::unexpected(output.error());
+    }
+    const auto record = inputs ? EditorBuildRecord(project, *output) : std::nullopt;
+    const bool stable = record && EditorInputs(project, engine) == inputs;
+    // 起動直前のLaunchで成果物を検証し、CLI内の重複照合を避ける。
+    auto launched = Launch(project, engine, kind, options);
+    if(launched && stable) {
+        (void)Write(cache, Json{{"inputs", *inputs}, {"build", *record}});
+    }
+    return launched;
 }
 
 Result<void> ProjectBuild::Verify(const ProjectContext& project, const EngineInstallation& engine, const std::filesystem::path& executable, ProjectHostKind kind, ProjectBuildProfile profile) {
