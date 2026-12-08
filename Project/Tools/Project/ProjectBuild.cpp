@@ -289,6 +289,7 @@ std::optional<std::string> EditorInputs(const ProjectContext& project, const Eng
                        name == L"bin" || name == L"Intermediate" || name == L"Generated" ||
                        (game && (entry.path() == project.Root() / "Build" / "Bin" ||
                            entry.path() == project.Root() / "Build" / "Logs" ||
+                           entry.path() == project.Root() / ".nexus-preview" ||
                            entry.path() == project.Assets() || entry.path() == project.Levels()))) {
                         it.disable_recursion_pending();
                     }
