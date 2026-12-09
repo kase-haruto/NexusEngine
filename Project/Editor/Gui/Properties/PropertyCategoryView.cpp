@@ -37,9 +37,10 @@ void PropertyCategoryView::Draw(const EditorContext& context) {
                 if(selected) ImGui::PopStyleColor();
                 if(const auto* texture = UI::FindEditorIcon("details." + category->id)) {
                     const float inset = side * .2f;
+                    const auto region = UI::ResolveEditorIconRegion(*texture, side - 2 * inset);
                     ImGui::GetWindowDrawList()->AddImage(*texture,
                         {origin.x + inset, origin.y + inset}, {origin.x + side - inset, origin.y + side - inset},
-                        {0, 0}, {1, 1}, ImGui::GetColorU32(ImVec4{1, 1, 1, 1}));
+                        region.uv0, region.uv1, ImGui::GetColorU32(region.tint));
                 }
                 else if(category->drawIcon) category->drawIcon(*ImGui::GetWindowDrawList(), origin, side, ImGui::GetColorU32(ImGuiCol_Text));
                 else ImGui::GetWindowDrawList()->AddCircle({origin.x + side / 2, origin.y + side / 2}, side * .22f, ImGui::GetColorU32(ImGuiCol_Text));

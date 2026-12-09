@@ -3,6 +3,7 @@
 #include "Runtime/Level/Prefab.h"
 #include "Editor/Core/EditorSession.h"
 #include <span>
+#include "Graphics/Model/PrimitiveShape.h"
 
 namespace NexusEngine {
 /*-----------------------------------------------------------------------------------------
@@ -26,9 +27,20 @@ public:
     [[nodiscard]] Result<void> UpdatePrefab(const std::filesystem::path& assets, PersistentId entity,
         PrefabSerializer::Update operation);
     /** \brief ProjectのPrefabを配置し、構造変更を一件のUndoへ記録する。 */
-    bool PlacePrefabs(std::span<const std::string> references, PersistentId parent = {}, bool viewport = false);
-    bool CreateModels(std::span<const std::pair<std::string, std::string>> models);
-    bool Create(std::string_view kind, std::string_view name = {});
+    bool PlacePrefabs(std::span<const std::string> references, PersistentId parent = {}, bool viewport = false, std::optional<Vector3> position = {});
+    bool CreateModels(std::span<const std::pair<std::string, std::string>> models, std::optional<Vector3> position = {});
+    struct Placeable {
+        std::string_view id;
+        std::string_view category;
+        std::string_view icon;
+        PrimitiveShape shape = PrimitiveShape::Asset;
+        Vector3 dimensions{1, 1, 1};
+        bool staticCollider = false;
+    };
+    static std::span<const Placeable> Placeables();
+    bool PlaceActor(std::string_view id, Vector3 position, Quaternion rotation = {});
+    std::span<const std::string_view> RecentlyPlaced() const;
+    bool Create(std::string_view kind, std::string_view name = {}, std::optional<Vector3> position = {});
     /** \brief 選択Entityだけを削除する。残る子はrootへ戻す */
     bool DeleteSelection();
     /** \brief Local Transformを保って親を変更する。循環を拒否する */
@@ -52,6 +64,7 @@ public:
 private:
     bool Execute(std::string label, const std::function<bool(Level&)>& apply,
         std::function<bool(bool undo)> restoreAsset = {});
+    std::vector<std::string_view> recentlyPlaced_;
     EditorSession& session_; //< Worldと選択の所有者
     PropertyEditService& properties_; //< 共通履歴と編集確定
 };

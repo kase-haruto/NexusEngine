@@ -27,6 +27,177 @@
 #include <iterator>
 
 namespace NexusEngine {
+    namespace {
+        constexpr char kPlaceActorPayload[] = "NEXUS_PLACE_ACTOR";
+    }
+
+    void PlaceActorsPanel::Draw(const EditorContext& context) {
+        UI::SearchBar("PlaceActorSearch", search_, context.text.Text("place.search").c_str());
+        const auto entries = context.sceneEdits.Placeables();
+        std::vector<std::string_view> categories{"all", "recent", "favorites"};
+        for (const auto& entry : entries) {
+            if (std::ranges::find(categories, entry.category) == categories.end()) {
+                categories.push_back(entry.category);
+            }
+        }
+
+        const float font = ImGui::GetFontSize();
+        const float railWidth = 1.8f * font;
+        const float radius = .28f * font;
+        const float rowHeight = font * (density_ == Density::Compact ? 1.8f :
+            density_ == Density::Standard ? 2.25f : 2.75f);
+        const auto drawDensityMenu = [&] {
+            if (ImGui::BeginMenu(context.text.Text("place.density").c_str())) {
+                if (ImGui::MenuItem(context.text.Text("place.density.compact").c_str(), nullptr, density_ == Density::Compact)) {
+                    density_ = Density::Compact;
+                }
+                if (ImGui::MenuItem(context.text.Text("place.density.standard").c_str(), nullptr, density_ == Density::Standard)) {
+                    density_ = Density::Standard;
+                }
+                if (ImGui::MenuItem(context.text.Text("place.density.spacious").c_str(), nullptr, density_ == Density::Spacious)) {
+                    density_ = Density::Spacious;
+                }
+                ImGui::EndMenu();
+            }
+        };
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {font * .36f, font * .17f});
+        // カテゴリとカードを別々にスクロールさせ、長い一覧でもカテゴリを表示し続ける。
+        if (ImGui::BeginChild("PlaceActorCategories", {railWidth, 0}, ImGuiChildFlags_None,
+            ImGuiWindowFlags_NoScrollbar)) {
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, radius);
+            for (const auto category : categories) {
+                const auto title = context.text.Text("place." + std::string(category));
+                const auto icon = category == "recent" ? "place.recent" : category == "favorites" ? "favorite" :
+                    category == "basic" ? "scene.entity" : category == "lights" ? "scene.light" :
+                    category == "shapes" ? "scene.model" : category == "environment" ? "scene.sky" :
+                    category == "blockout" ? "collection" : "view_grid";
+                ImGui::PushID(category.data(), category.data() + category.size());
+                const bool selected = category_ == category;
+                const auto origin = ImGui::GetCursorScreenPos();
+                if (selected) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+                }
+                if (ImGui::Button("##Category", {railWidth, railWidth})) {
+                    category_ = category;
+                }
+                if (selected) {
+                    ImGui::PopStyleColor();
+                }
+                if (ImGui::IsItemVisible()) {
+                    UI::DrawEditorIcon(icon, {origin.x + .4f * font, origin.y + .4f * font}, font);
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+                    ImGui::SetTooltip("%s", title.c_str());
+                }
+                ImGui::PopID();
+            }
+            ImGui::PopStyleVar();
+        }
+        ImGui::EndChild();
+        ImGui::SameLine();
+        ImGui::BeginGroup();
+        ImGui::TextDisabled("%s", context.text.Text("place." + category_).c_str());
+        const bool showCards = ImGui::BeginChild("PlaceActorCards");
+        const ImGuiTextFilter filter(search_.c_str());
+        const auto drawEntry = [&](const SceneEditService::Placeable& entry) {
+            const auto key = "place." + std::string(entry.id);
+            const auto name = context.text.Text(key);
+            if (!filter.PassFilter(name.c_str()) && !filter.PassFilter(entry.id.data(), entry.id.data() + entry.id.size())) {
+                return;
+            }
+            ImGui::PushID(entry.id.data(), entry.id.data() + entry.id.size());
+            const auto origin = ImGui::GetCursorScreenPos();
+            const float height = rowHeight;
+            const float width = ImGui::GetContentRegionAvail().x;
+            const bool favorite = std::ranges::find(favorites_, entry.id) != favorites_.end();
+            // 本体はImGuiのSelectableとして登録し、カードの描画とドラッグ元を同じ矩形に揃える。
+            ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32(0,0,0,0));
+            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, IM_COL32(0,0,0,0));
+            ImGui::PushStyleColor(ImGuiCol_HeaderActive, IM_COL32(0,0,0,0));
+            if (ImGui::Selectable("##Actor", selectedActor_ == entry.id, ImGuiSelectableFlags_None, {width, height})) {
+                selectedActor_ = entry.id;
+            }
+            ImGui::PopStyleColor(3);
+            const bool hovered = ImGui::IsItemHovered();
+            if (ImGui::IsItemVisible()) {
+                auto* draw = ImGui::GetWindowDrawList();
+                const auto lo = ImGui::GetItemRectMin();
+                const auto hi = ImGui::GetItemRectMax();
+                const auto fill = selectedActor_ == entry.id ? ImGuiCol_HeaderActive :
+                    hovered ? ImGuiCol_HeaderHovered : ImGuiCol_FrameBg;
+                draw->AddRectFilled(lo, hi, ImGui::GetColorU32(fill), radius);
+                const float tile = std::min(height - .24f * font, 1.85f * font);
+                const ImVec2 iconOrigin{lo.x + font * .27f, (lo.y + hi.y - tile) * .5f};
+                draw->AddRectFilled(iconOrigin, {iconOrigin.x + tile, iconOrigin.y + tile},
+                    ImGui::GetColorU32(ImGuiCol_WindowBg), radius);
+                const float inset = (tile - font) * .5f;
+                UI::DrawEditorIcon(entry.icon, {iconOrigin.x + inset, iconOrigin.y + inset}, font);
+                const float grip = hi.x - font * .9f;
+                const float center = (lo.y + hi.y) * .5f;
+                const auto color = ImGui::GetColorU32(ImGuiCol_Text);
+                if (grip > iconOrigin.x + tile + font) {
+                    draw->PushClipRect({iconOrigin.x + tile, lo.y}, {grip - font * .45f, hi.y}, true);
+                    draw->AddText({iconOrigin.x + tile + font * .42f, center - font * .5f}, color, name.c_str());
+                    draw->PopClipRect();
+                    for (int row = -1; row <= 1; ++row) {
+                        for (int column = 0; column < 2; ++column) {
+                            draw->AddCircleFilled({grip + column * .23f * font, center + row * .25f * font},
+                                .065f * font, color);
+                        }
+                    }
+                }
+            }
+            if (hovered && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+                ImGui::SetTooltip("%s", context.text.Text((key + ".hint")).c_str());
+            }
+            if (ImGui::BeginDragDropSource()) {
+                selectedActor_ = entry.id;
+                ImGui::SetDragDropPayload(kPlaceActorPayload, entry.id.data(), entry.id.size());
+                ImGui::TextUnformatted(name.c_str());
+                ImGui::EndDragDropSource();
+            }
+            if (ImGui::BeginPopupContextItem("ActorOptions")) {
+                drawDensityMenu();
+                ImGui::Separator();
+                if (ImGui::MenuItem(context.text.Text(favorite ? "place.favorite.remove" : "place.favorite.add").c_str())) {
+                    if (favorite) {
+                        std::erase(favorites_, entry.id);
+                    } else {
+                        favorites_.push_back(entry.id);
+                    }
+                }
+                ImGui::EndPopup();
+            }
+            ImGui::PopID();
+        };
+        if (showCards) {
+            if (category_ == "recent") {
+                for (const auto id : context.sceneEdits.RecentlyPlaced()) {
+                    const auto entry = std::ranges::find(entries, id, &SceneEditService::Placeable::id);
+                    if (entry != entries.end()) {
+                        drawEntry(*entry);
+                    }
+                }
+            } else {
+                for (const auto& entry : entries) {
+                    if (category_ == "all" || category_ == entry.category ||
+                        (category_ == "favorites" && std::ranges::find(favorites_, entry.id) != favorites_.end())) {
+                        drawEntry(entry);
+                    }
+                }
+            }
+        }
+        // 空欄の右クリックでも密度を変更できる。カード上はお気に入りと同じPopupで扱う。
+        if (showCards && ImGui::BeginPopupContextWindow("PlaceActorDisplay", ImGuiPopupFlags_MouseButtonRight |
+            ImGuiPopupFlags_NoOpenOverItems)) {
+            drawDensityMenu();
+            ImGui::EndPopup();
+        }
+        ImGui::EndChild();
+        ImGui::EndGroup();
+        ImGui::PopStyleVar();
+    }
+
     void EditorIconGuidePanel::Draw(const EditorContext& context) {
         if(ImGui::Button(context.text.Label("help.reloadGuide", "ReloadGuide").c_str())) loaded_ = false;
         if(!loaded_) {
@@ -520,6 +691,93 @@ namespace NexusEngine {
         }
         return false;
     }
+    void ViewportPanel::DrawPlacement(const EditorContext& context, ImVec2 origin, ImVec2 size) {
+        if (!ImGui::GetDragDropPayload()) {
+            placementCancelled_ = false;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape) && ImGui::GetDragDropPayload()) {
+            placementCancelled_ = true;
+        }
+        if (placementCancelled_ || !session_.IsLocalPreview() || context.session.IsPlaying() ||
+            context.session.HasAnimationPreview() || !ImGui::BeginDragDropTarget()) {
+            return;
+        }
+
+        constexpr auto previewFlags = ImGuiDragDropFlags_AcceptBeforeDelivery;
+        const auto* actor = ImGui::AcceptDragDropPayload(kPlaceActorPayload, previewFlags);
+        const auto* payload = actor ? nullptr : ImGui::AcceptDragDropPayload("NEXUS_CONTENT_ITEMS", previewFlags);
+        const bool multi = payload != nullptr;
+        if (!actor && !payload) {
+            payload = ImGui::AcceptDragDropPayload("NEXUS_ASSET_PATH", previewFlags);
+        }
+        if (actor || payload) {
+            const auto mouse = ImGui::GetIO().MousePos;
+            const auto id = actor ? std::string_view(static_cast<const char*>(actor->Data), actor->DataSize) : std::string_view{};
+            const auto entries = context.sceneEdits.Placeables();
+            const auto entry = std::ranges::find(entries, id, &SceneEditService::Placeable::id);
+            Vector3 halfExtent{};
+            if (entry != entries.end() && entry->shape != PrimitiveShape::Asset) {
+                halfExtent = entry->dimensions * .5f;
+                if (entry->shape == PrimitiveShape::Plane) {
+                    halfExtent.y = 0.f;
+                }
+            }
+            const bool surface = payload || (entry != entries.end() &&
+                entry->category != "environment" && entry->category != "lights");
+            const auto pose = tools_.ResolvePlacement((mouse.x-origin.x)/size.x, (mouse.y-origin.y)/size.y,
+                halfExtent, surface);
+            if (pose) {
+                tools_.DrawPlacementMarker(*pose, halfExtent, origin.x, origin.y, size.x, size.y);
+                if (actor && actor->IsDelivery()) {
+                    context.sceneEdits.PlaceActor(id, pose->position, pose->rotation);
+                } else if (payload && payload->IsDelivery() && context.content) {
+                    const auto files = multi ? ContentDragPayload::Decode(
+                                                   payload->Data, static_cast<size_t>(payload->DataSize))
+                                             : ContentDragPayload::Legacy(
+                                                   payload->Data, static_cast<size_t>(payload->DataSize));
+                    std::vector<std::pair<std::string, std::string>> models;
+                    std::vector<std::string> prefabs;
+                    bool valid = files.has_value();
+                    if (files) {
+                        for (const auto &file : *files) {
+                            const auto checked = ResolveFileWithinRoot(
+                                context.content->Root(),
+                                AssetCatalog::Utf8(file.lexically_relative(context.content->Root())));
+                            std::error_code error;
+                            if (!checked || !std::filesystem::is_regular_file(*checked, error) ||
+                                (file.extension() != ".nxprefab" && context.content->Types().Classify(file, false).preview !=
+                                    ContentPreview::Model)) {
+                                valid = false;
+                                break;
+                            }
+                            const auto reference = context.content->StableReference(*checked);
+                            if (!reference) {
+                                valid = false;
+                                break;
+                            }
+                            if(file.extension() == ".nxprefab") {
+                                prefabs.push_back(*reference);
+                            } else {
+                                models.emplace_back(AssetCatalog::Utf8(file.stem()), *reference);
+                            }
+                        }
+                    }
+                    if (valid && (prefabs.empty() ? context.sceneEdits.CreateModels(models, pose->position) :
+                        models.empty() && context.sceneEdits.PlacePrefabs(prefabs, {}, true, pose->position))) {
+                        if (context.browser) {
+                            context.browser->ClearSelection();
+                        }
+                    } else {
+                        NEXUS_LOG_WARNING("ContentBrowser",
+                                          "Drop project models or prefabs into the viewport. Import "
+                                          "Engine/Plugin content into the project first.");
+                    }
+                }
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+
 	void ViewportPanel::Draw(const EditorContext& context) {
 		static constexpr const char* states[] = {"runtime.disconnected", "runtime.starting", "runtime.connected", "runtime.running", "runtime.paused", "runtime.stopping", "runtime.error"};
 		auto						 state	  = static_cast<size_t>(session_.State());
@@ -545,57 +803,7 @@ namespace NexusEngine {
 		if(auto image = session_.Image(); image && image->IsValid()) {
 			const auto origin = ImGui::GetCursorScreenPos();
 			ImGui::Image(static_cast<ImTextureID>(image->nativeId), size);
-                        if (session_.IsLocalPreview() && !context.session.IsPlaying() && ImGui::BeginDragDropTarget()) {
-                            const ImGuiPayload *payload = ImGui::AcceptDragDropPayload("NEXUS_CONTENT_ITEMS");
-                            const bool multi = payload != nullptr;
-                            if (!payload) {
-                                payload = ImGui::AcceptDragDropPayload("NEXUS_ASSET_PATH");
-                            }
-                            if (payload && context.content) {
-                                const auto files = multi ? ContentDragPayload::Decode(
-                                                               payload->Data, static_cast<size_t>(payload->DataSize))
-                                                         : ContentDragPayload::Legacy(
-                                                               payload->Data, static_cast<size_t>(payload->DataSize));
-                                std::vector<std::pair<std::string, std::string>> models;
-                                std::vector<std::string> prefabs;
-                                bool valid = files.has_value();
-                                if (files) {
-                                    for (const auto &file : *files) {
-                                        const auto checked = ResolveFileWithinRoot(
-                                            context.content->Root(),
-                                            AssetCatalog::Utf8(file.lexically_relative(context.content->Root())));
-                                        std::error_code error;
-                                        if (!checked || !std::filesystem::is_regular_file(*checked, error) ||
-                                            (file.extension() != ".nxprefab" && context.content->Types().Classify(file, false).preview !=
-                                                ContentPreview::Model)) {
-                                            valid = false;
-                                            break;
-                                        }
-                                        const auto reference = context.content->StableReference(*checked);
-                                        if (!reference) {
-                                            valid = false;
-                                            break;
-                                        }
-                                        if(file.extension() == ".nxprefab") {
-                                            prefabs.push_back(*reference);
-                                        } else {
-                                            models.emplace_back(AssetCatalog::Utf8(file.stem()), *reference);
-                                        }
-                                    }
-                                }
-                                if (valid && (prefabs.empty() ? context.sceneEdits.CreateModels(models) :
-                                    models.empty() && context.sceneEdits.PlacePrefabs(prefabs, {}, true))) {
-                                    if (context.browser) {
-                                        context.browser->ClearSelection();
-                                    }
-                                } else {
-                                    NEXUS_LOG_WARNING("ContentBrowser",
-                                                      "Drop project models or prefabs into the viewport. Import "
-                                                      "Engine/Plugin content into the project first.");
-                                }
-                            }
-                            ImGui::EndDragDropTarget();
-                        }
+            DrawPlacement(context, origin, size);
             const auto mainOrigin=ImGui::GetMainViewport()->Pos;
             session_.SetGameInputRegion(origin.x-mainOrigin.x,origin.y-mainOrigin.y,size.x,size.y);
 			session_.SetGameInputFocus(session_.IsLocalPreview() && ImGui::IsWindowFocused() &&

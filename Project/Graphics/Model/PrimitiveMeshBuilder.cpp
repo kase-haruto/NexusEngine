@@ -12,12 +12,115 @@ namespace NexusEngine {
 			std::memcpy(mesh.indexData.data(), indices.data(), mesh.indexData.size());
 			mesh.submeshes = {{0, static_cast<uint32_t>(indices.size()), 0, material}}; return mesh;
 		}
+        // 表面ごとに頂点を分け、段差や開口の縁でハード法線と独立したUVを保つ。
+        class ShapeFaces {
+        public:
+            void Face(std::initializer_list<Vector3> vertices, Vector3 normal) {
+                const auto first = static_cast<uint32_t>(vertices_.size());
+                const auto tangent = (*(vertices.begin() + 1) - *vertices.begin()).Normalized();
+                const auto bitangent = Vector3::Cross(normal, tangent);
+                for (const auto position : vertices) {
+                    const auto relative = position - *vertices.begin();
+                    ModelVertex vertex;
+                    vertex.position[0] = position.x;
+                    vertex.position[1] = position.y;
+                    vertex.position[2] = position.z;
+                    vertex.normal[0] = normal.x;
+                    vertex.normal[1] = normal.y;
+                    vertex.normal[2] = normal.z;
+                    vertex.tangent[0] = tangent.x;
+                    vertex.tangent[1] = tangent.y;
+                    vertex.tangent[2] = tangent.z;
+                    vertex.tangent[3] = 1.f;
+                    vertex.texcoord[0] = Vector3::Dot(relative, tangent);
+                    vertex.texcoord[1] = Vector3::Dot(relative, bitangent);
+                    vertices_.push_back(vertex);
+                }
+                const bool forward = Vector3::Dot(Vector3::Cross(*(vertices.begin()+1) - *vertices.begin(),
+                    *(vertices.begin()+2) - *vertices.begin()), normal) > 0;
+                for (uint32_t i = 1; i + 1 < vertices.size(); ++i) {
+                    indices_.insert(indices_.end(), {first, first + (forward ? i : i+1),
+                        first + (forward ? i+1 : i)});
+                }
+            }
+
+            void Box(float left, float right, float bottom, float top) {
+                constexpr float front = -.5f, back = .5f;
+                Face({{left,bottom,front}, {right,bottom,front}, {right,top,front}, {left,top,front}}, {0,0,-1});
+                Face({{left,bottom,back}, {right,bottom,back}, {right,top,back}, {left,top,back}}, {0,0,1});
+                Face({{left,bottom,front}, {left,bottom,back}, {left,top,back}, {left,top,front}}, {-1,0,0});
+                Face({{right,bottom,front}, {right,bottom,back}, {right,top,back}, {right,top,front}}, {1,0,0});
+                Face({{left,top,front}, {right,top,front}, {right,top,back}, {left,top,back}}, {0,1,0});
+                Face({{left,bottom,front}, {right,bottom,front}, {right,bottom,back}, {left,bottom,back}}, {0,-1,0});
+            }
+
+            MeshAssetData PackMesh() const {
+                return Pack(vertices_, indices_, 0);
+            }
+        private:
+            std::vector<ModelVertex> vertices_;
+            std::vector<uint32_t> indices_;
+        };
+
+        MeshAssetData BlockoutMesh(PrimitiveShape shape) {
+            ShapeFaces mesh;
+            constexpr float left = -.5f, right = .5f, bottom = -.5f, top = .5f;
+            if (shape == PrimitiveShape::Stairs) {
+                constexpr int steps = 8;
+                for (int step = 0; step < steps; ++step) {
+                    const float front = -.5f + static_cast<float>(step) / steps;
+                    const float back = -.5f + static_cast<float>(step + 1) / steps;
+                    const float tread = bottom + static_cast<float>(step + 1) / steps;
+                    const float riserBase = bottom + static_cast<float>(step) / steps;
+                    mesh.Face({{left,tread,front}, {right,tread,front}, {right,tread,back}, {left,tread,back}}, {0,1,0});
+                    mesh.Face({{left,riserBase,front}, {right,riserBase,front}, {right,tread,front}, {left,tread,front}}, {0,0,-1});
+                    mesh.Face({{left,bottom,front}, {left,bottom,back}, {left,tread,back}, {left,tread,front}}, {-1,0,0});
+                    mesh.Face({{right,bottom,front}, {right,bottom,back}, {right,tread,back}, {right,tread,front}}, {1,0,0});
+                }
+            } else if (shape == PrimitiveShape::Ramp) {
+                mesh.Face({{left,bottom,-.5f}, {right,bottom,-.5f}, {right,top,.5f}, {left,top,.5f}},
+                    Vector3{0,1,-1}.Normalized());
+                mesh.Face({{left,bottom,-.5f}, {left,bottom,.5f}, {left,top,.5f}}, {-1,0,0});
+                mesh.Face({{right,bottom,-.5f}, {right,bottom,.5f}, {right,top,.5f}}, {1,0,0});
+            } else if (shape == PrimitiveShape::Tube) {
+                constexpr int sectors = 32;
+                constexpr float inner = .38f, outer = .5f;
+                const auto ring = [](float angle, float radius, float height) {
+                    return Vector3{std::cos(angle) * radius, height, std::sin(angle) * radius};
+                };
+                for (int sector = 0; sector < sectors; ++sector) {
+                    const float a = 2.f * std::numbers::pi_v<float> * sector / sectors;
+                    const float b = 2.f * std::numbers::pi_v<float> * ((sector + 1) % sectors) / sectors;
+                    const auto outward = (ring(a, 1.f, 0.f) + ring(b, 1.f, 0.f)).Normalized();
+                    mesh.Face({ring(a,outer,bottom), ring(b,outer,bottom), ring(b,outer,top), ring(a,outer,top)}, outward);
+                    mesh.Face({ring(a,inner,bottom), ring(b,inner,bottom), ring(b,inner,top), ring(a,inner,top)}, outward * -1.f);
+                    mesh.Face({ring(a,outer,top), ring(b,outer,top), ring(b,inner,top), ring(a,inner,top)}, {0,1,0});
+                    mesh.Face({ring(a,outer,bottom), ring(b,outer,bottom), ring(b,inner,bottom), ring(a,inner,bottom)}, {0,-1,0});
+                }
+                return mesh.PackMesh();
+            } else {
+                // 上下桟は柱の間の幅だけに作り、開口の中へ面を生成しない。
+                mesh.Box(left, -.4f, bottom, top);
+                mesh.Box(.4f, right, bottom, top);
+                mesh.Box(-.4f, .4f, .4f, top);
+                if (shape == PrimitiveShape::WindowFrame) {
+                    mesh.Box(-.4f, .4f, bottom, -.4f);
+                }
+                return mesh.PackMesh();
+            }
+            mesh.Face({{left,bottom,.5f}, {right,bottom,.5f}, {right,top,.5f}, {left,top,.5f}}, {0,0,1});
+            mesh.Face({{left,bottom,-.5f}, {right,bottom,-.5f}, {right,bottom,.5f}, {left,bottom,.5f}}, {0,-1,0});
+            return mesh.PackMesh();
+        }
 	}
     Result<ModelAssetData> PrimitiveMeshBuilder::Build(PrimitiveShape shape) {
         if(!IsValidPrimitiveShape(shape) || shape == PrimitiveShape::Asset)
             return std::unexpected(Error(ErrorCategory::Resource, 70, "Select a built-in primitive shape."));
         MeshAssetData mesh;
         if(shape == PrimitiveShape::Cube) mesh = Box(0);
+        else if (shape >= PrimitiveShape::Stairs) {
+            mesh = BlockoutMesh(shape);
+        }
         else if(shape == PrimitiveShape::Sphere) {
             auto sphere = Sphere(0.5f, 24, 32, 0);
             if(!sphere) return std::unexpected(sphere.error());

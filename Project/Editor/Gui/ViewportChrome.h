@@ -79,8 +79,9 @@ inline bool ViewportGlyphButton(const std::string& icon, const char* id, ImVec2 
     if(!texture) texture = UI::FindEditorIcon(icon);
     if(texture) {
         const float inset = side * .5f * (1-.6f*UI::CurrentEditorTheme().viewportTools.iconScale);
+        const auto region = UI::ResolveEditorIconRegion(*texture, side - 2 * inset);
         ImGui::GetWindowDrawList()->AddImage(*texture, {p.x+inset,p.y+inset}, {p.x+side-inset,p.y+side-inset},
-            {0,0}, {1,1}, ImGui::GetColorU32(ImVec4{1,1,1,1}));
+            region.uv0, region.uv1, ImGui::GetColorU32(region.tint));
     } else {
         const float iconSide = side*UI::CurrentEditorTheme().viewportTools.iconScale;
         const float inset = (side-iconSide)*.5f;

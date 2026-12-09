@@ -18,7 +18,8 @@ void PrimitiveShapeTests() {
     assert(!PrimitiveMeshBuilder::Build(PrimitiveShape::Asset));
     assert(!library.Resolve(static_cast<PrimitiveShape>(99), "", ""));
     for(auto shape : {PrimitiveShape::Cube, PrimitiveShape::Sphere, PrimitiveShape::Plane,
-        PrimitiveShape::Cylinder, PrimitiveShape::Cone}) {
+        PrimitiveShape::Cylinder, PrimitiveShape::Cone, PrimitiveShape::Stairs, PrimitiveShape::Ramp,
+        PrimitiveShape::Tube, PrimitiveShape::DoorFrame, PrimitiveShape::WindowFrame}) {
         auto model = PrimitiveMeshBuilder::Build(shape);
         assert(model && model->meshes.size() == 1 && model->nodes.size() == 1 && model->materials.size() == 1);
         const auto& mesh = model->meshes.front();
@@ -41,6 +42,7 @@ void PrimitiveShapeTests() {
             const auto cross = Vector3::Cross(position(indices[i+1]) - position(indices[i]), position(indices[i+2]) - position(indices[i]));
             assert(cross.x * v.normal[0] + cross.y * v.normal[1] + cross.z * v.normal[2] > 0);
         }
+        assert(library.Model(ModelAssetLibrary::PrimitiveReference(shape)));
         auto range = library.Resolve(shape, "missing-model.obj", "");
         assert(range && range->end == range->begin + 1);
         const auto revision = library.Revision();

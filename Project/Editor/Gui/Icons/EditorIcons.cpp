@@ -8,6 +8,11 @@
 namespace NexusEngine::UI {
 namespace {
 std::map<ImGuiContext *, std::map<std::string, bool>> monochrome;
+struct IconPalette {
+    std::map<std::string, uint32_t, std::less<>> colors;
+    std::map<const ImTextureData*, uint32_t> colorsByTexture;
+};
+std::map<ImGuiContext*, IconPalette> iconPalettes;
 const EditorIconDefinition definitions[] = {
                                             {"terminal.split", "terminal.split.png", "", ""},
                                             {"terminal.clear", "terminal.clear.png", "", ""},
@@ -195,10 +200,64 @@ void SetEditorIconMonochrome(std::string_view key, bool enabled) {
 }
 void ClearEditorIconTheme() {
     monochrome.erase(ImGui::GetCurrentContext());
+    iconPalettes.erase(ImGui::GetCurrentContext());
+}
+void BindEditorIconTint(const std::string& key) {
+    const auto palette = iconPalettes.find(ImGui::GetCurrentContext());
+    if (palette == iconPalettes.end()) {
+        return;
+    }
+    const auto color = palette->second.colors.find(key);
+    const auto* texture = FindEditorIcon(key);
+    if (color != palette->second.colors.end() && texture && texture->_TexData) {
+        palette->second.colorsByTexture[texture->_TexData] = color->second;
+    }
+}
+void SetEditorIconTint(std::string_view key, uint32_t rgb) {
+    auto& colors = iconPalettes[ImGui::GetCurrentContext()].colors;
+    const auto entry = colors.insert_or_assign(std::string(key), rgb).first;
+    BindEditorIconTint(entry->first);
 }
 std::span<const EditorIconDefinition> EditorIconDefinitions() {
     return definitions;
 }
+EditorIconRegion ResolveEditorIconRegion(const ImTextureRef& texture, float side) {
+    // Content Browser向けの画像だけ、大表示用の256px領域を同じテクスチャに追加する。
+    const auto* data = texture._TexData;
+    if (!data) {
+        return {};
+    }
+    const bool largeTier = data->Width == 336 && data->Height == 260;
+    if (!largeTier && (data->Width != 76 || data->Height != 104)) {
+        return {};
+    }
+    ImVec4 tint = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+    const auto palette = iconPalettes.find(ImGui::GetCurrentContext());
+    if (palette != iconPalettes.end()) {
+        const auto color = palette->second.colorsByTexture.find(data);
+        if (color != palette->second.colorsByTexture.end()) {
+            const auto bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+            // 旧来の色相を使い、明るいテーマ上では同系色を暗くして輪郭のコントラストを確保する。
+            const float intensity = .2126f*bg.x + .7152f*bg.y + .0722f*bg.z > .55f ? .51f : 1.f;
+            const float scale = intensity / 255.f;
+            tint.x = static_cast<float>((color->second >> 16) & 255) * scale;
+            tint.y = static_cast<float>((color->second >> 8) & 255) * scale;
+            tint.z = static_cast<float>(color->second & 255) * scale;
+        }
+    }
+    const auto scale = ImGui::GetWindowViewport()->FramebufferScale;
+    const float physicalSide = side * std::max(scale.x, scale.y);
+    const float width = static_cast<float>(data->Width);
+    const float height = static_cast<float>(data->Height);
+    if (physicalSide <= 24.f) {
+        return {{2.f / width, 2.f / height}, {26.f / width, 26.f / height}, true, tint};
+    }
+    if (largeTier && physicalSide > 72.f) {
+        return {{78.f / width, 2.f / height}, {334.f / width, 258.f / height}, true, tint};
+    }
+    return {{2.f / width, 30.f / height}, {74.f / width, 102.f / height}, true, tint};
+}
+
 const ImTextureRef *ResolveEditorIcon(std::string_view id) {
     const auto found = std::ranges::find(definitions, id, &EditorIconDefinition::id);
     if (found != std::end(definitions) && !found->registered.empty()) {
@@ -219,7 +278,11 @@ void DrawEditorIcon(std::string_view id, ImVec2 position, float side, bool selec
     const auto color = ImGui::GetColorU32(selected ? ImGuiCol_CheckMark : ImGuiCol_Text);
     auto *draw = ImGui::GetWindowDrawList();
     if (const auto *image = ResolveEditorIcon(id)) {
-        draw->AddImage(*image, position, {position.x + side, position.y + side}, {0, 0}, {1, 1}, [&] {
+        const auto region = ResolveEditorIconRegion(*image, side);
+        draw->AddImage(*image, position, {position.x + side, position.y + side}, region.uv0, region.uv1, [&] {
+            if (region.monochrome) {
+                return ImGui::GetColorU32(region.tint);
+            }
             const auto theme = monochrome.find(ImGui::GetCurrentContext());
             if (theme != monochrome.end()) {
                 for (const auto &[key, tinted] : theme->second) {

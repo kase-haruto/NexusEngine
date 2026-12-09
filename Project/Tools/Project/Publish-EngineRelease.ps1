@@ -65,6 +65,11 @@ try {
     if (-not (Test-Path -LiteralPath 'Project/Website/node_modules/.bin/wrangler.cmd')) { throw 'Run npm.cmd ci in Project/Website first.' }
     $locator = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
     if (-not (Test-Path -LiteralPath $locator)) { throw 'Visual Studio C++ tools are required.' }
+    # 配布物を作る前にアカウントを確定し、GitHubへの書き込み権限を確認する。
+    if (-not $PrepareOnly) {
+        & node 'Project/Website/scripts/github-releases.mjs' --check
+        if ($LASTEXITCODE -ne 0) { throw 'GitHub release authentication preflight failed.' }
+    }
     if ($CheckOnly) { Write-Output "Preflight OK: $Version. $($imports.Count) public versions will be kept by reference (no build or publication performed)."; return }
     $work = Join-Path $repository ('Generated/ReleaseWork/' + $Version + '-' + [guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($work) | Out-Null
@@ -105,6 +110,7 @@ try {
     $manifest = Join-Path $engine 'NexusEngine.nxengine'
     Invoke-ReleaseStep 'Installed SDK integrity tests' 'Project/Tests/InstalledEngine.Tests.ps1' @('-EngineManifest',$manifest,'-Configuration','Release')
     Invoke-ReleaseStep 'Template build and launch tests' 'Project/Tests/ProjectWorkflow.Tests.ps1' @('-EngineManifest',$manifest,'-Configuration','Release')
+    Invoke-ReleaseStep 'Level migration regression test' 'Project/Tests/ProjectMigration.Tests.ps1' @('-SourceManifest',$sourceManifest,'-TargetManifest',$manifest,'-Configuration','Release','-LedgerOnly')
     $packages = Join-Path $releaseDirectory 'Packages'
     Invoke-ReleaseStep 'Create ZIP and SHA-256 catalog' $policy.paths.zipPublisher @('-EngineDirectory',$engine,'-ChangesFile',$notesPath,'-OutputDirectory',$packages)
     $entry = (Read-ReleaseJson (Join-Path $packages 'releases.local.json')).releases[0]
@@ -117,7 +123,7 @@ try {
     Write-ReleaseJson $tempCatalog $merged
     if (Test-Path -LiteralPath $catalogPath) { [IO.File]::Replace($tempCatalog, $catalogPath, (Join-Path $work 'releases.before.json')) } else { [IO.File]::Move($tempCatalog, $catalogPath) }
     $verification = Join-Path $repository ($policy.paths.verificationNotesPattern.Replace('<version>', $Version))
-    $report = "# SDK $Version verification`n`nInstalled SDK integrity and template build/launch tests passed.`n`nSHA-256: $($entry.sha256)`nBytes: $($entry.bytes)`nLog: $work/release.log`n`nGPU interactive operations and change-specific manual checks are not covered by this pipeline.`n"
+    $report = "# SDK $Version verification`n`nInstalled SDK integrity, template build/launch and the Level migration regression test passed.`n`nSHA-256: $($entry.sha256)`nBytes: $($entry.bytes)`nLog: $work/release.log`n`nGPU interactive operations and change-specific manual checks are not covered by this pipeline.`n"
     [IO.File]::WriteAllText($verification, $report + "`nPublication pending.`n", [Text.UTF8Encoding]::new($false))
     if ($PrepareOnly) { Write-Output "Prepared and verified locally: $packages"; return }
     Invoke-ReleaseStep 'Publish GitHub assets, website and verify public downloads' $policy.paths.websitePublisher.Replace('.cmd','.ps1') @('-SiteOrigin',$origin,'-ReleaseRoot',$releaseRoot,'-PublishVersion',$Version)

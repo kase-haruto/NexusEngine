@@ -1,665 +1,5 @@
 [
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/save/materialsymbolsoutlined/save_24px.svg",
-    "target": "file.save.png",
-    "usage": "save",
-    "symbol": "save",
-    "color": "#63BE94",
-    "width": 32,
-    "height": 32,
-    "sha256": "571ba5fd4dc8b6cdfa6e8b26f4619ccc7ac86c9e123b4dc82203cf363ceee368",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "play_arrow_24dp_9DC384_FILL0_wght400_GRAD0_opsz24.png",
-    "target": "play.start.png",
-    "usage": "再生",
-    "width": 24,
-    "height": 24,
-    "sha256": "112ff4f30d4f955b8a055e776f1e4dff0b6491ea5959bd25d51bc62281d6d14d"
-  },
-  {
-    "source": "play_arrow_24dp_9DC384_FILL0_wght400_GRAD0_opsz24.png",
-    "target": "play.resume.png",
-    "usage": "再開",
-    "width": 24,
-    "height": 24,
-    "sha256": "112ff4f30d4f955b8a055e776f1e4dff0b6491ea5959bd25d51bc62281d6d14d"
-  },
-  {
-    "source": "pause_24dp_F9DB78_FILL0_wght400_GRAD0_opsz24.png",
-    "target": "play.pause.png",
-    "usage": "一時停止",
-    "width": 24,
-    "height": 24,
-    "sha256": "273bbadd41c3c62b6eb58f9813852b752a670c2cfe932768e83ebe5c7f0e3b86"
-  },
-  {
-    "source": "stop_24dp_789DE5_FILL0_wght400_GRAD0_opsz24.png",
-    "target": "play.stop.png",
-    "usage": "停止",
-    "width": 24,
-    "height": 24,
-    "sha256": "695027646b6bea3cab59533654eaff6093f4e26266adbfebd5c743dba49fc5e3"
-  },
-  {
-    "source": "undo_24dp_789DE5_FILL0_wght400_GRAD0_opsz24.png",
-    "target": "edit.undo.png",
-    "usage": "Undo",
-    "width": 24,
-    "height": 24,
-    "sha256": "088eab4a9d851be601e32293afa5cd75e72b95cfb275db2730493beae5be493a"
-  },
-  {
-    "source": "redo_24dp_789DE5_FILL0_wght400_GRAD0_opsz24.png",
-    "target": "edit.redo.png",
-    "usage": "Redo",
-    "width": 24,
-    "height": 24,
-    "sha256": "2fcef885f97152067630f2eebc06e3950fc96a676169233dec5e05d3845be421"
-  },
-  {
-    "source": "reload.png",
-    "target": "project.reloadCpp.png",
-    "usage": "C++ Reload",
-    "width": 24,
-    "height": 24,
-    "sha256": "3d514d9aa21a007570329de34d9d531793647cb4dd0e9c25f8ad17ffa63cf0bb"
-  },
-  {
-    "source": "highlight_mouse_cursor_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.png",
-    "target": "viewport.select.png",
-    "usage": "選択",
-    "width": 24,
-    "height": 24,
-    "sha256": "a676df195def76d05bc6219ec80b1214f5a66dac1f170c506cea3911ea1d460a"
-  },
-  {
-    "source": "translate.png",
-    "target": "viewport.translate.png",
-    "usage": "移動",
-    "width": 24,
-    "height": 24,
-    "sha256": "c2d19e2010239169ed3a0882c9f3871acac6b92a7300a041efaf6a7c27e360ea"
-  },
-  {
-    "source": "rotate.png",
-    "target": "viewport.rotate.png",
-    "usage": "回転",
-    "width": 24,
-    "height": 24,
-    "sha256": "b588a7d10e7930aa2b5cd92671eb2e5e0d2e1f704603411d3b3ef7ed983d4de0"
-  },
-  {
-    "source": "scale.png",
-    "target": "viewport.scale.png",
-    "usage": "拡縮",
-    "width": 24,
-    "height": 24,
-    "sha256": "f709887ff1f821b1cd95547e6a97f6131582a1358986bec3e8265c7b25e18e6b"
-  },
-  {
-    "source": "deployed_code_24dp_F9DB78_FILL0_wght400_GRAD0_opsz24.png",
-    "target": "viewport.local.png",
-    "usage": "ローカル座標（オブジェクト）",
-    "width": 24,
-    "height": 24,
-    "sha256": "df453c39630488e8a9cf2a2f088a39d8648e848590669247301e024767b77225"
-  },
-  {
-    "source": "earth.png",
-    "target": "viewport.world.png",
-    "usage": "ワールド座標",
-    "width": 24,
-    "height": 24,
-    "sha256": "ae6f50c8f571695490c35c27ac6c8faf5e5c8b5510f55cb2354ce28f3609b2bb"
-  },
-  {
-    "source": "snap_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.png",
-    "target": "viewport.snap.png",
-    "usage": "スナップ",
-    "width": 24,
-    "height": 24,
-    "sha256": "1ed5dd0daad9446862310d3f419e952b706681520dc2666ffc550a6a193c73a6"
-  },
-  {
-    "source": "camera.png",
-    "target": "viewport.cameraTools.png",
-    "usage": "視点",
-    "width": 24,
-    "height": 24,
-    "sha256": "0c2a7ff1224d7196fb22cfe3c363991aff082bc9b3afe96ba01a1b2d078f7ddf"
-  },
-  {
-    "source": "view.png",
-    "target": "viewport.show.png",
-    "usage": "表示",
-    "width": 24,
-    "height": 24,
-    "sha256": "d40754ef6f8228e7f84ee89857dfebea55f3192c2f4a5eaaa131d32d9b19a09e"
-  },
-  {
-    "source": "object.png",
-    "target": "details.Object.png",
-    "usage": "Details: オブジェクト",
-    "width": 24,
-    "height": 24,
-    "sha256": "65c99bbde47e394d5de2383eedeb0331df8e9e10da1929e39c7e5b8c1bb47a4b"
-  },
-  {
-    "source": "rendering.png",
-    "target": "details.Rendering.png",
-    "usage": "Details: レンダリング",
-    "width": 24,
-    "height": 24,
-    "sha256": "b21745cd64caeb095738f4c39765e27631f879b5bb254de1acd731b016b4455b"
-  },
-  {
-    "source": "material.png",
-    "target": "details.Material.png",
-    "usage": "Details: マテリアル",
-    "width": 24,
-    "height": 24,
-    "sha256": "b737553cca58bdcc53c2548864a13bafb74f81c7db9182bd125ce7a0d4028a40"
-  },
-  {
-    "source": "cameraComponent.png",
-    "target": "details.Camera.png",
-    "usage": "Details: カメラ",
-    "width": 24,
-    "height": 24,
-    "sha256": "7fbbef3691afae1d4a36e2fc71e8fb75cec3788108a471bba95f675b4ae61c95"
-  },
-  {
-    "source": "light.png",
-    "target": "details.Light.png",
-    "usage": "Details: ライト",
-    "width": 24,
-    "height": 24,
-    "sha256": "9f3c26920abb77910c2cb79591b3f9adc580df3e6a711b6d0710638cddf6e41f"
-  },
-  {
-    "source": "othercomponent.png",
-    "target": "details.Other.png",
-    "usage": "Details: その他",
-    "width": 24,
-    "height": 24,
-    "sha256": "b55b77b8ab2fcf0d426085c2510acfacf4d0e6d2d4848e618f21f4dc265718be"
-  },
-  {
-    "source": "physics.png",
-    "target": "component.Physics.png",
-    "usage": "物理コンポーネント見出し",
-    "width": 24,
-    "height": 24,
-    "sha256": "61f22ea9f2e30e924bef93d9b9ca42c07e6ba6aaca9663379a220159ccf9534a"
-  },
-  {
-    "source": "sqriptcomponent.png",
-    "target": "component.Script.png",
-    "usage": "スクリプトコンポーネント表示",
-    "width": 24,
-    "height": 24,
-    "sha256": "d229de697a7bbd12c2df63544e273914b6703d1a5d2b55ee1a8b34e974dccad4"
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/folder/materialsymbolsoutlined/folder_24px.svg",
-    "target": "asset.folder.png",
-    "usage": "folder",
-    "symbol": "folder",
-    "color": "#DFB660",
-    "width": 32,
-    "height": 32,
-    "sha256": "4f87dcc2dd4ea01e867f2dcfd68605d8008b9c157308260fe00d352a1b81d218",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/folder_open/materialsymbolsoutlined/folder_open_24px.svg",
-    "target": "asset.folderOpen.png",
-    "usage": "folder_open",
-    "symbol": "folder_open",
-    "color": "#DFB660",
-    "width": 32,
-    "height": 32,
-    "sha256": "5cdd53f1443468456b93aa3c95e32a701223757ae7818128dcf24639d56fcba3",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/view_in_ar/materialsymbolsoutlined/view_in_ar_24px.svg",
-    "target": "asset.model.png",
-    "usage": "asset_model",
-    "symbol": "view_in_ar",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "5c4e14fb1797903a1cad5aa83bf117a41882bc8e1d3c08fab4b18ac97ad062f7",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/image/materialsymbolsoutlined/image_24px.svg",
-    "target": "asset.texture.png",
-    "usage": "asset_texture",
-    "symbol": "image",
-    "color": "#62B9C5",
-    "width": 32,
-    "height": 32,
-    "sha256": "6b5bd9d6b92510ee289265e7253c47d89fd8771702407c0341d4ae91a05e0688",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/add_circle/materialsymbolsoutlined/add_circle_24px.svg",
-    "target": "add.png",
-    "usage": "add",
-    "symbol": "add_circle",
-    "color": "#63BE94",
-    "width": 32,
-    "height": 32,
-    "sha256": "c351a75c0748b5263eb2ec325c6b9ae70c0970874a683021e8fe13720d8167c1",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/file_upload/materialsymbolsoutlined/file_upload_24px.svg",
-    "target": "import.png",
-    "usage": "import",
-    "symbol": "file_upload",
-    "color": "#62B9C5",
-    "width": 32,
-    "height": 32,
-    "sha256": "042b22c757a1d7f5b5b4f435c83312b3ceb01c25b3db07903605c60ad3234044",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/filter_list/materialsymbolsoutlined/filter_list_24px.svg",
-    "target": "filter.png",
-    "usage": "filter",
-    "symbol": "filter_list",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "b81bf4a5793d9dd29872cab874db9dc35b4fd3ed94cfc66b775d628287e1789b",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/search/materialsymbolsoutlined/search_24px.svg",
-    "target": "search.png",
-    "usage": "search",
-    "symbol": "search",
-    "color": "#B4BFCE",
-    "width": 32,
-    "height": 32,
-    "sha256": "d4ff80415d6650c322dd8c7abba6e8d480c6fe9c32dd2cafc882044d8c1c9ba4",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/grid_view/materialsymbolsoutlined/grid_view_24px.svg",
-    "target": "view_grid.png",
-    "usage": "view_grid",
-    "symbol": "grid_view",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "f60f2dd42cce753b5e14226cebb84144baa05882f29aaabcdd9c1c1aced752fc",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/view_list/materialsymbolsoutlined/view_list_24px.svg",
-    "target": "view_list.png",
-    "usage": "view_list",
-    "symbol": "view_list",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "f63baf541c4423dafcf19c36c78037dea5adeedd15e5c272b2b6a35b1736d1cd",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/table_rows/materialsymbolsoutlined/table_rows_24px.svg",
-    "target": "view_details.png",
-    "usage": "view_details",
-    "symbol": "table_rows",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "5fe1d2360f211fab9b58bbdb439132db8dc9d956a1f7387305253ff153567f71",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/arrow_upward/materialsymbolsoutlined/arrow_upward_24px.svg",
-    "target": "sort_ascending.png",
-    "usage": "sort_ascending",
-    "symbol": "arrow_upward",
-    "color": "#B4BFCE",
-    "width": 32,
-    "height": 32,
-    "sha256": "fc2f4c2ff8d47b98a8f249caa2a6536e30096507f497405b0f288a1f16e35281",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/arrow_downward/materialsymbolsoutlined/arrow_downward_24px.svg",
-    "target": "sort_descending.png",
-    "usage": "sort_descending",
-    "symbol": "arrow_downward",
-    "color": "#B4BFCE",
-    "width": 32,
-    "height": 32,
-    "sha256": "b21d175b4e3d54fa05fe3352c6ba691fefed0aa85e39bcd982e0920b8a4857c6",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/star/materialsymbolsoutlined/star_24px.svg",
-    "target": "favorite.png",
-    "usage": "favorite",
-    "symbol": "star",
-    "color": "#DFB660",
-    "width": 32,
-    "height": 32,
-    "sha256": "2c65ba8124e728e7c4c0cd9d34010422ff6dff532ca0ecff4dabde3ca0405e80",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/collections_bookmark/materialsymbolsoutlined/collections_bookmark_24px.svg",
-    "target": "collection.png",
-    "usage": "collection",
-    "symbol": "collections_bookmark",
-    "color": "#B191DA",
-    "width": 32,
-    "height": 32,
-    "sha256": "f42e55050d076d7311f87661185e5cbc33939a118a1c731a0a5bc2b0cf394562",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/deployed_code/materialsymbolsoutlined/deployed_code_24px.svg",
-    "target": "project.png",
-    "usage": "project",
-    "symbol": "deployed_code",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "7effbe4306dc9890da29cbdc99d89b123fe76d12fd2f3cb77575e1f0f1d60048",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/extension/materialsymbolsoutlined/extension_24px.svg",
-    "target": "plugin.png",
-    "usage": "plugin",
-    "symbol": "extension",
-    "color": "#B191DA",
-    "width": 32,
-    "height": 32,
-    "sha256": "3d68e7da7c8606df58aeffd9056f82398f3baefce6bf37b37057026a66cc2416",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/draft/materialsymbolsoutlined/draft_24px.svg",
-    "target": "file.png",
-    "usage": "file",
-    "symbol": "draft",
-    "color": "#B4BFCE",
-    "width": 32,
-    "height": 32,
-    "sha256": "e5c2a517a428ea25f2a7afc476a9ce754b0e242867464b4a689dc190a6111db0",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/map/materialsymbolsoutlined/map_24px.svg",
-    "target": "asset_level.png",
-    "usage": "asset_level",
-    "symbol": "map",
-    "color": "#63BE94",
-    "width": 32,
-    "height": 32,
-    "sha256": "88396b70c51ce4b14040720e221f081c84958db6b2778694256d13af818d7f72",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/widgets/materialsymbolsoutlined/widgets_24px.svg",
-    "target": "asset_prefab.png",
-    "usage": "asset_prefab",
-    "symbol": "widgets",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "3ae9625179d5ba00a16bfcbf0b61146ed3efac26eba0988b18af5ca2e24083c1",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/animation/materialsymbolsoutlined/animation_24px.svg",
-    "target": "asset_animation.png",
-    "usage": "asset_animation",
-    "symbol": "animation",
-    "color": "#DDA06A",
-    "width": 32,
-    "height": 32,
-    "sha256": "e9e6976f71bd1612a1cbe69996cdd01043a81c8b33f7b2664153081344f6bd94",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/show_chart/materialsymbolsoutlined/show_chart_24px.svg",
-    "target": "asset_curve.png",
-    "usage": "asset_curve",
-    "symbol": "show_chart",
-    "color": "#62B9C5",
-    "width": 32,
-    "height": 32,
-    "sha256": "172520be3bda41de2922e3eb0c65eb81e4994ce82add3a97a6001e706f6a908b",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/audio_file/materialsymbolsoutlined/audio_file_24px.svg",
-    "target": "asset_audio.png",
-    "usage": "asset_audio",
-    "symbol": "audio_file",
-    "color": "#DFB660",
-    "width": 32,
-    "height": 32,
-    "sha256": "247155ac9425921262d60f96a33665077942bbf469763c08dfce57f7c1172d93",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/code_blocks/materialsymbolsoutlined/code_blocks_24px.svg",
-    "target": "asset_shader.png",
-    "usage": "asset_shader",
-    "symbol": "code_blocks",
-    "color": "#B191DA",
-    "width": 32,
-    "height": 32,
-    "sha256": "718a2470765fa9ca78cd54dac1df24b940bfc52fb1f7c79df8f3ed2863d27fc6",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/open_in_new/materialsymbolsoutlined/open_in_new_24px.svg",
-    "target": "open.png",
-    "usage": "open",
-    "symbol": "open_in_new",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "365d2c787ab3a0843b1f6996c996e3709a1d255e5dd4ccdc6fcf18da7e26add1",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/edit/materialsymbolsoutlined/edit_24px.svg",
-    "target": "rename.png",
-    "usage": "rename",
-    "symbol": "edit",
-    "color": "#DFB660",
-    "width": 32,
-    "height": 32,
-    "sha256": "a3e1c7256fba7509e39cef973ea10fc196f5e604e5c68b6f669fe8657d5f0438",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/delete/materialsymbolsoutlined/delete_24px.svg",
-    "target": "delete.png",
-    "usage": "delete",
-    "symbol": "delete",
-    "color": "#E87978",
-    "width": 32,
-    "height": 32,
-    "sha256": "e5cc563d47651c519473fd2b5abcf49636d32dff6d95944c5e31eb8b0d3d1bc9",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/content_copy/materialsymbolsoutlined/content_copy_24px.svg",
-    "target": "copy.png",
-    "usage": "copy",
-    "symbol": "content_copy",
-    "color": "#B4BFCE",
-    "width": 32,
-    "height": 32,
-    "sha256": "2f1eb204b4cba6f783fb5e6ca9f8e150932cff10d9dfe2511c485e22a4d593af",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/drive_file_move/materialsymbolsoutlined/drive_file_move_24px.svg",
-    "target": "move.png",
-    "usage": "move",
-    "symbol": "drive_file_move",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "9317015c380a1af97ab1cddbfcd61ecae1f3e0fbd6e2d007b99d2a14ce309624",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/link/materialsymbolsoutlined/link_24px.svg",
-    "target": "copy_path.png",
-    "usage": "copy_path",
-    "symbol": "link",
-    "color": "#62B9C5",
-    "width": 32,
-    "height": 32,
-    "sha256": "596376ce8b0f8fbeffe9d41a051337fd93101e0b2cb1cbc2ca5b72e3caa8a92e",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/call_received/materialsymbolsoutlined/call_received_24px.svg",
-    "target": "references.png",
-    "usage": "references",
-    "symbol": "call_received",
-    "color": "#62B9C5",
-    "width": 32,
-    "height": 32,
-    "sha256": "ed3d20fcbe4d9fcb045f42c277040bb6e5140bf87a55e73524ecc2aee9741bd5",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/account_tree/materialsymbolsoutlined/account_tree_24px.svg",
-    "target": "dependencies.png",
-    "usage": "dependencies",
-    "symbol": "account_tree",
-    "color": "#B191DA",
-    "width": 32,
-    "height": 32,
-    "sha256": "7aa09e1863772779b8e489ebd298993a9a0964cf54a551df3ed444a9988a8444",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/edit_note/materialsymbolsoutlined/edit_note_24px.svg",
-    "target": "dirty.png",
-    "usage": "dirty",
-    "symbol": "edit_note",
-    "color": "#DFB660",
-    "width": 32,
-    "height": 32,
-    "sha256": "cb1f9e8e1c0e7e25263e3b0a02dc0fbe2094ce8874cd6534fecb2c79094d60b1",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/warning/materialsymbolsoutlined/warning_24px.svg",
-    "target": "warning.png",
-    "usage": "warning",
-    "symbol": "warning",
-    "color": "#DFB660",
-    "width": 32,
-    "height": 32,
-    "sha256": "3891f311da50a1de2a0383becbe70535b951036b4a9992cb2f96fdeea2f56beb",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/error/materialsymbolsoutlined/error_24px.svg",
-    "target": "error.png",
-    "usage": "error",
-    "symbol": "error",
-    "color": "#E87978",
-    "width": 32,
-    "height": 32,
-    "sha256": "ab8c956949467e3e003753848e6323f5657da03d57e48317c300bb720100cced",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
     "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/progress_activity/materialsymbolsoutlined/progress_activity_24px.svg",
     "target": "loading.png",
     "usage": "loading",
@@ -673,497 +13,1835 @@
     "monochrome": false
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/broken_image/materialsymbolsoutlined/broken_image_24px.svg",
-    "target": "missing.png",
-    "usage": "missing",
-    "symbol": "broken_image",
-    "color": "#E87978",
-    "width": 32,
-    "height": 32,
-    "sha256": "dd86680b918a978e1da7eebb9a79b9b6bfef3030a8d5dea74bc68d4070479a87",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/lock/materialsymbolsoutlined/lock_24px.svg",
-    "target": "lock.png",
-    "usage": "lock",
-    "symbol": "lock",
-    "color": "#B4BFCE",
-    "width": 32,
-    "height": 32,
-    "sha256": "ca1e73f6b2fc00ee0056687815b3cc1d19643f076c9f30f889eef8602df3db0e",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/info/materialsymbolsoutlined/info_24px.svg",
-    "target": "info.png",
-    "usage": "info",
-    "symbol": "info",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "5584c21e2bb831b6ed4605f697b176d20dabbfb3357343e8b46935658e6239af",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/arrow_back/materialsymbolsoutlined/arrow_back_24px.svg",
-    "target": "back.png",
-    "usage": "back",
-    "symbol": "arrow_back",
-    "color": "#B4BFCE",
-    "width": 32,
-    "height": 32,
-    "sha256": "56b3a6523ee8de244bec44354e7b50e9218907d48de6b0a498e7b580ffb2db0d",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/arrow_forward/materialsymbolsoutlined/arrow_forward_24px.svg",
-    "target": "forward.png",
-    "usage": "forward",
-    "symbol": "arrow_forward",
-    "color": "#B4BFCE",
-    "width": 32,
-    "height": 32,
-    "sha256": "6e632c1a8c38a192550bbee13ea3bf011d1cf7b38be46f27112b201ed89527e0",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/drive_folder_upload/materialsymbolsoutlined/drive_folder_upload_24px.svg",
-    "target": "folder_up.png",
-    "usage": "folder_up",
-    "symbol": "drive_folder_upload",
-    "color": "#DFB660",
-    "width": 32,
-    "height": 32,
-    "sha256": "bbb493b6da6cf3a868c47aadec43968c5c1ec04449b772a958642cdde2d5ea2d",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/library_add_check/materialsymbolsoutlined/library_add_check_24px.svg",
-    "target": "save_all.png",
-    "usage": "save_all",
-    "symbol": "library_add_check",
-    "color": "#63BE94",
-    "width": 32,
-    "height": 32,
-    "sha256": "c2f848d172828d1bf4807c9d572bd8d60501b7288467c4586f18e0c2eb39e5d4",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/refresh/materialsymbolsoutlined/refresh_24px.svg",
-    "target": "refresh.png",
-    "usage": "refresh",
-    "symbol": "refresh",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "bada47abeaade18fde6aa19490e09ed7d14f902791603933f7447e007b0679ba",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/tune/materialsymbolsoutlined/tune_24px.svg",
-    "target": "settings.png",
-    "usage": "settings",
-    "symbol": "tune",
-    "color": "#B4BFCE",
-    "width": 32,
-    "height": 32,
-    "sha256": "bb6449de0aed6f84c244c490c4b1c9eb149386081b579453d8b7e163c3a6e90c",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/folder_special/materialsymbolsoutlined/folder_special_24px.svg",
-    "target": "content.png",
-    "usage": "content",
-    "symbol": "folder_special",
-    "color": "#DFB660",
-    "width": 32,
-    "height": 32,
-    "sha256": "6b3a804c7d014e21fcae08a1a76d092d1d3e81274a623c0fc5cda24f48536600",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/folder_code/materialsymbolsoutlined/folder_code_24px.svg",
-    "target": "source.png",
-    "usage": "source",
-    "symbol": "folder_code",
-    "color": "#62B9C5",
-    "width": 32,
-    "height": 32,
-    "sha256": "8110eee680617bb49e33e96cd0be9ac2ac0966b65343fed241e25da18fc58024",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/palette/materialsymbolsoutlined/palette_24px.svg",
-    "target": "asset_material.png",
-    "usage": "asset_material",
-    "symbol": "palette",
-    "color": "#B191DA",
-    "width": 32,
-    "height": 32,
-    "sha256": "56dd0177b0f8f57d6d2561c26d8b5c3beec78e5a7ec27793a5938bb3ae6b82af",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/data_object/materialsymbolsoutlined/data_object_24px.svg",
     "target": "source_cpp.png",
     "usage": "source_cpp",
-    "symbol": "data_object",
+    "source": "NexusEngine",
+    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><path d=\"M6 3h8l5 5v12H6zM14 3v5h5\" fill=\"none\" stroke=\"white\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/><path d=\"M11 10H8a1 1 0 0 0-1 1v3a1 1 0 0 0 1 1h3m1-2h2m-1-1v2m2-1h2m-1-1v2\" fill=\"none\" stroke=\"white\" stroke-width=\"1.2\" stroke-linecap=\"round\"/></svg>",
     "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "aaaf04c1c0e324c4377d7b1f5f8e0b979e8e4444c94e5c605e6534317bc16362",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "monochrome": true,
+    "width": 336,
+    "height": 260,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "sha256": "9344baa684fdee5ba1ed35ad2cbf8848edaf28e155feda9003c26914d3ad3b5a"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/integration_instructions/materialsymbolsoutlined/integration_instructions_24px.svg",
     "target": "source_header.png",
     "usage": "source_header",
-    "symbol": "integration_instructions",
+    "source": "NexusEngine",
+    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><path d=\"M6 3h8l5 5v12H6zM14 3v5h5\" fill=\"none\" stroke=\"white\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/><path d=\"M8 10v6m6-6v6m-6-3h6\" fill=\"none\" stroke=\"white\" stroke-width=\"1.2\" stroke-linecap=\"round\"/></svg>",
     "color": "#62B9C5",
-    "width": 32,
-    "height": 32,
-    "sha256": "3668dae3c5174f30eba31ae76cd36e51f9c051f8102c83224279a43967e95733",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "monochrome": true,
+    "width": 336,
+    "height": 260,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "sha256": "d86ff40098a9473c44cc3b17eec93ba8571a6b38ccbfbc8831f0c6939a65a4df"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/code/materialsymbolsoutlined/code_24px.svg",
     "target": "source_csharp.png",
     "usage": "source_csharp",
-    "symbol": "code",
+    "source": "NexusEngine",
+    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><path d=\"M6 3h8l5 5v12H6zM14 3v5h5\" fill=\"none\" stroke=\"white\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/><path d=\"M11 10H8a1 1 0 0 0-1 1v3a1 1 0 0 0 1 1h3m2-4h5m-5 3h5m-3.5-4-.8 5m3-5-.8 5\" fill=\"none\" stroke=\"white\" stroke-width=\"1.2\" stroke-linecap=\"round\"/></svg>",
     "color": "#B191DA",
-    "width": 32,
-    "height": 32,
-    "sha256": "61905d49a107474deb568ae10f1e8728e3586c53aef5db7f2725feef39268d62",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "monochrome": true,
+    "width": 336,
+    "height": 260,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "sha256": "d35607bc2ace3831b4d7efdbfdfb812f3ffa33b49a2fd6f31668b818cae44f1a"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/file_copy/materialsymbolsoutlined/file_copy_24px.svg",
-    "target": "duplicate.png",
-    "usage": "duplicate",
-    "symbol": "file_copy",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "8af81fc2d7e0c8edaa61386311a2e0acfad5b6537eed65424c4a1bb1522dfce1",
+    "target": "add.png",
+    "usage": "add",
+    "width": 76,
+    "height": 104,
+    "sha256": "d736ae12e7cd94cd27886c616d67962e23a8cd5fdd145b617d1a4a87a80646c8",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/add/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/add/default/48px.svg",
+    "symbol": "add",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#63BE94"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/folder_managed/materialsymbolsoutlined/folder_managed_24px.svg",
-    "target": "explorer.png",
-    "usage": "explorer",
-    "symbol": "folder_managed",
-    "color": "#DFB660",
-    "width": 32,
-    "height": 32,
-    "sha256": "9361dea7a139d8d13964d5d2441b917b41c881a984e2a366a6ff5b31b0fcb2b4",
+    "target": "asset_animation.png",
+    "usage": "asset_animation",
+    "width": 336,
+    "height": 260,
+    "sha256": "eee256ed5a20f91299eab50db6440260c7fe58e145e910bc478929b40eb93d05",
+    "monochrome": true,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/animation/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/animation/default/48px.svg",
+    "symbol": "animation",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#DDA06A"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/terminal/materialsymbolsoutlined/terminal_24px.svg",
+    "target": "asset_audio.png",
+    "usage": "asset_audio",
+    "width": 336,
+    "height": 260,
+    "sha256": "78f1d01086a946c58144fb9f7d4fd9ea088d34f75ce889a4bbed75a52d120436",
+    "monochrome": true,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/audio_file/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/audio_file/default/48px.svg",
+    "symbol": "audio_file",
+    "license": "Apache-2.0",
+    "color": "#DFB660"
+  },
+  {
+    "target": "asset_curve.png",
+    "usage": "asset_curve",
+    "width": 336,
+    "height": 260,
+    "sha256": "ff1438a860c9b211ae1196e88eb9928dffa598190f4e520a687afff85e2a39b1",
+    "monochrome": true,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/timeline/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/timeline/default/48px.svg",
+    "symbol": "timeline",
+    "license": "Apache-2.0",
+    "color": "#62B9C5"
+  },
+  {
+    "target": "asset_level.png",
+    "usage": "asset_level",
+    "width": 336,
+    "height": 260,
+    "sha256": "a628447c569810287a560e0651fa9632d1344a251a0ab0c144c8efd383c2c356",
+    "monochrome": true,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/map/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/map/default/48px.svg",
+    "symbol": "map",
+    "license": "Apache-2.0",
+    "color": "#63BE94"
+  },
+  {
+    "target": "asset_material.png",
+    "usage": "asset_material",
+    "width": 336,
+    "height": 260,
+    "sha256": "0b4301e9cf1911140391da60c2561122aa92dbbf59b66b03c3d75ad40f98e32e",
+    "monochrome": true,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/palette/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/palette/default/48px.svg",
+    "symbol": "palette",
+    "license": "Apache-2.0",
+    "color": "#B191DA"
+  },
+  {
+    "target": "asset_prefab.png",
+    "usage": "asset_prefab",
+    "width": 336,
+    "height": 260,
+    "sha256": "ed19d44c9c663bc1b029f1601a074870a41ee786f0d4ee8d0566459ccc4b5277",
+    "monochrome": true,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/deployed_code_update/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/deployed_code_update/default/48px.svg",
+    "symbol": "deployed_code_update",
+    "license": "Apache-2.0",
+    "color": "#78ADE3"
+  },
+  {
+    "target": "asset_shader.png",
+    "usage": "asset_shader",
+    "width": 336,
+    "height": 260,
+    "sha256": "24dfa8a9f83069c72c812f89ce26621edd5d6602f44f54b7df70623ee4419417",
+    "monochrome": true,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/code/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/code/default/48px.svg",
+    "symbol": "code",
+    "license": "Apache-2.0",
+    "color": "#B191DA"
+  },
+  {
+    "target": "asset.folder.png",
+    "usage": "folder",
+    "width": 336,
+    "height": 260,
+    "sha256": "c6d0445735127658272731d63592b84aa929b4edce11cefc0ae86d96be1168bc",
+    "monochrome": true,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/folder/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/folder/default/48px.svg",
+    "symbol": "folder",
+    "license": "Apache-2.0",
+    "color": "#DFB660"
+  },
+  {
+    "target": "asset.folderOpen.png",
+    "usage": "folder_open",
+    "width": 336,
+    "height": 260,
+    "sha256": "748ca0f1e98c1f0a91ce49b719d73dc92f8e7f7a8606afd572c939a57a4b37a6",
+    "monochrome": true,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/folder_open/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/folder_open/default/48px.svg",
+    "symbol": "folder_open",
+    "license": "Apache-2.0",
+    "color": "#DFB660"
+  },
+  {
+    "target": "asset.model.png",
+    "usage": "asset_model",
+    "width": 336,
+    "height": 260,
+    "sha256": "5fc3789643f460564604f926fbdc4eadaeb8ddf65c389b143590830bb4fc965b",
+    "monochrome": true,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/deployed_code/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/deployed_code/default/48px.svg",
+    "symbol": "deployed_code",
+    "license": "Apache-2.0",
+    "color": "#78ADE3"
+  },
+  {
+    "target": "asset.texture.png",
+    "usage": "asset_texture",
+    "width": 336,
+    "height": 260,
+    "sha256": "34c23583a1b1d38e7f7cd75d71c72970c330aa3528190a42afc4811c19716f7d",
+    "monochrome": true,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/image/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/image/default/48px.svg",
+    "symbol": "image",
+    "license": "Apache-2.0",
+    "color": "#62B9C5"
+  },
+  {
+    "target": "back.png",
+    "usage": "back",
+    "width": 76,
+    "height": 104,
+    "sha256": "8d1e871868eb8b01cd63c1e5e023b63b33507d05719bf624d90be309e4022c65",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/arrow_back/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/arrow_back/default/48px.svg",
+    "symbol": "arrow_back",
+    "license": "Apache-2.0",
+    "color": "#B4BFCE"
+  },
+  {
     "target": "code_editor.png",
     "usage": "code_editor",
-    "symbol": "terminal",
-    "color": "#B191DA",
-    "width": 32,
-    "height": 32,
-    "sha256": "b3c6672b9e91fc51259a99c58b73960d465e5e0f0aae9c02d183fb523e535721",
+    "width": 76,
+    "height": 104,
+    "sha256": "eb22220c341d9e158558c417a158790c455b4daf7ba1225c4b3913ba44d72471",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/code/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/code/default/48px.svg",
+    "symbol": "code",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#B191DA"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/published_with_changes/materialsymbolsoutlined/published_with_changes_24px.svg",
-    "target": "reimport.png",
-    "usage": "reimport",
-    "symbol": "published_with_changes",
-    "color": "#62B9C5",
-    "width": 32,
-    "height": 32,
-    "sha256": "0821e90c86300a14190e70ff493a1fbdd83bc8cb58e10ef78c56cfc3cd468663",
+    "target": "collection.png",
+    "usage": "collection",
+    "width": 76,
+    "height": 104,
+    "sha256": "c6251675c41a4556003e1e1cb2faae43c8f4020918a026001eaeb8648687065d",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/dashboard_customize/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/dashboard_customize/default/48px.svg",
+    "symbol": "dashboard_customize",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#B191DA"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/extension/materialsymbolsoutlined/extension_24px.svg",
     "target": "component.Default.png",
     "usage": "component.Default",
+    "width": 76,
+    "height": 104,
+    "sha256": "008322d96302090a3f4f6e3683420c1b41562fbf90d27bafb6623527981662d4",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/extension/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/extension/default/48px.svg",
     "symbol": "extension",
-    "color": "#B4BFCE",
-    "width": 32,
-    "height": 32,
-    "sha256": "48c29769e7468543ebe31fce88b532d512c32889c537e24fadb149b6a417ced8",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#B4BFCE"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/cloud/materialsymbolsoutlined/cloud_24px.svg",
-    "target": "details.Sky.png",
-    "usage": "details.Sky",
-    "symbol": "cloud",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "9dd5b276fdb85269bebcdb409269068e897f69141269e5f959436b08dd620279",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "target": "component.Physics.png",
+    "usage": "物理コンポーネント見出し",
+    "width": 76,
+    "height": 104,
+    "sha256": "a1cff2ed41de888260b65e12ba2634e475fa14abfe879c61236037466687e48b",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "NexusEngine",
+    "svg": "<path d=\"M4 6h8v8H4zM12 10h8v8h-8zM6 18v2m-4-4h2m14-12v2m2 2h2\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linejoin=\"round\"/>",
+    "color": "#80A4AE"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/foggy/materialsymbolsoutlined/foggy_24px.svg",
-    "target": "details.Fog.png",
-    "usage": "details.Fog",
-    "symbol": "foggy",
-    "color": "#B4BFCE",
-    "width": 32,
-    "height": 32,
-    "sha256": "0c26ebecf12830f607c131b6708b78d738f95d4a8b5f9238d0954f2c5862daaa",
+    "target": "component.Script.png",
+    "usage": "スクリプトコンポーネント表示",
+    "width": 76,
+    "height": 104,
+    "sha256": "22e548bb65885efd8d5d1bb26365367a0c166d0c483356818c004d803324437f",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/code_blocks/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/code_blocks/default/48px.svg",
+    "symbol": "code_blocks",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#80A4AE"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/animation/materialsymbolsoutlined/animation_24px.svg",
+    "target": "content.png",
+    "usage": "content",
+    "width": 76,
+    "height": 104,
+    "sha256": "e217e4392e0c5736f75a9deaaa18de9df747c38f3078d88cc23642387ab76b9b",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/inventory_2/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/inventory_2/default/48px.svg",
+    "symbol": "inventory_2",
+    "license": "Apache-2.0",
+    "color": "#DFB660"
+  },
+  {
+    "target": "copy.png",
+    "usage": "copy",
+    "width": 76,
+    "height": 104,
+    "sha256": "a70317e258351b6d0ead466a031f40ae3721f8d50d6c2721e1d19bf7dbfcc861",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/content_copy/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/content_copy/default/48px.svg",
+    "symbol": "content_copy",
+    "license": "Apache-2.0",
+    "color": "#B4BFCE"
+  },
+  {
+    "target": "copy_path.png",
+    "usage": "copy_path",
+    "width": 76,
+    "height": 104,
+    "sha256": "286c918d5702659a891be6fa3dadda42bf1b1e83105f696d2a22a0e0886ae017",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/link/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/link/default/48px.svg",
+    "symbol": "link",
+    "license": "Apache-2.0",
+    "color": "#62B9C5"
+  },
+  {
+    "target": "delete.png",
+    "usage": "delete",
+    "width": 76,
+    "height": 104,
+    "sha256": "2ff28419edfeaf88728a2f86c46637821fe4b8aaf2fcc77057de41ec41f88c32",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/delete/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/delete/default/48px.svg",
+    "symbol": "delete",
+    "license": "Apache-2.0",
+    "color": "#E87978"
+  },
+  {
+    "target": "dependencies.png",
+    "usage": "dependencies",
+    "width": 76,
+    "height": 104,
+    "sha256": "ac582e03b0c84192def537af43173dc4c2210da8cba8777e390bb789233ff7b5",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/account_tree/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/account_tree/default/48px.svg",
+    "symbol": "account_tree",
+    "license": "Apache-2.0",
+    "color": "#B191DA"
+  },
+  {
     "target": "details.Animation.png",
     "usage": "details.Animation",
+    "width": 76,
+    "height": 104,
+    "sha256": "ac3f380608ea5e8f291bcab281a3fab755693cd3cfde5db50181f3c45dd54705",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/animation/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/animation/default/48px.svg",
     "symbol": "animation",
-    "color": "#B191DA",
-    "width": 32,
-    "height": 32,
-    "sha256": "529929ecf41df36bc968176e38ce6d5b3fc2410b325d14b933fad0d7bf470a74",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#B191DA"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/partly_cloudy_day/materialsymbolsoutlined/partly_cloudy_day_24px.svg",
-    "target": "details.SkyAtmosphere.png",
-    "usage": "details.SkyAtmosphere",
-    "symbol": "partly_cloudy_day",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "97832a919bda09da3e1e5e7f8fddc0ce220eaf46d726c41e11160bae9d0b054c",
+    "target": "details.Camera.png",
+    "usage": "Details: カメラ",
+    "width": 76,
+    "height": 104,
+    "sha256": "29a9b3bd4bbd9a0a84a191c6acc10082a7ed57c5614e877d42aac614889c7633",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/videocam/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/videocam/default/48px.svg",
+    "symbol": "videocam",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#80A4AE"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/wb_twilight/materialsymbolsoutlined/wb_twilight_24px.svg",
-    "target": "details.SkyLight.png",
-    "usage": "details.SkyLight",
-    "symbol": "wb_twilight",
-    "color": "#DFB660",
-    "width": 32,
-    "height": 32,
-    "sha256": "1ff4868d0f22ea170fe6bd52fb15a0c060ffb5e2555b6fd1929aac2536a0c67d",
-    "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
-  },
-  {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/mist/materialsymbolsoutlined/mist_24px.svg",
     "target": "details.ExponentialHeightFog.png",
     "usage": "details.ExponentialHeightFog",
-    "symbol": "mist",
-    "color": "#B4BFCE",
-    "width": 32,
-    "height": 32,
-    "sha256": "f8176e8de7b37e268f7bce124d3fe87f6acc92cee7345dde35d1f84a425f670b",
+    "width": 76,
+    "height": 104,
+    "sha256": "93ffe39822b1e0fdd4485d3725f7246305df2bbc6444bd901d46361f16627034",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/foggy/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/foggy/default/48px.svg",
+    "symbol": "foggy",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#B4BFCE"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/deployed_code/materialsymbolsoutlined/deployed_code_24px.svg",
-    "target": "scene.entity.png",
-    "usage": "scene.entity",
-    "symbol": "deployed_code",
-    "color": "#B4BFCE",
-    "width": 32,
-    "height": 32,
-    "sha256": "ef43a547e837e33b5e0640dd4e6ee555d748f0678402ad943a41b2ab2b7993ee",
+    "target": "details.Fog.png",
+    "usage": "details.Fog",
+    "width": 76,
+    "height": 104,
+    "sha256": "93ffe39822b1e0fdd4485d3725f7246305df2bbc6444bd901d46361f16627034",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/foggy/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/foggy/default/48px.svg",
+    "symbol": "foggy",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#B4BFCE"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/note_add/materialsymbolsoutlined/note_add_24px.svg",
-    "target": "file.new.png",
-    "usage": "file.new",
-    "symbol": "note_add",
-    "color": "#63BE94",
-    "width": 32,
-    "height": 32,
-    "sha256": "998598dc12de4ce7d910f18b5f6aa9dfe42187ddc51d6c7fe8a9629253b25bd6",
+    "target": "details.Light.png",
+    "usage": "Details: ライト",
+    "width": 76,
+    "height": 104,
+    "sha256": "9eb3ab4bb884db14fbe1b0f69f171868eb6d4b16e70037613c4070a1456da787",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/lightbulb/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/lightbulb/default/48px.svg",
+    "symbol": "lightbulb",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#F9DB78"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/save_as/materialsymbolsoutlined/save_as_24px.svg",
-    "target": "file.saveAs.png",
-    "usage": "file.saveAs",
-    "symbol": "save_as",
-    "color": "#63BE94",
-    "width": 32,
-    "height": 32,
-    "sha256": "19b0f9f3b87ebe80e29805fe0320cbda713fd31bcca2c10cbbd6c966cb27ea01",
+    "target": "details.Material.png",
+    "usage": "Details: マテリアル",
+    "width": 76,
+    "height": 104,
+    "sha256": "d5bd0fba80b6a411afb87b1a9a8bc13f0cd29a3c818f76f4a3d01a077fcd7065",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/palette/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/palette/default/48px.svg",
+    "symbol": "palette",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#D16D6A"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/logout/materialsymbolsoutlined/logout_24px.svg",
-    "target": "file.exit.png",
-    "usage": "file.exit",
-    "symbol": "logout",
-    "color": "#B4BFCE",
-    "width": 32,
-    "height": 32,
-    "sha256": "b9178f320c962e647d12196bd191d0061d6b23fae5a470e14a57faf8ee70135d",
+    "target": "details.Object.png",
+    "usage": "Details: オブジェクト",
+    "width": 76,
+    "height": 104,
+    "sha256": "d4db98f2c04bb208d1ef554f88f9c6e820335cf7e965f4352431de677b42a8af",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/open_with/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/open_with/default/48px.svg",
+    "symbol": "open_with",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#ECB576"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/content_cut/materialsymbolsoutlined/content_cut_24px.svg",
+    "target": "details.Other.png",
+    "usage": "Details: その他",
+    "width": 76,
+    "height": 104,
+    "sha256": "c629269677f965f35d7d38e89570c1c52453a681a1c1ff84e7f35dd198e54dab",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/more_horiz/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/more_horiz/default/48px.svg",
+    "symbol": "more_horiz",
+    "license": "Apache-2.0",
+    "color": "#9DC384"
+  },
+  {
+    "target": "details.Rendering.png",
+    "usage": "Details: レンダリング",
+    "width": 76,
+    "height": 104,
+    "sha256": "7575af7a77ddf22c3099f0ed5147511838daa8e0008d06243c47a1166e7cbfc5",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/view_in_ar/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/view_in_ar/default/48px.svg",
+    "symbol": "view_in_ar",
+    "license": "Apache-2.0",
+    "color": "#D16D6A"
+  },
+  {
+    "target": "details.Sky.png",
+    "usage": "details.Sky",
+    "width": 76,
+    "height": 104,
+    "sha256": "1ebe3551916ce9166517df8de31ab2c76012944416c6724a737621a73577252c",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/partly_cloudy_day/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/partly_cloudy_day/default/48px.svg",
+    "symbol": "partly_cloudy_day",
+    "license": "Apache-2.0",
+    "color": "#78ADE3"
+  },
+  {
+    "target": "details.SkyAtmosphere.png",
+    "usage": "details.SkyAtmosphere",
+    "width": 76,
+    "height": 104,
+    "sha256": "5730e3df9aadc0bc457c5a4a93ec6d9f7b07a9cbd39f50ee9a7846cc22414bf5",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/cloud/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/cloud/default/48px.svg",
+    "symbol": "cloud",
+    "license": "Apache-2.0",
+    "color": "#78ADE3"
+  },
+  {
+    "target": "details.SkyLight.png",
+    "usage": "details.SkyLight",
+    "width": 76,
+    "height": 104,
+    "sha256": "0b0e702602fc21c6f36f12e1e49f7a842b3941fa03848438c5088077ef0700ce",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/light_mode/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/light_mode/default/48px.svg",
+    "symbol": "light_mode",
+    "license": "Apache-2.0",
+    "color": "#DFB660"
+  },
+  {
+    "target": "dirty.png",
+    "usage": "dirty",
+    "width": 76,
+    "height": 104,
+    "sha256": "bdaf57fe202f7c2a61468b41a382f750b7677e044f8bcebb256085553137945d",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/edit/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/edit/default/48px.svg",
+    "symbol": "edit",
+    "license": "Apache-2.0",
+    "color": "#DFB660"
+  },
+  {
+    "target": "duplicate.png",
+    "usage": "duplicate",
+    "width": 76,
+    "height": 104,
+    "sha256": "bd6e873ad6827b6a78d754cd4a8f2c08bab16811d8ee901e809bb519c571cbea",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/file_copy/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/file_copy/default/48px.svg",
+    "symbol": "file_copy",
+    "license": "Apache-2.0",
+    "color": "#78ADE3"
+  },
+  {
     "target": "edit.cut.png",
     "usage": "edit.cut",
+    "width": 76,
+    "height": 104,
+    "sha256": "b27d9257fdff3611e973b8d5ea8bb75076cd793bbcefdabac9fb4bc2116b0b53",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/content_cut/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/content_cut/default/48px.svg",
     "symbol": "content_cut",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "02072705733adb05a4d57702d69e4fc027acc31cd354e2fbaa94b18b47f4d7ba",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#78ADE3"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/content_paste/materialsymbolsoutlined/content_paste_24px.svg",
     "target": "edit.paste.png",
     "usage": "edit.paste",
+    "width": 76,
+    "height": 104,
+    "sha256": "fadd4434eb66c298682a83645de3f175b0b35fb1f35754615b317fe1e976c1ff",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/content_paste/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/content_paste/default/48px.svg",
     "symbol": "content_paste",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "fa149125e03ad35ccf15dfd9aba73ec70d0e4587f19bd6e1e3f5e83f882a53d9",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#78ADE3"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/reset_wrench/materialsymbolsoutlined/reset_wrench_24px.svg",
-    "target": "window.reset.png",
-    "usage": "window.reset",
-    "symbol": "reset_wrench",
-    "color": "#B4BFCE",
-    "width": 32,
-    "height": 32,
-    "sha256": "40ba02e3cbf80f2355fff739ebfe9c63b8e4e6605353a9d053bc044621241892",
+    "target": "edit.redo.png",
+    "usage": "Redo",
+    "width": 76,
+    "height": 104,
+    "sha256": "8082e78cb163a8a3bebcb016cf1b2deab8003b4d857ff91d0d74b023e30b3ed2",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/redo/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/redo/default/48px.svg",
+    "symbol": "redo",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#789DE5"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/dashboard/materialsymbolsoutlined/dashboard_24px.svg",
-    "target": "workspace.General.png",
-    "usage": "workspace.General",
-    "symbol": "dashboard",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "69a346d44e70399957e9f4445e24b73fa3ab86d02938cc279029d2cd6c20118d",
+    "target": "edit.undo.png",
+    "usage": "Undo",
+    "width": 76,
+    "height": 104,
+    "sha256": "12e1da2a442eecf2b7eb9c5d677333b4541d35e0b241ba6e08d4bcb006902b0a",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/undo/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/undo/default/48px.svg",
+    "symbol": "undo",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#789DE5"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/light_mode/materialsymbolsoutlined/light_mode_24px.svg",
-    "target": "workspace.Lighting.png",
-    "usage": "workspace.Lighting",
-    "symbol": "light_mode",
-    "color": "#DFB660",
-    "width": 32,
-    "height": 32,
-    "sha256": "6b020fa11b696d05d679683a3289a2cdc33b6103263dc19e47e467c2fbc0c61d",
+    "target": "error.png",
+    "usage": "error",
+    "width": 76,
+    "height": 104,
+    "sha256": "8c66b90f5210342233b15bfa6a703e9a20d8f14ecc9367be065e78064abb8c07",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/error/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/error/default/48px.svg",
+    "symbol": "error",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#E87978"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/movie/materialsymbolsoutlined/movie_24px.svg",
-    "target": "workspace.Animation.png",
-    "usage": "workspace.Animation",
-    "symbol": "movie",
-    "color": "#B191DA",
-    "width": 32,
-    "height": 32,
-    "sha256": "f18c155e27c13b51ad622c055e9120c4bc0fcff240294ad3dd9785cd96bc77d2",
+    "target": "explorer.png",
+    "usage": "explorer",
+    "width": 76,
+    "height": 104,
+    "sha256": "488b49b831c6538fdf61a230e379da8b7302fe645c733538d13d703119fec3b4",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/folder_open/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/folder_open/default/48px.svg",
+    "symbol": "folder_open",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#DFB660"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/desktop_windows/materialsymbolsoutlined/desktop_windows_24px.svg",
+    "target": "favorite.png",
+    "usage": "favorite",
+    "width": 76,
+    "height": 104,
+    "sha256": "3ffd18aae0db90d2b40e3e740f5a171231be38fb8c487ec65963acbff99c62d8",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/star/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/star/default/48px.svg",
+    "symbol": "star",
+    "license": "Apache-2.0",
+    "color": "#DFB660"
+  },
+  {
+    "target": "file.png",
+    "usage": "file",
+    "width": 336,
+    "height": 260,
+    "sha256": "8d6e9439c1350a2662ddd3d1e65fe00c372fa60e84683919a08bfa4ac4e64c60",
+    "monochrome": true,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/draft/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/draft/default/48px.svg",
+    "symbol": "draft",
+    "license": "Apache-2.0",
+    "color": "#B4BFCE"
+  },
+  {
+    "target": "file.exit.png",
+    "usage": "file.exit",
+    "width": 76,
+    "height": 104,
+    "sha256": "9b919f34acd1ca6e3222d81c788866c4ac3b9699e787f12c2c1a8f8794757dd2",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/logout/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/logout/default/48px.svg",
+    "symbol": "logout",
+    "license": "Apache-2.0",
+    "color": "#B4BFCE"
+  },
+  {
+    "target": "file.new.png",
+    "usage": "file.new",
+    "width": 76,
+    "height": 104,
+    "sha256": "27494ec8d7c267ab29f211bf6a8ab0c6d0253a5bede5293c808b0ce14671ea2d",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/note_add/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/note_add/default/48px.svg",
+    "symbol": "note_add",
+    "license": "Apache-2.0",
+    "color": "#63BE94"
+  },
+  {
+    "target": "file.save.png",
+    "usage": "save",
+    "width": 76,
+    "height": 104,
+    "sha256": "99bf88ecddbc9fdc177f9635b609e2f26b470a1e41ff6aa9cc33d998a0e95768",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/save/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/save/default/48px.svg",
+    "symbol": "save",
+    "license": "Apache-2.0",
+    "color": "#63BE94"
+  },
+  {
+    "target": "file.saveAs.png",
+    "usage": "file.saveAs",
+    "width": 76,
+    "height": 104,
+    "sha256": "651d924af5f52a38a982a1face94af4d865c3bc9e68bc84c83ff342cd1a66a91",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/save_as/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/save_as/default/48px.svg",
+    "symbol": "save_as",
+    "license": "Apache-2.0",
+    "color": "#63BE94"
+  },
+  {
+    "target": "filter.png",
+    "usage": "filter",
+    "width": 76,
+    "height": 104,
+    "sha256": "df07c0508fd05973235f516c4a788ac641474169c590fdd1a03f65fc0773ff4e",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/filter_list/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/filter_list/default/48px.svg",
+    "symbol": "filter_list",
+    "license": "Apache-2.0",
+    "color": "#78ADE3"
+  },
+  {
+    "target": "folder_up.png",
+    "usage": "folder_up",
+    "width": 76,
+    "height": 104,
+    "sha256": "38aa15289f397af4e3d52b8b066e579f50c4249ef56f86a31da25728a47d4105",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/drive_folder_upload/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/drive_folder_upload/default/48px.svg",
+    "symbol": "drive_folder_upload",
+    "license": "Apache-2.0",
+    "color": "#DFB660"
+  },
+  {
+    "target": "forward.png",
+    "usage": "forward",
+    "width": 76,
+    "height": 104,
+    "sha256": "4f65c77a8e6de189faf36e0209ede28a3cf3b7dccf6b7b4cb26954c0caa1d018",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/arrow_forward/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/arrow_forward/default/48px.svg",
+    "symbol": "arrow_forward",
+    "license": "Apache-2.0",
+    "color": "#B4BFCE"
+  },
+  {
+    "target": "import.png",
+    "usage": "import",
+    "width": 76,
+    "height": 104,
+    "sha256": "85485f9c2dfb1ebf61bc77b7c813f86f05305b4f30d1a1e74dad5268d6535336",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/download/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/download/default/48px.svg",
+    "symbol": "download",
+    "license": "Apache-2.0",
+    "color": "#62B9C5"
+  },
+  {
+    "target": "info.png",
+    "usage": "info",
+    "width": 76,
+    "height": 104,
+    "sha256": "b74bef79291a28f14ee302e4c9a476a92d191597576ee7c2d7428328535469e5",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/info/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/info/default/48px.svg",
+    "symbol": "info",
+    "license": "Apache-2.0",
+    "color": "#78ADE3"
+  },
+  {
+    "target": "lock.png",
+    "usage": "lock",
+    "width": 76,
+    "height": 104,
+    "sha256": "d702cef98e55d50b98aa7d6dada1407cee1fd916ace0d6c347904e21cf0a01e1",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/lock/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/lock/default/48px.svg",
+    "symbol": "lock",
+    "license": "Apache-2.0",
+    "color": "#B4BFCE"
+  },
+  {
+    "target": "missing.png",
+    "usage": "missing",
+    "width": 76,
+    "height": 104,
+    "sha256": "8499aae8ba0cbc32a7385821f1e94662aa51272dc37fb952357ab16ee25895df",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/broken_image/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/broken_image/default/48px.svg",
+    "symbol": "broken_image",
+    "license": "Apache-2.0",
+    "color": "#E87978"
+  },
+  {
+    "target": "move.png",
+    "usage": "move",
+    "width": 76,
+    "height": 104,
+    "sha256": "1c77cb7619d7d6e875e90c4e040b7cbe8389d032d321dbe58f8cefc8b2e415e8",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/drive_file_move/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/drive_file_move/default/48px.svg",
+    "symbol": "drive_file_move",
+    "license": "Apache-2.0",
+    "color": "#78ADE3"
+  },
+  {
+    "target": "open.png",
+    "usage": "open",
+    "width": 76,
+    "height": 104,
+    "sha256": "488b49b831c6538fdf61a230e379da8b7302fe645c733538d13d703119fec3b4",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/folder_open/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/folder_open/default/48px.svg",
+    "symbol": "folder_open",
+    "license": "Apache-2.0",
+    "color": "#78ADE3"
+  },
+  {
+    "target": "place.cylinder.png",
+    "usage": "place.cylinder",
+    "width": 76,
+    "height": 104,
+    "sha256": "54941b930ffc9cdb2e304d641fec03b3175c8287f1ce16262b007a207da3952a",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/database/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/database/default/48px.svg",
+    "symbol": "database",
+    "license": "Apache-2.0",
+    "color": "#B191DA"
+  },
+  {
+    "target": "place.door.png",
+    "usage": "place.door",
+    "width": 76,
+    "height": 104,
+    "sha256": "e79cadef43af750f73faf1db77c9e5ed460543505ef13a49ec57013c8752a720",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/door_open/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/door_open/default/48px.svg",
+    "symbol": "door_open",
+    "license": "Apache-2.0",
+    "color": "#63BE94"
+  },
+  {
+    "target": "place.ramp.png",
+    "usage": "place.ramp",
+    "width": 76,
+    "height": 104,
+    "sha256": "43a72399ebea8e776f55b253afc606e2c2c5f1803a29d8ac2734952ddfb24ad7",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "NexusEngine",
+    "svg": "<path d=\"M4 18h16V6L4 18Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linejoin=\"round\"/>",
+    "color": "#78ADE3"
+  },
+  {
+    "target": "place.recent.png",
+    "usage": "place.recent",
+    "width": 76,
+    "height": 104,
+    "sha256": "0283356f07941f83f490d69042aaaec7b10acac1cedca538a63aa2513a353b48",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/history/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/history/default/48px.svg",
+    "symbol": "history",
+    "license": "Apache-2.0",
+    "color": "#91A9DE"
+  },
+  {
+    "target": "place.stairs.png",
+    "usage": "place.stairs",
+    "width": 76,
+    "height": 104,
+    "sha256": "cfdb45b48cf50acf130540535bf12fa42caeeeeac75149be8f445b36756fd19a",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/stairs/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/stairs/default/48px.svg",
+    "symbol": "stairs",
+    "license": "Apache-2.0",
+    "color": "#DDB370"
+  },
+  {
+    "target": "place.tube.png",
+    "usage": "place.tube",
+    "width": 76,
+    "height": 104,
+    "sha256": "dfe2211a2a9b13aa26ce6d5a27335159cc08689a429247bf5948a1a8e4a9b6df",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "NexusEngine",
+    "svg": "<path d=\"M5 6v12c0 2 3.1 3.5 7 3.5s7-1.5 7-3.5V6M5 6c0-2 3.1-3.5 7-3.5S19 4 19 6s-3.1 3.5-7 3.5S5 8 5 6Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><ellipse cx=\"12\" cy=\"6\" rx=\"3\" ry=\"1.2\" fill=\"currentColor\"/>",
+    "color": "#E298B0"
+  },
+  {
+    "target": "place.window.png",
+    "usage": "place.window",
+    "width": 76,
+    "height": 104,
+    "sha256": "a3b2ce89ffbe6a717753a6a09e6fe13f830f89830392106338b874747de58184",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/window/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/window/default/48px.svg",
+    "symbol": "window",
+    "license": "Apache-2.0",
+    "color": "#62B9C5"
+  },
+  {
     "target": "play.mode.editor.png",
     "usage": "play.mode.editor",
-    "symbol": "desktop_windows",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "3b5086ebe0d2632512cd206c7079f196d7a9c3d797ca73c8b4acf9e441fc5d8b",
+    "width": 76,
+    "height": 104,
+    "sha256": "304604d21a9021dda07db1565e4a66ffeeb2b9eef0b0d7aad11ad8c92114da14",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/dock_to_right/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/dock_to_right/default/48px.svg",
+    "symbol": "dock_to_right",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#78ADE3"
   },
   {
-    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/open_in_new/materialsymbolsoutlined/open_in_new_24px.svg",
     "target": "play.mode.window.png",
     "usage": "play.mode.window",
+    "width": 76,
+    "height": 104,
+    "sha256": "767915e4b533c29bad05f2ebf66764918a504fc973c5da1a9aa85ad30c951826",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/open_in_new/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/open_in_new/default/48px.svg",
     "symbol": "open_in_new",
-    "color": "#78ADE3",
-    "width": 32,
-    "height": 32,
-    "sha256": "365d2c787ab3a0843b1f6996c996e3709a1d255e5dd4ccdc6fcf18da7e26add1",
     "license": "Apache-2.0",
-    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
-    "monochrome": false
+    "color": "#78ADE3"
+  },
+  {
+    "target": "play.pause.png",
+    "usage": "一時停止",
+    "width": 76,
+    "height": 104,
+    "sha256": "a5ef271a0581676416eab5fda402550d278d8c5dadeaddfd952260d5b9320f6f",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/pause/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/pause/default/48px.svg",
+    "symbol": "pause",
+    "license": "Apache-2.0",
+    "color": "#F9DB78"
+  },
+  {
+    "target": "play.resume.png",
+    "usage": "再開",
+    "width": 76,
+    "height": 104,
+    "sha256": "f7da3867050f20df86992a8069acce4422a32a205f355021d51d42579d4111e7",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/play_arrow/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/play_arrow/default/48px.svg",
+    "symbol": "play_arrow",
+    "license": "Apache-2.0",
+    "color": "#9DC384"
+  },
+  {
+    "target": "play.start.png",
+    "usage": "再生",
+    "width": 76,
+    "height": 104,
+    "sha256": "f7da3867050f20df86992a8069acce4422a32a205f355021d51d42579d4111e7",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/play_arrow/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/play_arrow/default/48px.svg",
+    "symbol": "play_arrow",
+    "license": "Apache-2.0",
+    "color": "#9DC384"
+  },
+  {
+    "target": "play.stop.png",
+    "usage": "停止",
+    "width": 76,
+    "height": 104,
+    "sha256": "6953e3355f3068d0ae0633e6b05962daf466df6f54a30d53973dd00f7b985313",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/stop/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/stop/default/48px.svg",
+    "symbol": "stop",
+    "license": "Apache-2.0",
+    "color": "#789DE5"
+  },
+  {
+    "target": "plugin.png",
+    "usage": "plugin",
+    "width": 76,
+    "height": 104,
+    "sha256": "008322d96302090a3f4f6e3683420c1b41562fbf90d27bafb6623527981662d4",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/extension/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/extension/default/48px.svg",
+    "symbol": "extension",
+    "license": "Apache-2.0",
+    "color": "#B191DA"
+  },
+  {
+    "target": "project.png",
+    "usage": "project",
+    "width": 76,
+    "height": 104,
+    "sha256": "9910a1ffe02ffcc8bb441af90173d30eab7e2594e7d53158b30d29289265cd3d",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/workspaces/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/workspaces/default/48px.svg",
+    "symbol": "workspaces",
+    "license": "Apache-2.0",
+    "color": "#78ADE3"
+  },
+  {
+    "target": "project.reloadCpp.png",
+    "usage": "C++ Reload",
+    "width": 76,
+    "height": 104,
+    "sha256": "1148fd6548d7a79529c1d2b887a4233b500f1001aa004e9a106e443caf3e00ca",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/refresh/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/refresh/default/48px.svg",
+    "symbol": "refresh",
+    "license": "Apache-2.0",
+    "color": "#789DE5"
+  },
+  {
+    "target": "references.png",
+    "usage": "references",
+    "width": 76,
+    "height": 104,
+    "sha256": "099ca32a8ad7ee8882db78841385561511c79fd78536c4f8583f8670c242e66c",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/hub/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/hub/default/48px.svg",
+    "symbol": "hub",
+    "license": "Apache-2.0",
+    "color": "#62B9C5"
+  },
+  {
+    "target": "refresh.png",
+    "usage": "refresh",
+    "width": 76,
+    "height": 104,
+    "sha256": "1148fd6548d7a79529c1d2b887a4233b500f1001aa004e9a106e443caf3e00ca",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/refresh/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/refresh/default/48px.svg",
+    "symbol": "refresh",
+    "license": "Apache-2.0",
+    "color": "#78ADE3"
+  },
+  {
+    "target": "reimport.png",
+    "usage": "reimport",
+    "width": 76,
+    "height": 104,
+    "sha256": "52c64d0897e568e246ae72d99a47ba3e0b863188a11df7695ad92dee7200a776",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/sync/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/sync/default/48px.svg",
+    "symbol": "sync",
+    "license": "Apache-2.0",
+    "color": "#62B9C5"
+  },
+  {
+    "target": "rename.png",
+    "usage": "rename",
+    "width": 76,
+    "height": 104,
+    "sha256": "21ea22943d20094c2d47021e6106a65434e6b3020afb61ebe2dc489caf4df760",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/drive_file_rename_outline/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/drive_file_rename_outline/default/48px.svg",
+    "symbol": "drive_file_rename_outline",
+    "license": "Apache-2.0",
+    "color": "#DFB660"
+  },
+  {
+    "target": "save_all.png",
+    "usage": "save_all",
+    "width": 76,
+    "height": 104,
+    "sha256": "99bf88ecddbc9fdc177f9635b609e2f26b470a1e41ff6aa9cc33d998a0e95768",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/save/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/save/default/48px.svg",
+    "symbol": "save",
+    "license": "Apache-2.0",
+    "color": "#63BE94"
+  },
+  {
+    "target": "scene.entity.png",
+    "usage": "scene.entity",
+    "width": 76,
+    "height": 104,
+    "sha256": "d4f6f236d25f89f7baef899ee8e413f52235aa90f77ce3f23083551520839cfe",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/add_box/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/add_box/default/48px.svg",
+    "symbol": "add_box",
+    "license": "Apache-2.0",
+    "color": "#78ADE3"
+  },
+  {
+    "target": "search.png",
+    "usage": "search",
+    "width": 76,
+    "height": 104,
+    "sha256": "9df937db34136cf82e5f7e8bdab38de07fc30eb2178d202ece0b3a78ded04cde",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/search/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/search/default/48px.svg",
+    "symbol": "search",
+    "license": "Apache-2.0",
+    "color": "#B4BFCE"
+  },
+  {
+    "target": "settings.png",
+    "usage": "settings",
+    "width": 336,
+    "height": 260,
+    "sha256": "5f7b52c2bd89e065771dd906a8404b2716ddc6f0f19fa58161e2c0da090dbea1",
+    "monochrome": true,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/settings/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/settings/default/48px.svg",
+    "symbol": "settings",
+    "license": "Apache-2.0",
+    "color": "#B4BFCE"
+  },
+  {
+    "target": "sort_ascending.png",
+    "usage": "sort_ascending",
+    "width": 76,
+    "height": 104,
+    "sha256": "e91c2cd2b1414cefe0cd7e356a601e9c95298f8825c32c5f981be53a744f4d3b",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/arrow_upward/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/arrow_upward/default/48px.svg",
+    "symbol": "arrow_upward",
+    "license": "Apache-2.0",
+    "color": "#B4BFCE"
+  },
+  {
+    "target": "sort_descending.png",
+    "usage": "sort_descending",
+    "width": 76,
+    "height": 104,
+    "sha256": "ac2fa0e45c72e54695b4691faf19ec16cbfd776ead01f8f7fad3515674ad9b02",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/arrow_downward/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/arrow_downward/default/48px.svg",
+    "symbol": "arrow_downward",
+    "license": "Apache-2.0",
+    "color": "#B4BFCE"
+  },
+  {
+    "target": "source.png",
+    "usage": "source",
+    "width": 336,
+    "height": 260,
+    "sha256": "24dfa8a9f83069c72c812f89ce26621edd5d6602f44f54b7df70623ee4419417",
+    "monochrome": true,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/code/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/code/default/48px.svg",
+    "symbol": "code",
+    "license": "Apache-2.0",
+    "color": "#62B9C5"
+  },
+  {
+    "target": "terminal.clear.png",
+    "usage": "terminal.clear",
+    "width": 76,
+    "height": 104,
+    "sha256": "ab2c37a86eef1e10d8923310c5ae186d6dea5efe96dda8995dccf9a0aabb1d08",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/delete_sweep/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/delete_sweep/default/48px.svg",
+    "symbol": "delete_sweep",
+    "license": "Apache-2.0",
+    "color": "#E48F8F"
+  },
+  {
+    "target": "terminal.more.png",
+    "usage": "terminal.more",
+    "width": 76,
+    "height": 104,
+    "sha256": "c629269677f965f35d7d38e89570c1c52453a681a1c1ff84e7f35dd198e54dab",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/more_horiz/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/more_horiz/default/48px.svg",
+    "symbol": "more_horiz",
+    "license": "Apache-2.0"
+  },
+  {
+    "target": "terminal.split.png",
+    "usage": "terminal.split",
+    "width": 76,
+    "height": 104,
+    "sha256": "a50ca9e89f5719d2bf1514087666a6cb5199c46b238b779608a36069dd91847c",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/vertical_split/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/vertical_split/default/48px.svg",
+    "symbol": "vertical_split",
+    "license": "Apache-2.0",
+    "color": "#78ADE3"
+  },
+  {
+    "target": "view_details.png",
+    "usage": "view_details",
+    "width": 76,
+    "height": 104,
+    "sha256": "58550fff347acee55596df3d76c344c07cf16d9535f7630c354975cf45011d7d",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/table_rows/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/table_rows/default/48px.svg",
+    "symbol": "table_rows",
+    "license": "Apache-2.0",
+    "color": "#78ADE3"
+  },
+  {
+    "target": "view_grid.png",
+    "usage": "view_grid",
+    "width": 76,
+    "height": 104,
+    "sha256": "283c133f83b54706f0989d8c662e2647aa12216443ed266c82f01d792f9f2601",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/grid_view/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/grid_view/default/48px.svg",
+    "symbol": "grid_view",
+    "license": "Apache-2.0",
+    "color": "#78ADE3"
+  },
+  {
+    "target": "view_list.png",
+    "usage": "view_list",
+    "width": 76,
+    "height": 104,
+    "sha256": "cb64608d5a34e052bd1911f3c57f1074a41ac20b74edcad1d182be7b960f23c6",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/view_list/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/view_list/default/48px.svg",
+    "symbol": "view_list",
+    "license": "Apache-2.0",
+    "color": "#78ADE3"
+  },
+  {
+    "target": "viewport.cameraTools.png",
+    "usage": "視点",
+    "width": 76,
+    "height": 104,
+    "sha256": "29a9b3bd4bbd9a0a84a191c6acc10082a7ed57c5614e877d42aac614889c7633",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/videocam/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/videocam/default/48px.svg",
+    "symbol": "videocam",
+    "license": "Apache-2.0"
+  },
+  {
+    "target": "viewport.local.png",
+    "usage": "ローカル座標（オブジェクト）",
+    "width": 76,
+    "height": 104,
+    "sha256": "29ea65ca697754bc74ad048a6990ae076f38097a6bdb4169137eeeb1cc011ed6",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/my_location/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/my_location/default/48px.svg",
+    "symbol": "my_location",
+    "license": "Apache-2.0",
+    "color": "#F9DB78"
+  },
+  {
+    "target": "viewport.rotate.png",
+    "usage": "回転",
+    "width": 76,
+    "height": 104,
+    "sha256": "e455e49f3ab4d6d92163d5e9b8e2f5da5863d826abd26058bd638d80925e9a08",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/rotate_right/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/rotate_right/default/48px.svg",
+    "symbol": "rotate_right",
+    "license": "Apache-2.0"
+  },
+  {
+    "target": "viewport.scale.png",
+    "usage": "拡縮",
+    "width": 76,
+    "height": 104,
+    "sha256": "bb09b70a94638463a24fdb6002154493161c9aa063562dde2f673f312022b4c1",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/open_in_full/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/open_in_full/default/48px.svg",
+    "symbol": "open_in_full",
+    "license": "Apache-2.0"
+  },
+  {
+    "target": "viewport.select.png",
+    "usage": "選択",
+    "width": 76,
+    "height": 104,
+    "sha256": "c5e778dd27a5971316fa5d935c1f81bcd6081323ad6db0315b57c4ec415342e5",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/arrow_selector_tool/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/arrow_selector_tool/default/48px.svg",
+    "symbol": "arrow_selector_tool",
+    "license": "Apache-2.0"
+  },
+  {
+    "target": "viewport.show.png",
+    "usage": "表示",
+    "width": 76,
+    "height": 104,
+    "sha256": "8af2255861c7ef942242077ff672b96a138a5d70de192b02d36da515212c630b",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/visibility/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/visibility/default/48px.svg",
+    "symbol": "visibility",
+    "license": "Apache-2.0"
+  },
+  {
+    "target": "viewport.snap.png",
+    "usage": "スナップ",
+    "width": 76,
+    "height": 104,
+    "sha256": "826186de9a8b895c6911151f9f72b5d68ae6ff24a9e80dafdc76fa9425e293f2",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/grid_4x4/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/grid_4x4/default/48px.svg",
+    "symbol": "grid_4x4",
+    "license": "Apache-2.0"
+  },
+  {
+    "target": "viewport.translate.png",
+    "usage": "移動",
+    "width": 76,
+    "height": 104,
+    "sha256": "d4db98f2c04bb208d1ef554f88f9c6e820335cf7e965f4352431de677b42a8af",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/open_with/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/open_with/default/48px.svg",
+    "symbol": "open_with",
+    "license": "Apache-2.0"
+  },
+  {
+    "target": "viewport.world.png",
+    "usage": "ワールド座標",
+    "width": 76,
+    "height": 104,
+    "sha256": "4473abbcbf222eae417657f45ca5926dff68e8d98f9be87ac8953709079e641f",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/public/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/public/default/48px.svg",
+    "symbol": "public",
+    "license": "Apache-2.0"
+  },
+  {
+    "target": "warning.png",
+    "usage": "warning",
+    "width": 76,
+    "height": 104,
+    "sha256": "9f61f7dd4512471263611ebbc5b5836c74272cf72eee6359d9cb1690af5bfc20",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/warning/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/warning/default/48px.svg",
+    "symbol": "warning",
+    "license": "Apache-2.0",
+    "color": "#DFB660"
+  },
+  {
+    "target": "window.reset.png",
+    "usage": "window.reset",
+    "width": 76,
+    "height": 104,
+    "sha256": "4413a7a0efd272626f4b5774a01c4b5969d108c508f00b3f50c050b1e803e09d",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/restart_alt/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/restart_alt/default/48px.svg",
+    "symbol": "restart_alt",
+    "license": "Apache-2.0",
+    "color": "#B4BFCE"
+  },
+  {
+    "target": "workspace.Animation.png",
+    "usage": "workspace.Animation",
+    "width": 76,
+    "height": 104,
+    "sha256": "ac3f380608ea5e8f291bcab281a3fab755693cd3cfde5db50181f3c45dd54705",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/animation/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/animation/default/48px.svg",
+    "symbol": "animation",
+    "license": "Apache-2.0",
+    "color": "#B191DA"
+  },
+  {
+    "target": "workspace.General.png",
+    "usage": "workspace.General",
+    "width": 76,
+    "height": 104,
+    "sha256": "b382bd73f7a5956e753aa8ca064582e9fe39a7f4f01c06b080c8db89c8d556d5",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/dashboard/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/dashboard/default/48px.svg",
+    "symbol": "dashboard",
+    "license": "Apache-2.0",
+    "color": "#78ADE3"
+  },
+  {
+    "target": "workspace.Lighting.png",
+    "usage": "workspace.Lighting",
+    "width": 76,
+    "height": 104,
+    "sha256": "9eb3ab4bb884db14fbe1b0f69f171868eb6d4b16e70037613c4070a1456da787",
+    "monochrome": true,
+    "variants": [
+      24,
+      72
+    ],
+    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/lightbulb/default/24px.svg",
+    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/lightbulb/default/48px.svg",
+    "symbol": "lightbulb",
+    "license": "Apache-2.0",
+    "color": "#DFB660"
   }
 ]

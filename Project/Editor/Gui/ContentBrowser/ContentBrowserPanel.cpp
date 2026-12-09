@@ -199,8 +199,9 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
                 }
                 const bool highlight = ImGui::IsItemHovered();
                 const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal);
-                UI::DrawEditorIcon(type.icon, {start.x, start.y + (grid ? 0 : 1)}, side, state_.Selected(entry.path));
-                if (grid) {
+                if (!grid) {
+                    UI::DrawEditorIcon(type.icon, {start.x, start.y + 1}, side, state_.Selected(entry.path));
+                } else {
                     // ラベルと画像の領域を分離し、selection / DnDの対象を一つのitemに保つ。
                     ImGui::GetWindowDrawList()->AddRectFilled(start, {start.x + tile, start.y + tile},
                                                               ImGui::GetColorU32(ImGuiCol_FrameBg), 3);
@@ -211,7 +212,12 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
                     if (image._TexData || image._TexID != ImTextureID_Invalid) {
                         ImGui::GetWindowDrawList()->AddImage(image, start, {start.x + side, start.y + side});
                     } else {
-                        UI::DrawEditorIcon(type.icon, start, side, state_.Selected(entry.path));
+                        // ファイル種別のアイコンには余白を取り、高DPIでも256px版を拡大しない。
+                        const auto scale = ImGui::GetWindowViewport()->FramebufferScale;
+                        const float density = std::max({1.f, scale.x, scale.y});
+                        const float iconSide = std::min(side * .84f, 256.f / density);
+                        const float inset = (side - iconSide) * .5f;
+                        UI::DrawEditorIcon(type.icon, {start.x + inset, start.y + inset}, iconSide, state_.Selected(entry.path));
                     }
                     if (highlight || state_.Selected(entry.path)) {
                         ImGui::GetWindowDrawList()->AddRect(start, {start.x + side, start.y + side},

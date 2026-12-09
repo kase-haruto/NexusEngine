@@ -30,6 +30,21 @@ namespace NexusEngine {
 		bool Pick(float x, float y, bool toggle, bool additive = false);
         /** 選択を変えずに対象を調べる。右クリックで既存の複数選択を維持するために使う。 */
         PersistentId HitTest(float x, float y) const;
+        struct SurfaceHit {
+            Vector3 position;
+            Vector3 normal;
+            float distance;
+            EntityId entity;
+            uint32_t meshIndex;
+        };
+        std::optional<SurfaceHit> QuerySurface(float x, float y) const;
+        struct PlacementPose {
+            Vector3 contact, position, normal;
+            Quaternion rotation;
+        };
+        std::optional<PlacementPose> ResolvePlacement(float x, float y, Vector3 halfExtent, bool surfacePlacement) const;
+        void DrawPlacementMarker(const PlacementPose& pose, Vector3 halfExtent, float x, float y,
+            float width, float height) const;
         bool SelectRectangle(float left, float top, float right, float bottom, bool additive = false, bool toggle = false);
         std::optional<std::array<float, 2>> TakeContextClick();
 		/** \brief 選択の境界へ編集Cameraを寄せる */
@@ -55,9 +70,12 @@ namespace NexusEngine {
 		void			RestoreAfterReinstancing(const ReflectionValue& snapshot);
 
 	private:
+        std::optional<std::pair<Vector3, Vector3>> ViewRay(float x, float y) const;
         void DrawColliderGuides(float x, float y, float width, float height);
         int colliderDisplay_ = 2; //< 0:非表示、1:選択のみ、2:全体(既定)。Levelの保存値は変更しない。
         bool disabledColliders_ = false;
+        bool placementSurfaceSnap_ = true, placementAlignNormal_ = false, placementBounds_ = true;
+        float placementOffset_ = 0.f, placementDistance_ = 10.f;
         std::vector<EntityId> colliderSelection_;
         std::vector<DebugDrawLine> colliderLines_; //< ImGuiへ投影する値snapshot。Scene/Joltを借用しない。
         std::string colliderLimitText_ = "Collider preview: line limit reached";

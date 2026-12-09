@@ -137,6 +137,22 @@ private:
  * - 表示領域、画像、入力とResize通知のみを管理する
  * - Process起動、通信実装、GPU資源生成は担当しない
  *---------------------------------------------------------------------------------------*/
+class PlaceActorsPanel final : public IEditorPanel {
+public:
+    std::string_view Id() const noexcept override { return "PlaceActors"; }
+    std::string_view TitleKey() const noexcept override { return "panel.placeActors"; }
+    bool IsScrollable() const noexcept override { return false; }
+    void Draw(const EditorContext& context) override;
+
+private:
+    enum class Density { Compact, Standard, Spacious };
+    Density density_ = Density::Compact;
+    std::string category_ = "all";
+    std::string_view selectedActor_;
+    std::string search_;
+    std::vector<std::string_view> favorites_;
+};
+
 class ViewportPanel final : public IEditorPanel {
 public:
     ViewportPanel(ViewportSession& session, ViewportTools& tools, std::shared_ptr<BufferedLogBuffer> logs = {})
@@ -151,6 +167,8 @@ public:
 private:
     ViewportSession& session_; //< host所有
     bool DrawContextMenu(const EditorContext& context);
+    void DrawPlacement(const EditorContext& context, ImVec2 origin, ImVec2 size);
+    bool placementCancelled_ = false;
     AddComponentWindow componentBrowser_;
     ViewportTools& tools_; //< host所有。GPUへ直接アクセスしない
     ViewportToolShelf toolShelf_; //< Viewport内部の小領域だけを使うTool選択UI

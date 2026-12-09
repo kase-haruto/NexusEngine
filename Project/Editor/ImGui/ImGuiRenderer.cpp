@@ -2,6 +2,7 @@
 #include "ImGuiStyle.h"
 #include "Editor/Gui/Widgets/EditorIconButton.h"
 #include "Editor/Gui/Icons/EditorIcons.h"
+#include <charconv>
 #include "ThirdParty/nlohmann/json.hpp"
 #include "Editor/Gui/EditorTitleBarLayout.h"
 
@@ -71,9 +72,16 @@ void ImGuiRenderer::LoadIconTheme() {
             if (json.is_array()) {
                 for (const auto &item : json) {
                     if (item.contains("target")) {
-                        UI::SetEditorIconMonochrome(
-                            std::filesystem::path(item.at("target").get<std::string>()).stem().string(),
-                            item.value("monochrome", false));
+                        const auto key = std::filesystem::path(item.at("target").get<std::string>()).stem().string();
+                        UI::SetEditorIconMonochrome(key, item.value("monochrome", false));
+                        const auto color = item.value("color", std::string{});
+                        if (color.size() == 7 && color.front() == '#') {
+                            uint32_t rgb = 0;
+                            const auto result = std::from_chars(color.data() + 1, color.data() + color.size(), rgb, 16);
+                            if (result.ec == std::errc{} && result.ptr == color.data() + color.size()) {
+                                UI::SetEditorIconTint(key, rgb);
+                            }
+                        }
                     }
                 }
             } else if (json.is_object()) {
@@ -119,6 +127,7 @@ void ImGuiRenderer::LoadIconTheme() {
                 std::memcpy(texture->Pixels, image->rgbaPixels.data(), image->rgbaPixels.size());
                 ImGui::RegisterUserTexture(texture.get());
                 UI::SetEditorIcon(key, texture->GetTexRef());
+                UI::BindEditorIconTint(key);
                 if (auto old = icons_.find(key); old != icons_.end()) {
                     retiredIcons_.push_back(std::move(old->second));
                 }
