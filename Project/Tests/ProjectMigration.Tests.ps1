@@ -61,7 +61,7 @@ if ($LedgerOnly) {
     return
 }
 $game = Join-Path $root '日本語 Migration Game'
-$null = Invoke-Expected @('create-project',$game,'Migration Game',$SourceManifest,$staticFixtures,'blank')
+$null = Invoke-Expected @('create-project',$game,'Migration Game',$SourceManifest,$staticFixtures,'basic-3d')
 $file = Join-Path $game '日本語 Migration Game.nxproject'
 $original = [IO.File]::ReadAllText($file)
 $asset = Join-Path $game 'Assets/Keep.txt'; [IO.File]::WriteAllText($asset,'Project-owned asset bytes',$utf8)
