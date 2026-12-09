@@ -6,6 +6,7 @@
 #include "Platform/FileSystem/AtomicFile.h"
 #include <algorithm>
 #include <fstream>
+#include <iomanip>
 #include <set>
 #include <cwctype>
 
@@ -67,19 +68,43 @@ Result<ProjectMigrationPlan> Inspect(const std::filesystem::path& file, const st
     plan.manifestHash = *manifestHash; plan.compatibilityHash = *compatibilityHash;
     std::set<std::filesystem::path> candidates{project->StartupLevel()};
     for(const auto& entry : std::filesystem::recursive_directory_iterator(project->Levels())) {
-        if(entry.is_symlink()) return std::unexpected(Invalid("Review cannot traverse linked Level entries."));
-        // Levelsにも置かれるアセットIDの台帳を、旧形式の .json Level と区別する。
-        if(entry.path().filename() == L".nexusassets.json") {
+        if(entry.is_symlink()) {
+            return std::unexpected(Invalid("Review cannot traverse linked Level entries."));
+        }
+        if(!entry.is_regular_file()) {
             continue;
         }
-        auto extension = entry.path().extension().wstring(); std::ranges::transform(extension,extension.begin(),[](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
-        if(entry.is_regular_file() && (extension == L".json" || extension == L".level")) candidates.insert(entry.path());
-        if(candidates.size() > 4096) return std::unexpected(Invalid("Too many Levels for a single migration review."));
+        const auto& path = entry.path();
+        auto extension = path.extension().wstring();
+        std::ranges::transform(extension, extension.begin(), [](wchar_t c) {
+            return static_cast<wchar_t>(std::towlower(c));
+        });
+        // 旧形式の .json はヘッダーで識別する。専用拡張子と起動 Level は破損も検出する。
+        if(extension == L".json") {
+            auto safe = ResolveProjectPath(project->Root(), path);
+            if(!safe) {
+                return std::unexpected(safe.error());
+            }
+            std::ifstream input(*safe);
+            if(!input) {
+                return std::unexpected(Invalid("Cannot inspect potential Level: " + Utf8(path)));
+            }
+            std::string magic;
+            if(!(input >> std::setw(sizeof("NEXUS_LEVEL")) >> magic) || magic != "NEXUS_LEVEL") {
+                continue;
+            }
+        } else if(extension != L".level") {
+            continue;
+        }
+        candidates.insert(path);
+        if(candidates.size() > 4096) {
+            return std::unexpected(Invalid("Too many Levels for a single migration review."));
+        }
     }
     for(const auto& candidate : candidates) {
         auto safe = ResolveProjectPath(project->Root(),candidate); if(!safe) return std::unexpected(safe.error());
         std::ifstream input(*safe); std::string magic; int64_t version = 0;
-        if(!(input >> magic >> version) || magic != "NEXUS_LEVEL" || version < minimum || version > maximum)
+        if(!(input >> std::setw(sizeof("NEXUS_LEVEL")) >> magic >> version) || magic != "NEXUS_LEVEL" || version < minimum || version > maximum)
             return std::unexpected(Invalid("Target Engine cannot read Level format: " + Utf8(*safe)));
         auto hash = Sha256File(*safe); if(!hash) return std::unexpected(hash.error());
         plan.levels.push_back(Utf8(safe->lexically_relative(project->Root())) + "\t" + *hash);

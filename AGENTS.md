@@ -36,3 +36,10 @@
 新しいComponentやBehaviourを追加するときは、`Project/Docs/ComponentBrowser.md` のチェックリストに従う。表示名・カテゴリ・説明・Icon IDを登録元のMetadataへ記入し、必要な翻訳とPNGを追加する。EditorのBrowserへ具体型の分岐を追加しない。
 
 既存のTypeRegistryとReflection／Native／Managed Metadataを使う。追加可能な型には対応する解除callbackを公開し、追加・解除・Undo／Redo・保存／再読込を確認する。Name・Transformなどの必須型は解除可能にしない。画像の変更方法は`Project/Resources/Editor/Icons/README.md`にも記録する。
+
+## Vault の関連ノート
+
+共有 Vault は `Documents/dev-vault-git` にある。
+
+- **Codex**：高度な機能・アーキテクチャ改善、Windowsアプリ完成度、NexusEngineの修正実装。
+  作業前に `10_NexusEngine` / `20_Lattice` の関連ノートを読むこと。

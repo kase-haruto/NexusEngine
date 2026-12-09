@@ -96,6 +96,7 @@ internal sealed class MigrationWindow : Window
     async Task Prepare()
     {
         Invalidate();
+        status.Text = "互換性を確認しています…";
         var engine = (Installed)targets.SelectedItem;
         var folder = Path.Combine(Distribution.DataRoot, "MigrationReviews", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
@@ -127,7 +128,12 @@ internal sealed class MigrationWindow : Window
         busy = true;
         UpdateActions();
         try { await action(); }
-        catch (Exception ex) { plan = null; status.Text = ex.Message; }
+        catch (Exception ex)
+        {
+            plan = null;
+            status.Text = "エンジン変更の処理に失敗しました。";
+            review.AppendText($"\n{ex.Message.Trim()}");
+        }
         finally { busy = false; UpdateActions(); }
     }
 }

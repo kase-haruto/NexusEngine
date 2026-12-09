@@ -1,4 +1,4 @@
-﻿param(
+param(
     [Parameter(Mandatory=$true)][string]$ProjectFile,
     [Parameter(Mandatory=$true)][string]$EngineManifest,
     [ValidateSet('Editor','Runtime')][string]$Kind = 'Editor',
@@ -6,7 +6,8 @@
     [ValidateSet('Standard','NativeLivePatch')][string]$BuildProfile = 'Standard',
     [string]$LivePPDirectory = '',
     [switch]$Rebuild,
-    [switch]$RebuildManaged
+    [switch]$RebuildManaged,
+    [switch]$EditorOnly
 )
 $ErrorActionPreference = 'Stop'
 if($BuildProfile -cnotin @('Standard','NativeLivePatch')) { throw 'BuildProfile must use its canonical name.' }
@@ -104,8 +105,14 @@ try {
     if([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
     if([IO.File]::Exists($backup)) { [IO.File]::Delete($backup) }
 }
-$projects = @($targets.runtimeProject)
-if($Kind -eq 'Editor') { $projects += $targets.editorProject }
+# 起動用のEditorビルドはRuntimeホストを省く。既存の明示ビルドでは両方を生成する。
+if($EditorOnly) {
+    if($Kind -ne 'Editor') { throw 'EditorOnly requires the Editor host.' }
+    $projects = @($targets.editorProject)
+} else {
+    $projects = @($targets.runtimeProject)
+    if($Kind -eq 'Editor') { $projects += $targets.editorProject }
+}
 $runtimeOutput = Within $projectRoot (Resolve-OutputReference $targets.runtimeExecutable)
 # 追加Native Moduleは依存順に先行Buildする。主DLLとHostは既存ProjectReferenceを使う。
 & (Join-Path $PSScriptRoot 'Complete-GameDeployment.ps1') -ProjectFile $projectFilePath -EngineManifest $engineFilePath -OutputDirectory ([IO.Path]::GetDirectoryName($runtimeOutput)) -Configuration $Configuration -BuildProfile $BuildProfile -LivePPDirectory $LivePPDirectory -NativeOnly -Rebuild:$Rebuild
@@ -148,7 +155,7 @@ foreach($relative in $projects) {
     if($process.ExitCode -ne 0) { exit $process.ExitCode }
     [void]$outputDirectories.Add($outputDirectory)
 }
-# 両HostのBuild完了後、共有出力先のModule配置・Metadata生成・DLL照合を一度だけ実行する。
+# 選択したHostの出力先にModuleとMetadataを配置し、DLLの内容を照合する。
 foreach($outputDirectory in $outputDirectories) {
     & (Join-Path $PSScriptRoot 'Complete-GameDeployment.ps1') -ProjectFile $projectFilePath -EngineManifest $engineFilePath -OutputDirectory $outputDirectory -Configuration $Configuration -BuildProfile $BuildProfile -LivePPDirectory $LivePPDirectory -SkipNativeBuild -Rebuild:$Rebuild -RebuildManaged:$RebuildManaged
     foreach($dependency in $engine.runtimeFiles) {
@@ -159,7 +166,7 @@ foreach($outputDirectory in $outputDirectories) {
         catch { throw "Cannot update runtime dependency '$destination'. Close applications using a different version of this DLL before rebuilding." }
     }
 }
-# EditorとRuntimeは同じManaged配置を使う。最後のMetadata生成後に両方のstampを確定する。
+# 最後のMetadata生成後に、今回ビルドしたHostのstampを確定する。
 # Build中の別作業者の設定変更は保存したまま失敗させ、その変更へ古い成果物のstampを付けない。
 foreach($snapshot in @(@($projectFilePath,$projectSnapshot),@($engineFilePath,$engineSnapshot),@($targetsFile,$targetsSnapshot))) {
     if([Convert]::ToBase64String([IO.File]::ReadAllBytes($snapshot[0])) -cne [Convert]::ToBase64String($snapshot[1])) { throw 'Project / Engine / BuildTargets changed during Build. Configuration was preserved; rebuild explicitly.' }

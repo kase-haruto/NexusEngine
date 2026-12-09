@@ -1,4 +1,14 @@
 {
+  "engines/nexus-1.9.6-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-084b30f06a2d/nexus-1.9.6-Release.zip",
+    "sha256": "349bd3ff0689a52c2f8070e9fd4b9235220d63f4254657a812b83d632781e6f3",
+    "bytes": 213115472
+  },
+  "engines/nexus-1.9.5-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-e238cec4b10d/nexus-1.9.5-Release.zip",
+    "sha256": "c0b5d0e1414cda3dc88dd5897c2ea11aea9dcf8fb7acd18948e661b0e644a5df",
+    "bytes": 212921892
+  },
   "engines/nexus-1.9.4-Release.zip": {
     "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-9bc2c9b29647/nexus-1.9.4-Release.zip",
     "sha256": "9e346d2ebd30eede044389d19b075389a53f574b0bd384410ca3c630876a5031",
@@ -231,10 +241,10 @@
     "version": "1.0.0-dffe159ef2b5",
     "changes": "NexusEngine Launcher Ã£ÂÂ®Ã£ÂÂ¤Ã£ÂÂ³Ã£ÂÂ¹Ã£ÂÂÃ£ÂÂ¼Ã£ÂÂ©Ã£ÂÂ¼"
   },
-  "engines/nexus-1.9.5-Release.zip": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-e238cec4b10d/nexus-1.9.5-Release.zip",
-    "bytes": 212921892,
-    "sha256": "c0b5d0e1414cda3dc88dd5897c2ea11aea9dcf8fb7acd18948e661b0e644a5df",
-    "version": "1.9.5"
+  "engines/nexus-1.10.0-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-5796935abd3e/nexus-1.10.0-Release.zip",
+    "bytes": 215113642,
+    "sha256": "b42d56013398c8e73f74742c817908f59abf792026357712ba0def14ce9a0f70",
+    "version": "1.10.0"
   }
 }

@@ -235,8 +235,15 @@ Result<std::filesystem::path> ProjectBuild::Build(const ProjectContext& project,
     const auto length = GetSystemDirectoryW(system, static_cast<UINT>(std::size(system)));
     if(!length || length >= std::size(system)) return std::unexpected(Invalid("Cannot locate Windows PowerShell."));
     const auto powershell = std::filesystem::path(system) / "WindowsPowerShell/v1.0/powershell.exe";
+    const auto buildDirectory = engine.sdk / "Tools/Project";
+    auto script = buildDirectory / "Build-Game.ps1";
+    const auto editorScript = buildDirectory / "Build-EditorForLaunch.ps1";
+    // 配布済みSDKは従来の引数とビルド手順で起動できるようにする。
+    if(options.editorOnly && kind == ProjectHostKind::Editor && std::filesystem::is_regular_file(editorScript)) {
+        script = editorScript;
+    }
     std::vector<std::wstring> arguments{L"-NoProfile", L"-ExecutionPolicy", L"Bypass", L"-File",
-        (engine.sdk / "Tools/Project/Build-Game.ps1").wstring(), L"-ProjectFile", project.File().wstring(), L"-EngineManifest", engine.manifest.wstring(),
+        script.wstring(), L"-ProjectFile", project.File().wstring(), L"-EngineManifest", engine.manifest.wstring(),
         L"-Kind", kind == ProjectHostKind::Editor ? L"Editor" : L"Runtime", L"-Configuration", Path(engine.configuration).wstring(),
         L"-BuildProfile", options.profile == ProjectBuildProfile::NativeLivePatch ? L"NativeLivePatch" : L"Standard"};
     if(options.profile == ProjectBuildProfile::NativeLivePatch) { arguments.push_back(L"-LivePPDirectory"); arguments.push_back(options.livePPDirectory.wstring()); }
@@ -362,9 +369,26 @@ Result<Process> ProjectBuild::Launch(const ProjectContext& project, const Engine
     auto compatible = CheckProjectEngine(project.Descriptor().engine, engine.identity); if(!compatible) return std::unexpected(compatible.error());
     std::filesystem::path executable;
     if(std::filesystem::exists(project.Config() / "BuildTargets.json")) {
-        auto targets = Targets(project, engine.configuration, options.build.profile); if(!targets) return std::unexpected(targets.error());
-        executable = kind == ProjectHostKind::Editor ? targets->editorExecutable : targets->runtimeExecutable;
-        auto valid = Verify(project, engine, executable, kind, options.build.profile); if(!valid) return std::unexpected(valid.error());
+        if(!options.buildLog.empty()) {
+            // Buildが検証したホストをそのまま起動し、同じ成果物のハッシュ照合を繰り返さない。
+            auto build = options.build;
+            build.editorOnly = kind == ProjectHostKind::Editor;
+            auto built = Build(project, engine, kind, options.buildLog, {}, build);
+            if(!built) {
+                return std::unexpected(built.error());
+            }
+            executable = *built;
+        } else {
+            auto targets = Targets(project, engine.configuration, options.build.profile);
+            if(!targets) {
+                return std::unexpected(targets.error());
+            }
+            executable = kind == ProjectHostKind::Editor ? targets->editorExecutable : targets->runtimeExecutable;
+            auto valid = Verify(project, engine, executable, kind, options.build.profile);
+            if(!valid) {
+                return std::unexpected(valid.error());
+            }
+        }
     } else {
         if(options.build.profile != ProjectBuildProfile::Standard) return std::unexpected(Invalid("Development profile requires generated BuildTargets.json."));
         // 旧データProjectだけを組み込み型ホストへ接続する。Gameコードを黙って無視しない。

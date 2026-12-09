@@ -28,8 +28,22 @@ $asset = Join-Path $game 'Assets/Keep.txt'; [IO.File]::WriteAllText($asset,'Proj
 $sourceFile = Join-Path $game 'Source/Game/HealthComponent.h'; $sourceBytes = [IO.File]::ReadAllText($sourceFile)
 $configFile = Join-Path $game 'Config/BuildTargets.json'; $configBytes = [IO.File]::ReadAllText($configFile)
 $level = Join-Path $game 'Levels/Startup.level'; $originalLevel = [IO.File]::ReadAllText($level)
+# アセット台帳や任意の JSON を無視し、旧拡張子の Level はヘッダーで認識する。
+[IO.File]::WriteAllText((Join-Path $game 'Levels/.nexusassets.json'),'{"assets":{}}',$utf8)
+[IO.File]::WriteAllText((Join-Path $game 'Levels/Settings.JSON'),'{"format":"NEXUS_LEVEL"}',$utf8)
+$legacyLevel = Join-Path $game 'Levels/Legacy.JSON'
+[IO.File]::WriteAllText($legacyLevel,$originalLevel,$utf8)
 $plan = Join-Path $root 'Review.json'
 $null = Invoke-Expected @('migration-plan',$file,$TargetManifest,$plan)
+$reviewedLevels = (Get-Content -LiteralPath $plan -Raw | ConvertFrom-Json).levels
+if($reviewedLevels.Count -ne 2 -or -not ($reviewedLevels -match '^Levels/Legacy\.JSON\t')) {
+    throw "Unexpected reviewed Levels: $reviewedLevels"
+}
+try {
+    [IO.File]::WriteAllText($legacyLevel,'NEXUS_LEVEL 999999',$utf8)
+    $output = Invoke-Expected @('migration-plan',$file,$TargetManifest,(Join-Path $root 'UnsupportedLegacy.json')) 1
+    if($output -notmatch 'Legacy\.JSON') { throw "Wrong error for unsupported legacy Level: $output" }
+} finally { [IO.File]::WriteAllText($legacyLevel,$originalLevel,$utf8) }
 if([IO.File]::ReadAllText($file) -cne $original) { throw 'Review modified the Project.' }
 $null = Invoke-Expected @('migration-apply',$plan) 1
 try {
@@ -42,7 +56,7 @@ try {
 try {
     [IO.File]::AppendAllText($level,"`n",$utf8)
     $null = Invoke-Expected @('migration-apply',$plan,'--accept-api-risk') 1
-    [IO.File]::WriteAllText($level,$originalLevel.Replace('NEXUS_LEVEL 12','NEXUS_LEVEL 999'),$utf8)
+    [IO.File]::WriteAllText($level,($originalLevel -replace '^NEXUS_LEVEL \d+','NEXUS_LEVEL 999999'),$utf8)
     $null = Invoke-Expected @('migration-plan',$file,$TargetManifest,(Join-Path $root 'Unsupported.json')) 1
 } finally { [IO.File]::WriteAllText($level,$originalLevel,$utf8) }
 if([IO.File]::ReadAllText($file) -cne $original) { throw 'Failed review/apply changed the Project.' }

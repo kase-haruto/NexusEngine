@@ -229,13 +229,25 @@ int RunProjectTool(int argc, wchar_t** argv) {
             auto verified = ProjectBuild::Verify(*project, *engine, kind == ProjectHostKind::Editor ? targets->editorExecutable : targets->runtimeExecutable, kind, options.profile);
             return verified ? 0 : Fail(verified.error());
         }
+        ProjectLaunchOptions launch;
+        launch.checkOnly = command == L"check";
+        launch.build = options;
         if(std::filesystem::exists(project->Config() / "BuildTargets.json")) {
-            auto id = CreateUuid(); if(!id) return Fail(id.error());
-            auto built = ProjectBuild::Build(*project, *engine, kind, project->Root() / "Build/Logs" / (*id + ".log"), {}, options);
-            if(!built) return Fail(built.error());
+            auto id = CreateUuid();
+            if(!id) {
+                return Fail(id.error());
+            }
+            launch.buildLog = project->Root() / "Build/Logs" / (*id + ".log");
         }
-        if(command == L"build-editor" || command == L"build-runtime" || options.rebuild) return 0;
-        ProjectLaunchOptions launch; launch.checkOnly = command == L"check"; launch.build = options;
+        if(command == L"build-editor" || command == L"build-runtime" || options.rebuild) {
+            if(!launch.buildLog.empty()) {
+                auto built = ProjectBuild::Build(*project, *engine, kind, launch.buildLog, {}, options);
+                if(!built) {
+                    return Fail(built.error());
+                }
+            }
+            return 0;
+        }
         if(command == L"open") {
             // 親ランチャーのstdoutをEditorに残さず、起動後すぐCLIの出力を閉じられるようにする。
             auto id = CreateUuid();

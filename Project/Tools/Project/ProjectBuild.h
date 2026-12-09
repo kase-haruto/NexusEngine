@@ -17,6 +17,7 @@ struct ProjectBuildOptions {
     std::filesystem::path livePPDirectory; //< 専用profileでだけ使用する明示的な絶対配置
     bool rebuild = false; //< ユーザーが明示した場合だけRebuildを要求する
     bool rebuildManaged = false; //< Managed再構築だけを要求し、Nativeの差分Buildと共通stamp検証は維持する
+    bool editorOnly = false; //< 起動用ビルドでは未使用のRuntimeホストを省く
 };
 /*-----------------------------------------------------------------------------------------
  * ProjectBuildTargets
@@ -40,6 +41,7 @@ struct ProjectLaunchOptions {
     uint32_t frames = 0; //< 0は通常実行。有限frameは明示的な検証用
     std::filesystem::path log; //< 任意の新規絶対パス。既存ログは置換しない
     ProjectBuildOptions build{}; //< Build / Verify / Launchが同じ成果物を選択する
+    std::filesystem::path buildLog; //< 指定時は生成済みプロジェクトのホストをビルドしてから起動する
 };
 /*-----------------------------------------------------------------------------------------
  * ProjectBuild

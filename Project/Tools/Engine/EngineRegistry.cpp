@@ -39,6 +39,24 @@ Result<Json> RegistryData(const std::filesystem::path& file) {
         return data;
     } catch(const std::exception& exception) { return std::unexpected(Invalid(exception.what())); }
 }
+RegisteredEngine ReadRegistration(const Json& item) {
+    return {{Text(item, "association"), Text(item, "id"), Text(item, "version")},
+        Text(item, "configuration"), Text(item, "buildId"), {}, Path(Text(item, "manifest")), {}};
+}
+
+Result<EngineInstallation> LoadRegistration(const RegisteredEngine& entry) {
+    auto loaded = EngineManifest::Load(entry.manifest);
+    if(!loaded) {
+        return std::unexpected(loaded.error());
+    }
+    if(loaded->identity.id != entry.identity.id || loaded->identity.version != entry.identity.version ||
+        loaded->identity.association != entry.identity.association || loaded->configuration != entry.configuration ||
+        loaded->buildId != entry.buildId) {
+        return std::unexpected(Invalid("Engine manifest changed. Explicitly register it again."));
+    }
+    return loaded;
+}
+
 Result<void> SaveRegistry(const std::filesystem::path& file, const Json& data) {
     std::error_code error; std::filesystem::create_directories(file.parent_path(), error);
     if(error) return std::unexpected(Invalid("Cannot create Engine Registry directory: " + error.message()));
@@ -164,14 +182,13 @@ Result<std::vector<RegisteredEngine>> EngineRegistry::Read() const {
     auto data = RegistryData(file_); if(!data) return std::unexpected(data.error());
     std::vector<RegisteredEngine> engines;
     for(const auto& item : data->at("engines")) {
-        RegisteredEngine engine{{Text(item, "association"), Text(item, "id"), Text(item, "version")},
-            Text(item, "configuration"), Text(item, "buildId"), {}, Path(Text(item, "manifest")), {}};
-        auto loaded = EngineManifest::Load(engine.manifest);
-        if(!loaded) engine.error = loaded.error().GetMessageText();
-        else if(loaded->identity.id != engine.identity.id || loaded->identity.version != engine.identity.version ||
-                loaded->identity.association != engine.identity.association || loaded->configuration != engine.configuration ||
-                loaded->buildId != engine.buildId) engine.error = "Engine manifest changed. Explicitly register it again.";
-        else engine.installation = std::move(*loaded);
+        auto engine = ReadRegistration(item);
+        auto loaded = LoadRegistration(engine);
+        if(loaded) {
+            engine.installation = std::move(*loaded);
+        } else {
+            engine.error = loaded.error().GetMessageText();
+        }
         engines.push_back(std::move(engine));
     }
     return engines;
@@ -222,14 +239,26 @@ Result<std::optional<EngineInstallation>> EngineRegistry::Default() const {
     return std::unexpected(Invalid("Default Engine is no longer registered."));
 }
 Result<EngineInstallation> EngineRegistry::Resolve(const ProjectEngineRequirement& requested, const std::string& configuration) const {
-    auto engines = Read(); if(!engines) return std::unexpected(engines.error());
+    auto data = RegistryData(file_);
+    if(!data) {
+        return std::unexpected(data.error());
+    }
     std::optional<EngineInstallation> match;
-    for(const auto& engine : *engines) {
-        if(engine.identity.id != requested.id || engine.identity.association != requested.association || engine.configuration != configuration ||
-           (!requested.version.empty() && requested.version != engine.identity.version)) continue;
-        if(!engine.installation) return std::unexpected(Invalid(engine.error));
-        if(match) return std::unexpected(Invalid("Engine request is ambiguous. Select an exact version explicitly."));
-        match = *engine.installation;
+    for(const auto& item : data->at("engines")) {
+        const auto entry = ReadRegistration(item);
+        // 選択候補に絞ってからインストール内容を照合し、他バージョンのSDKを読み込まない。
+        if(entry.identity.id != requested.id || entry.identity.association != requested.association ||
+            entry.configuration != configuration || (!requested.version.empty() && requested.version != entry.identity.version)) {
+            continue;
+        }
+        auto loaded = LoadRegistration(entry);
+        if(!loaded) {
+            return std::unexpected(Invalid(loaded.error().GetMessageText()));
+        }
+        if(match) {
+            return std::unexpected(Invalid("Engine request is ambiguous. Select an exact version explicitly."));
+        }
+        match = std::move(*loaded);
     }
     if(!match) return std::unexpected(Invalid("Required Engine is not registered for " + configuration + ": " + requested.id + " " + requested.version + ". No fallback was used."));
     return std::move(*match);
