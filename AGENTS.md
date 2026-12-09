@@ -37,9 +37,9 @@
 
 既存のTypeRegistryとReflection／Native／Managed Metadataを使う。追加可能な型には対応する解除callbackを公開し、追加・解除・Undo／Redo・保存／再読込を確認する。Name・Transformなどの必須型は解除可能にしない。画像の変更方法は`Project/Resources/Editor/Icons/README.md`にも記録する。
 
-## Vault の関連ノート
+## Obsidian Vault連携
 
-共有 Vault は `Documents/dev-vault-git` にある。
-
-- **Codex**：高度な機能・アーキテクチャ改善、Windowsアプリ完成度、NexusEngineの修正実装。
-  作業前に `10_NexusEngine` / `20_Lattice` の関連ノートを読むこと。
+- 共有作業台としてObsidian Vault（GitHub非公開リポジトリ `KHart-Dev/dev-vault`）を使う。
+- 作業前にVaultの `AGENTS.md` と `10_NexusEngine` フォルダのノート（レビュー指摘台帳、Launcherビルド時間調査）を確認する。
+- レビュー指摘への対応結果や決定事項は、Vaultのレビュー指摘台帳にも状態を残す。秘密情報はVaultに入れない。
+- Museはレビュー専任で、修正実装はCodex、採否判断はたなかが行う。
