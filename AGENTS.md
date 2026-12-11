@@ -37,6 +37,11 @@
 
 既存のTypeRegistryとReflection／Native／Managed Metadataを使う。追加可能な型には対応する解除callbackを公開し、追加・解除・Undo／Redo・保存／再読込を確認する。Name・Transformなどの必須型は解除可能にしない。画像の変更方法は`Project/Resources/Editor/Icons/README.md`にも記録する。
 
+## 大規模改修の実行手順
+
+- 実装作業に適用する完了条件、ビルド前の確認、最終検証の手順は [Project/Agent/AGENT.md](Project/Agent/AGENT.md) に従う。
+- 長い依頼では仕様の正本、今回の必須項目と対象外、作業ツリー／ブランチ、通常のビルドターゲットを先に特定する。詳細な事例と依頼文の例は Obsidian の「マテリアル改修の振り返りと再発防止」を参照する。
+
 ## Obsidian Vault連携
 
 - 共有作業台としてObsidian Vault（GitHub非公開リポジトリ `KHart-Dev/dev-vault`）を使う。
