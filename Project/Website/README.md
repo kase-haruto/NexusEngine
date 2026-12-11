@@ -134,3 +134,7 @@ Editor内Play前のC#自動ビルドを追加したSDK 1.5.4を[GitHub Releases]
 ## 2026-12-07 SDK 1.10.1 公開記録
 
 SDK 1.10.1をGitHub ReleasesとWeb／Launcherカタログに公開しました。公開ZIPのサイズとSHA-256を照合し、既存Launcherと旧SDKを保持しました。[1.10.1 配布検証](../Docs/Release-1.10.1-Verification.md)
+
+## 2026-12-11 SDK 2.0.0 公開記録
+
+Material System を更新した SDK 2.0.0 を GitHub Releases と公式カタログへ公開しました。旧 SDK 36 版と Launcher 12 版の配布 URL と SHA-256 を保持しています。公開 ZIP を取得し、Launcher のダウンロード検証も通過しました。[検証記録](../Docs/Release-2.0.0-Verification.md)

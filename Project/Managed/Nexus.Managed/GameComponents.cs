@@ -93,7 +93,7 @@ public sealed class GameMaterial
     public DynamicMaterialInstance CreateDynamicInstance(string importedSlotName)
     {
         var entity = renderer.Entity;
-        ArgumentNullException.ThrowIfNull(importedSlotName);
+        if (importedSlotName is null) throw new ArgumentNullException(nameof(importedSlotName));
         var result = entity.World.ComponentCall(12, entity.Handle, renderer.TypeId, importedSlotName);
         if(result.Length != sizeof(ulong)) throw new InvalidOperationException("Invalid dynamic material handle.");
         return new DynamicMaterialInstance(renderer, BitConverter.ToUInt64(result, 0));
