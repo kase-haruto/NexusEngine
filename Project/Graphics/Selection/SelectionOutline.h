@@ -9,10 +9,12 @@ namespace NexusEngine {
 class GraphicsContext;
 class GraphicsResourceFactory;
 class ConstantBuffer;
+class GraphicsPipeline;
 struct SelectionOutlineDraw {
     const MeshResource* mesh = nullptr; //< Renderer所有。Frameの記録中だけ借用
     const ConstantBuffer* constants = nullptr; //< 通常描画と同一のWorld/姿勢/Camera
     SubmeshRange submesh;
+    const GraphicsPipeline* graphMask = nullptr; //< Graphと同じAlpha Clipを実行するPSO
 };
 /*-----------------------------------------------------------------------------------------
  * SelectionOutline

@@ -51,6 +51,8 @@ ContentBrowserPanel::ContentBrowserPanel(AssetCatalog &assets, std::function<voi
                 const auto value = nlohmann::json::parse(preferences->second);
                 recursive_ = value.value("recursive", false);
                 showEngine_ = value.value("engine", false);
+                showEditor_ = value.value("editor", false);
+                showProject_ = value.value("project", true);
                 showPlugins_ = value.value("plugins", true);
             } catch (const std::exception &) {
             }
@@ -77,7 +79,8 @@ std::string_view ContentBrowserPanel::TitleKey() const noexcept {
 void ContentBrowserPanel::Persist() {
     if (settings_) {
         settings_->user.contentBrowser[settingsKey_ + ".extras"] =
-            nlohmann::json{{"recursive", recursive_}, {"engine", showEngine_}, {"plugins", showPlugins_}}.dump();
+            nlohmann::json{{"recursive", recursive_}, {"engine", showEngine_}, {"editor", showEditor_},
+                           {"project", showProject_}, {"plugins", showPlugins_}}.dump();
     }
 
     if (!state_.Save(settings_, settingsKey_)) {
@@ -234,6 +237,9 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
                 }
                 if (entry.missing || services_->documents.Dirty(entry.path)) {
                     UI::DrawEditorIcon(entry.missing ? "missing" : "dirty", {start.x + side - 10, start.y}, 10);
+                }
+                if (ownerRoot && services_->roots[*ownerRoot].readOnly) {
+                    UI::DrawEditorIcon("lock", {start.x + side - 10, start.y + side - 10}, 10);
                 }
                 if (entry.directory) {
                     FolderDrop(context, entry.path);

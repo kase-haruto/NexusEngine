@@ -111,6 +111,7 @@ namespace NexusEngine {
 		/** GPU idle後にプレビュー資源を解放する。モデル差し替え時の旧Asset保持を防ぐ。 */
 		[[nodiscard]] Result<void> ReleaseCameraPreviewRenderer();
 		void SetCameraPreviewActive(bool active) noexcept;
+        void SetCameraPreviewExposure(std::optional<float> exposure) noexcept;
 		[[nodiscard]] ViewportImage GetCameraPreviewImage() const noexcept;
 
 	private:

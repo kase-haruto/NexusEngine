@@ -26,6 +26,7 @@ namespace NexusEngine {
 		 */
 		[[nodiscard]] Result<void> Initialize(const ShaderCompileDesc& desc, ShaderStage stage);
 		/** \brief PSO生成用DXILを非所有viewとして取得する */
+        [[nodiscard]] Result<void> InitializeBytecode(std::vector<uint8_t> bytes, ShaderStage stage);
 		[[nodiscard]] std::span<const uint8_t> GetBytecode() const noexcept;
 		/** \brief Pipeline Layout生成用Metadataを取得する */
 		[[nodiscard]] const ShaderMetadata& GetMetadata() const noexcept;

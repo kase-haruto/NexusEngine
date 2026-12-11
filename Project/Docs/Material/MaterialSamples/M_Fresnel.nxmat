@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "template": "Unlit",
+  "parameters": {
+    "baseColor": [
+      0.04,
+      0.05,
+      0.09,
+      1
+    ]
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": 1,
+        "type": "CustomHlsl",
+        "expression": "float4(float3(0.16, 0.65, 1.0) * pow(1.0 - saturate(dot(normal, view)), 4.0), 1)",
+        "fallback": [
+          0,
+          0.02,
+          0.05,
+          1
+        ]
+      }
+    ],
+    "outputs": {
+      "emissive": 1
+    }
+  }
+}

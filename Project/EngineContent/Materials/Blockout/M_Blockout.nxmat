@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "template": "Blockout",
+  "parameters": {
+    "baseColorTexture": "engine://asset://b720fb84-f387-8f61-a4ec-e8718c01fe4c",
+    "worldTileSize": 1,
+    "projectionSharpness": 4,
+    "metallic": 0,
+    "roughness": 0.9
+  }
+}

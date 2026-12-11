@@ -56,7 +56,15 @@ namespace NexusEngine {
 		uint64_t instanceId = 0; //< 上位識別方式を公開しない描画Instance識別値
         DeformationData deformation; //< Forwardと同じpose/morph snapshot
         const MeshAssetData* deformationSource = nullptr; //< 記録中だけ参照する元頂点とモーフ差分
+        uint32_t materialSlot = UINT32_MAX; //< 変更対象の統合Slot。その他は不透明として描く
+        uint32_t alphaTexture = 0, alphaSampler = 0;
+        float alphaCutoff = -1, alphaFactor = 1;
+        bool alphaBlend = false;
+        std::array<float, 4> uvTransform {1, 1, 0, 0};
+        std::array<float, 4> projection {};
         std::span<const float> morphWeights; //< Forwardと同じノードのウェイト
+        const class GraphicsPipeline* graphPipeline = nullptr;
+        const struct PrimitiveDrawData* graphConstants = nullptr;
 	};
 
 	struct ShadowStatistics {

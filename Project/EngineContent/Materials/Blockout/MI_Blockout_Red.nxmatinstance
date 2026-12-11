@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "parent": "engine://asset://8f01036e-c0d8-4c7a-8e5d-b4450093ed0b",
+  "parameters": {
+    "baseColorTexture": "engine://asset://694c700e-f901-8ba2-aaa9-9db56ce009bb"
+  }
+}

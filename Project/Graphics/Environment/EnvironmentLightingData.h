@@ -6,7 +6,7 @@
 namespace NexusEngine {
     /** HLSLのデバッグモードと同順序。 */
     enum class LightingDebugMode : uint32_t {
-        Final, Direct, Indirect, DiffuseIBL, SpecularIBL, BaseColor, Metallic, Roughness, Normal, AO, Emissive, DiffuseGI
+        Final, Direct, Indirect, DiffuseIBL, SpecularIBL, BaseColor, Metallic, Roughness, Normal, AO, Emissive, DiffuseGI, UVChecker
     };
     /*-----------------------------------------------------------------------------------------
      * EnvironmentLightingData

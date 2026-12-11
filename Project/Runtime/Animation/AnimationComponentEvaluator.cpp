@@ -80,6 +80,9 @@ void EvaluateAnimationComponents(Scene& scene, float deltaTime, AnimationClipAss
             std::tuple{b ? 0 : 1, b ? b->value.high : uint64_t{0}, b ? b->value.low : uint64_t{0}, second.GetId().index};
     });
     const auto keyframe = [&](Entity entity, KeyframeAnimationComponent& component) {
+        if (component.explicitlyStopped && !component.timelineDriven) {
+            return;
+        }
         if(component.runtimeDriven) {
             const auto applied = properties.Apply(entity, component.samples, resolve, true);
             if(!applied) {

@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -28,12 +29,25 @@ namespace NexusEngine {
 		std::array<float, 4> emissiveOcclusion {0, 0, 0, 1};
 		ShaderResourceRef emissiveTexture, emissiveSampler, occlusionTexture, occlusionSampler;
 	};
+    struct MaterialGraphProgram;
+    struct OpticalGraphInputs {
+        const MaterialGraphProgram* program = nullptr;
+        std::array<float, 4> baseColor{}, pbr{}, emissive{}, camera{};
+        std::array<uint32_t, 4> parameters{};
+    };
 	struct OpticalDrawItem {
 		ShadowDrawItem geometry;
 		std::array<float, 4> tint {1, 1, 1, 1};
         MaterialOverride material;
         uint32_t materialBegin = 0;
         std::array<float, 4> uvTransform {1, 1, 0, 0};
+        MaterialOverride assetSurface;
+        std::array<float, 4> assetProjection {};
+        std::array<float, 4> textureProjection {}; //< x: ワールド単位のタイル寸法 (0 = Mesh UV)、y: ブレンド強度
+        const std::map<uint32_t, DynamicMaterialValues>* slotMaterialOverrides = nullptr;
+        std::optional<DynamicMaterialValues> dynamicMaterial;
+        OpticalGraphInputs graph;
+        bool assetUnlit = false;
 	};
 	struct OpticalSettings {
 		bool enabled = true;

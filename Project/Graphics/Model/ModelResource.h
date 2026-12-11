@@ -38,6 +38,7 @@ namespace NexusEngine {
 		float normalScale = 1.0f;
 		std::array<float, 3> emissiveFactor {};
 		float occlusionStrength = 1;
+        uint8_t textureChannels = 6;
 	};
 
 	/*-----------------------------------------------------------------------------------------

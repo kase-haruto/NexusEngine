@@ -7,6 +7,11 @@
 #include "Editor/Services/LocalizationService.h"
 #include "Platform/FileSystem/AtomicFile.h"
 #include "Platform/FileSystem/AssetIdentity.h"
+#include "Graphics/Material/MaterialAsset.h"
+#include "Graphics/Model/ModelAssetLibrary.h"
+#include "Graphics/Shader/ShaderCompiler.h"
+#include "Graphics/Renderer/RenderScene.h"
+#include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
 #include <cassert>
 #include <fstream>
 #include <thread>
@@ -41,6 +46,211 @@ void RunContentBrowserExtendedTests() {
     const auto assets = root / "Assets", external = root / "External";
     std::filesystem::create_directories(assets);
     std::filesystem::create_directories(external);
+    {
+        const auto engine = root / "EngineContent";
+        const auto texture = engine / "Textures/Develop/Test.png";
+        Put(texture, "test texture");
+        const auto id = EnsureAssetIdentity(engine, texture);
+        assert(id);
+        AssetCatalog readOnly(engine, true);
+        const auto existing = readOnly.StableReference(texture);
+        assert(existing && *existing == *id);
+        assert(!readOnly.Rename(texture, texture.parent_path() / "Other.png"));
+        assert(ResolveRuntimeAssetReference(assets, engine, "engine://" + *id) == texture);
+        assert(ResolveRuntimeAssetReference(assets, engine, *id) == texture);
+        assert(ResolveRuntimeAssetReference(assets, engine, "Textures/Develop/Test.png") == texture);
+        assert(!ResolveRuntimeAssetReference(assets, engine, "editor://Textures/Develop/Test.png"));
+        assert(!ResolveRuntimeAssetReference(assets, engine, "engine://../External/Test.png"));
+        Put(assets / "Textures/Develop/Test.png", "project texture");
+        assert(ResolveRuntimeAssetReference(assets, engine, "project://Textures/Develop/Test.png") ==
+               assets / "Textures/Develop/Test.png");
+
+        // 保存と継承はContent Browserの実際のroot/ID発行経路を通す。
+        AssetCatalog projectCatalog(assets);
+        ContentBrowserServices service;
+        service.AddRoot("Content", "Project Content", "content", projectCatalog);
+        service.AddOwnedRoot("Engine", "Engine Content", "content", engine, true, false, true, false);
+        const auto base = service.CreateMaterial(assets, "Base", "Blockout");
+        assert(base);
+        const auto baseRef = service.Reference(*base);
+        assert(baseRef && IsAssetIdentity(baseRef->reference));
+        const auto instance = service.CreateMaterial(assets, "Variant", {}, baseRef->reference);
+        assert(instance);
+        const auto variantRef = service.Reference(*instance);
+        assert(variantRef);
+        const auto inherited = LoadMaterialAsset(assets, engine, variantRef->reference);
+        assert(inherited && inherited->worldTileSize == 1 && inherited->surface.metallic == 0);
+        const auto original = ContentMetadataProvider::Text(*instance);
+        assert(original);
+        const auto changes = "{\"version\":1,\"parent\":\"" + baseRef->reference +
+            "\",\"parameters\":{\"roughness\":0.25,\"worldTileSize\":2}}";
+        assert(SaveMaterialAsset(assets, engine, *instance, changes, &*original));
+        const auto variant = LoadMaterialAsset(assets, engine, variantRef->reference);
+        assert(variant && variant->surface.roughness == .25f && variant->worldTileSize == 2);
+        const auto cycle = "{\"version\":1,\"parent\":\"" + variantRef->reference + "\"}";
+        assert(!SaveMaterialAsset(assets, engine, *instance, cycle, &changes));
+        assert(!SaveMaterialAsset(assets, engine, *instance, changes, &*original));
+        assert(!SaveMaterialAsset(assets, engine, engine / "ReadOnly.nxmat", changes));
+        assert(LoadMaterialAsset(assets, engine, variantRef->reference)->worldTileSize == 2);
+
+        const auto png = std::filesystem::absolute("Project/EngineContent/Textures/Develop/Red/texture_01.png");
+        std::filesystem::copy_file(png, assets / "Pbr.png");
+        Put(assets / "Shared.nxpbrset", R"({"version":1,"parameters":{"occlusionTexture":"Pbr.png","metallicChannel":1}})");
+        const std::string sceneDraft = R"({"version":1,"template":"Blockout","parameters":{"metallic":0.4,"projectionMode":"ObjectAligned","metallicChannel":3,"normalTexture":"Pbr.png","metallicRoughnessTexture":"Pbr.png","textureSet":"Shared.nxpbrset"}})";
+        service.ApplyMaterialDraft(*base, sceneDraft);
+        assert(service.appliedMaterialDrafts);
+        const auto applied = LoadMaterialAsset(assets, engine, variantRef->reference, service.appliedMaterialDrafts.get());
+        assert(applied && applied->surface.metallic == .4f && applied->surface.roughness == .25f && applied->objectAligned);
+        assert(LoadMaterialAsset(assets, engine, variantRef->reference)->surface.metallic == 0.f);
+        auto library = ModelAssetLibrary(std::make_shared<ModelAssetData>(), assets, {}, engine);
+        library.SetMaterialDrafts(service.appliedMaterialDrafts);
+        PrimitiveRenderItem renderItem{};
+        renderItem.shape = PrimitiveShape::Cube;
+        renderItem.materialAsset = variantRef->reference;
+        const auto prepared = library.Resolve(ModelAssetLibrary::Request::FromItem(renderItem));
+        assert(prepared && library.ApplyMaterial(renderItem) && library.FindRange(renderItem));
+        const auto& slot = library.Snapshot().materials[prepared->materialBegin];
+        assert(slot.textureChannels == 7 && renderItem.assetProjection[2] == 1.f);
+        assert(!slot.normalImageData.empty() && !slot.metallicRoughnessImageData.empty() && !slot.occlusionImageData.empty());
+        service.ApplyMaterialDraft(*base, std::nullopt);
+        assert(!service.appliedMaterialDrafts);
+
+        PrimitiveRenderComponent first, second;
+        first.materialAsset = second.materialAsset = variantRef->reference;
+        const auto token = first.CreateDynamicMaterial();
+        DynamicMaterialValues values;
+        values.emissive = std::array{1.f, 2.f, 3.f};
+        assert(first.SetDynamicMaterial(token, values) && first.GetDynamicMaterial()->emissive == values.emissive);
+        assert(!second.GetDynamicMaterial() && first.material.emissive[0] == 0.f);
+        values.roughness = 2.f;
+        assert(!first.SetDynamicMaterial(token, values));
+        const auto replacement = first.CreateDynamicMaterial();
+        assert(token != replacement && !first.GetDynamicMaterial(token));
+        assert(first.ReleaseDynamicMaterial(replacement) && !first.GetDynamicMaterial());
+
+        const auto graphFile = assets / "Graph.nxmat";
+        const std::string graph = R"({"version":1,"template":"Unlit","parameters":{"alphaMode":"Mask","alphaCutoff":0.3},"graph":{"nodes":[{"id":1,"type":"Color","value":[1,0.5,0,1]},{"id":2,"type":"Scalar","value":0.5},{"id":3,"type":"Multiply","a":1,"b":2}],"outputs":{"baseColor":3,"roughness":2}}})";
+        assert(SaveMaterialAsset(assets, engine, graphFile, graph));
+        const auto graphAsset = LoadMaterialAsset(assets, engine, "Graph.nxmat");
+        assert(graphAsset && graphAsset->unlit && graphAsset->alphaCutoff == .3f && !graphAsset->alphaBlend);
+        assert(graphAsset->surface.baseColor[1] == .25f && graphAsset->surface.roughness == .5f);
+        const std::string parameterGraph = R"({"version":1,"template":"StandardPBR","parameters":{"roughness":0.3},"graph":{"nodes":[{"id":1,"type":"Parameter","property":"roughness"},{"id":2,"type":"Parameter","property":"roughness"},{"id":3,"type":"Add","a":1,"b":2}],"outputs":{"roughness":3,"metallic":1}}})";
+        const auto evaluated = EvaluateMaterialDraft(assets, engine, "Graph.nxmat", parameterGraph);
+        assert(evaluated && evaluated->surface.roughness == .6f && evaluated->surface.metallic == .3f);
+        const auto source = GenerateMaterialGraphHlsl(parameterGraph);
+        assert(source && source->find("node_1 + node_2") != std::string::npos);
+        const auto dxil = ShaderCompiler{}.Compile({.sourcePath = L"MaterialGraph.hlsl", .targetProfile = L"lib_6_6",
+            .sourceText = *source});
+        assert(dxil && !dxil->empty());
+        const std::string attributes = R"({"version":1,"template":"StandardPBR","graph":{"functions":{"Half":{"nodes":[{"id":1,"type":"Scalar","value":0.5}],"result":1}},"nodes":[{"id":1,"type":"Function","function":"Half"},{"id":2,"type":"Scalar","value":0},{"id":3,"type":"MakeAttributes","fields":{"roughness":1}},{"id":4,"type":"MakeAttributes","fields":{"roughness":2}},{"id":5,"type":"BlendAttributes","a":3,"b":4,"weight":1}],"outputs":{"attributes":5}}})";
+        const auto layered = EvaluateMaterialDraft(assets, engine, "Graph.nxmat", attributes);
+        assert(layered && layered->surface.roughness == .25f);
+        const auto generated = GenerateMaterialGraphHlsl(attributes);
+        assert(generated && generated->find("lerp(") != std::string::npos);
+        assert(ShaderCompiler{}.Compile({.sourcePath = L"MaterialGraph.hlsl", .targetProfile = L"lib_6_6",
+            .sourceText = *generated}).has_value());
+        const std::string brokenAttributes = R"({"version":1,"template":"StandardPBR","graph":{"nodes":[{"id":1,"type":"Scalar","value":0.25},{"id":2,"type":"MakeAttributes","fields":{"roughness":1}},{"id":3,"type":"BreakAttributes","property":"roughness","a":2}],"outputs":{"roughness":3}}})";
+        const auto extracted = EvaluateMaterialDraft(assets, engine, "Graph.nxmat", brokenAttributes);
+        assert(extracted && extracted->surface.roughness == .25f);
+        const auto extractedSource = GenerateMaterialGraphHlsl(brokenAttributes);
+        assert(extractedSource && ShaderCompiler{}.Compile({.sourcePath = L"MaterialGraph.hlsl",
+            .targetProfile = L"lib_6_6", .sourceText = *extractedSource}).has_value());
+        const std::string surfaceAttributes = R"({"version":1,"template":"StandardPBR","graph":{"nodes":[{"id":1,"type":"Scalar","value":0.5},{"id":2,"type":"WorldNormal"},{"id":3,"type":"MakeAttributes","fields":{"normal":2,"ambientOcclusion":1,"opacity":1}},{"id":4,"type":"MakeAttributes","fields":{}},{"id":5,"type":"BlendAttributes","a":3,"b":4,"weight":1},{"id":6,"type":"BreakAttributes","property":"ambientOcclusion","a":5}],"outputs":{"attributes":5,"roughness":6}}})";
+        const auto blended = EvaluateMaterialDraft(assets, engine, "Graph.nxmat", surfaceAttributes);
+        assert(blended && blended->graphProgram->outputMask == (4 | 16 | 32 | 64) &&
+            blended->surface.roughness == .75f && blended->surface.baseColor[3] == 1.f);
+        const auto blendedSource = GenerateMaterialGraphHlsl(surfaceAttributes);
+        assert(blendedSource && blendedSource->find("rsqrt") != std::string::npos && ShaderCompiler{}.Compile(
+            {.sourcePath = L"MaterialGraph.hlsl", .targetProfile = L"lib_6_6", .sourceText = *blendedSource}).has_value());
+        const std::string exposed = R"({"version":1,"template":"StandardPBR","graph":{"parameters":{"finish":{"default":0.65}},"nodes":[{"id":1,"type":"PublicParameter","parameter":"finish"}],"outputs":{"roughness":1}}})";
+        assert(SaveMaterialAsset(assets, engine, assets / "Exposed.nxmat", exposed));
+        const std::string instanceValues = R"({"version":1,"parent":"Exposed.nxmat","parameters":{"graphValues":{"finish":0.3}}})";
+        assert(SaveMaterialAsset(assets, engine, assets / "ExposedChild.nxmatinstance", instanceValues));
+        const auto inheritedValue = LoadMaterialAsset(assets, engine, "ExposedChild.nxmatinstance");
+        assert(inheritedValue && inheritedValue->surface.roughness == .3f);
+        const std::string controlled = R"({"version":1,"template":"StandardPBR","parameters":{"graphValues":{"wear":0.7}},"graph":{"parameters":{"wear":{"type":"Float","default":0.6,"referenceName":"WearFactor","group":"Surface","order":2,"min":0,"max":0.5,"exposeToInstance":false,"exposeToParameters":false}},"nodes":[{"id":1,"type":"PublicParameter","parameter":"wear"}],"outputs":{"roughness":1}}})";
+        assert(SaveMaterialAsset(assets, engine, assets / "Controlled.nxmat", controlled));
+        const auto metadata = EvaluateMaterialDraft(assets, engine, "ControlledChild.nxmatinstance",
+            R"({"version":1,"parent":"Controlled.nxmat","parameters":{"graphValues":{"wear":0.2}}})");
+        assert(metadata && metadata->surface.roughness == .7f && metadata->publicValues.front().referenceName == "WearFactor" &&
+            !metadata->publicValues.front().exposeToParameters && !metadata->publicValues.front().exposeToInstance);
+        const auto duplicateName = R"({"version":1,"template":"StandardPBR","graph":{"parameters":{"first":{"default":0.1,"referenceName":"Common"},"second":{"default":0.2,"referenceName":"Common"}},"nodes":[],"outputs":{}}})";
+        assert(!EvaluateMaterialDraft(assets, engine, "Graph.nxmat", duplicateName));
+        const auto obsoleteOverride = EvaluateMaterialDraft(assets, engine, "ObsoleteChild.nxmatinstance",
+            R"({"version":1,"parent":"Exposed.nxmat","parameters":{"graphValues":{"finish":[1,1,1,1]}}})");
+        assert(obsoleteOverride && obsoleteOverride->surface.roughness == .65f);
+        const auto exposedParent = LoadMaterialAsset(assets, engine, "Exposed.nxmat");
+        assert(exposedParent && exposedParent->graphProgram->pixelSource == inheritedValue->graphProgram->pixelSource);
+        assert(inheritedValue->graphProgram->parameters.front()[0] == .3f);
+        const std::string staticVariant = R"({"version":1,"template":"StandardPBR","graph":{"parameters":{"alternate":{"default":false}},"nodes":[{"id":1,"type":"Scalar","value":0.25},{"id":2,"type":"Scalar","value":0.75},{"id":3,"type":"StaticSwitch","parameter":"alternate","a":1,"b":2}],"outputs":{"roughness":3}}})";
+        assert(SaveMaterialAsset(assets, engine, assets / "Variant.nxmat", staticVariant));
+        assert(SaveMaterialAsset(assets, engine, assets / "VariantChild.nxmatinstance",
+            R"({"version":1,"parent":"Variant.nxmat","parameters":{"graphValues":{"alternate":true}}})"));
+        const auto variantParent = LoadMaterialAsset(assets, engine, "Variant.nxmat");
+        const auto variantChild = LoadMaterialAsset(assets, engine, "VariantChild.nxmatinstance");
+        assert(variantParent && variantChild && variantParent->surface.roughness == .75f && variantChild->surface.roughness == .25f);
+        assert(variantParent->graphProgram->pixelSource != variantChild->graphProgram->pixelSource);
+        const std::string functionInput = R"({"version":1,"template":"StandardPBR","graph":{"functions":{"Product":{"nodes":[{"id":1,"type":"FunctionInput","index":0},{"id":2,"type":"FunctionInput","index":1},{"id":3,"type":"Multiply","a":1,"b":2}],"result":3}},"nodes":[{"id":1,"type":"Scalar","value":0.5},{"id":2,"type":"Scalar","value":0.4},{"id":3,"type":"Function","function":"Product","a":1,"b":2}],"outputs":{"roughness":3}}})";
+        const auto functionValue = EvaluateMaterialDraft(assets, engine, "Graph.nxmat", functionInput);
+        assert(functionValue && functionValue->surface.roughness == .2f);
+        const auto functionSource = GenerateMaterialGraphHlsl(functionInput);
+        assert(functionSource && functionSource->find("node_3_1 = node_1") != std::string::npos);
+        assert(ShaderCompiler{}.Compile({.sourcePath = L"MaterialGraph.hlsl", .targetProfile = L"lib_6_6",
+            .sourceText = *functionSource}).has_value());
+        std::ofstream(assets / "Multi.nxmatfunc") <<
+            R"({"version":1,"inputs":{"value":{"type":"Float","default":0.4}},"nodes":[{"id":1,"type":"FunctionInput","name":"value"},{"id":2,"type":"Multiply","a":1,"b":1}],"outputs":{"asIs":{"type":"Float","node":1},"squared":{"type":"Float","node":2}}})";
+        const std::string referenced = R"({"version":1,"template":"StandardPBR","graph":{"nodes":[{"id":1,"type":"Function","function":"Multi.nxmatfunc","output":"asIs"},{"id":2,"type":"Scalar","value":0.5},{"id":3,"type":"Function","function":"Multi.nxmatfunc","arguments":{"value":2},"output":"squared"}],"outputs":{"metallic":1,"roughness":3}}})";
+        const auto referencedValue = EvaluateMaterialDraft(assets, engine, "Graph.nxmat", referenced);
+        assert(referencedValue && referencedValue->surface.metallic == .4f && referencedValue->surface.roughness == .25f);
+        assert(referencedValue->graphProgram->externalSources.size() == 1);
+        const std::string custom = R"({"version":1,"template":"Unlit","graph":{"nodes":[{"id":1,"type":"Color","value":[0.1,0.2,0.3,1.0]},{"id":2,"type":"CustomHlsl","a":1,"source":"CustomMaterial.hlsl","aName":"color","aType":"float3","outputType":"float3","functionName":"ScaleColor","stage":"Pixel","fallback":[0.1,0.2,0.3,1.0]}],"outputs":{"emissive":2}}})";
+        std::ofstream(assets / "CustomMaterial.hlsl") << "return color * 2.0;";
+        const auto customAsset = EvaluateMaterialDraft(assets, engine, "Graph.nxmat", custom);
+        assert(customAsset && customAsset->graphProgram->pixelSource.find("node_2_ScaleColor") != std::string::npos);
+        const auto customSource = GenerateMaterialGraphHlsl(custom, assets, engine);
+        assert(customSource && ShaderCompiler{}.Compile({.sourcePath = L"MaterialGraph.hlsl",
+            .targetProfile = L"lib_6_6", .sourceText = *customSource}));
+        std::ofstream(assets / "CustomMaterial.hlsl", std::ios::trunc) << "return color * 3.0;";
+        const auto changedSource = GenerateMaterialGraphHlsl(custom, assets, engine);
+        assert(changedSource && *changedSource != *customSource);
+        const std::string sampleGraph = R"({"version":1,"template":"StandardPBR","graph":{"nodes":[{"id":1,"type":"TextureObject","map":"MetallicRoughness"},{"id":2,"type":"TextureCoordinate"},{"id":3,"type":"TextureSample","a":1,"b":2},{"id":4,"type":"OneMinus","a":3},{"id":5,"type":"WorldNormal"},{"id":6,"type":"Split","a":4,"components":"x"}],"outputs":{"normal":5,"ambientOcclusion":6}}})";
+        const auto sampleSource = GenerateMaterialGraphHlsl(sampleGraph);
+        assert(sampleSource && ShaderCompiler{}.Compile({.sourcePath = L"MaterialGraph.hlsl",
+            .targetProfile = L"lib_6_6", .sourceText = *sampleSource}));
+        const std::string cycleGraph = R"({"version":1,"template":"Unlit","graph":{"nodes":[{"id":1,"type":"Multiply","a":2},{"id":2,"type":"Add","b":1}],"outputs":{"baseColor":1}}})";
+        assert(!SaveMaterialAsset(assets, engine, graphFile, cycleGraph, &graph));
+        const auto inactiveCycle = R"({"graph":{"nodes":[{"id":1,"type":"Scalar","value":1},{"id":2,"type":"StaticSwitch","condition":true,"a":1,"b":3},{"id":3,"type":"Add","a":2}],"outputs":{"roughness":2}}})";
+        assert(!GenerateMaterialGraphHlsl(inactiveCycle));
+        const auto wrongResource = R"({"graph":{"nodes":[{"id":1,"type":"Sampler"},{"id":2,"type":"TextureSample","a":1}],"outputs":{"baseColor":2}}})";
+        assert(!GenerateMaterialGraphHlsl(wrongResource));
+        const auto mismatchedVectors = R"({"graph":{"nodes":[{"id":1,"type":"TextureCoordinate"},{"id":2,"type":"WorldNormal"},{"id":3,"type":"Add","a":1,"b":2}],"outputs":{"baseColor":3}}})";
+        assert(!GenerateMaterialGraphHlsl(mismatchedVectors));
+        const auto inferredFunction = R"({"graph":{"functions":{"Pass":{"nodes":[{"id":1,"type":"FunctionInput","index":0}],"result":1}},"nodes":[{"id":1,"type":"TextureCoordinate"},{"id":2,"type":"Function","function":"Pass","a":1}],"outputs":{"uvOffset":2}}})";
+        assert(GenerateMaterialGraphHlsl(inferredFunction));
+        auto wrongFunctionOutput = std::string(inferredFunction);
+        wrongFunctionOutput.replace(wrongFunctionOutput.find("uvOffset"), 8, "roughness");
+        assert(!GenerateMaterialGraphHlsl(wrongFunctionOutput));
+        const auto invalidFunctionBody = R"({"graph":{"functions":{"Mixed":{"nodes":[{"id":1,"type":"FunctionInput","index":0},{"id":2,"type":"WorldNormal"},{"id":3,"type":"Add","a":1,"b":2}],"result":3}},"nodes":[{"id":1,"type":"TextureCoordinate"},{"id":2,"type":"Function","function":"Mixed","a":1}],"outputs":{}}})";
+        assert(!GenerateMaterialGraphHlsl(invalidFunctionBody));
+        const auto typedConstants = R"({"graph":{"nodes":[{"id":1,"type":"Float2","value":[0.25,-0.5]},{"id":2,"type":"Float2","value":[0,0]},{"id":3,"type":"Boolean","value":true},{"id":4,"type":"Branch","a":1,"b":2,"weight":3}],"outputs":{"uvOffset":4}}})";
+        assert(GenerateMaterialGraphHlsl(typedConstants));
+        auto invalidBoolean = std::string(typedConstants);
+        invalidBoolean.replace(invalidBoolean.find("\"uvOffset\":4"), 12, "\"roughness\":3");
+        assert(!GenerateMaterialGraphHlsl(invalidBoolean));
+        const auto resourceFunction = R"({"graph":{"functions":{"Sample":{"inputs":{"tex":{"type":"Texture2D"}},"outputs":{"color":{"type":"Float4","node":2}},"nodes":[{"id":1,"type":"FunctionInput","name":"tex"},{"id":2,"type":"TextureSample","a":1}]}},"nodes":[{"id":1,"type":"TextureObject","map":"Normal"},{"id":2,"type":"Function","function":"Sample","arguments":{"tex":1}}],"outputs":{"baseColor":2}}})";
+        const auto resourceSource = GenerateMaterialGraphHlsl(resourceFunction);
+        assert(resourceSource && resourceSource->find("graphTextures[1]") != std::string::npos);
+        const auto routedResource = R"({"graph":{"functions":{"Route":{"inputs":{"tex":{"type":"Texture2D"}},"outputs":{"tex":{"type":"Texture2D","node":1}},"nodes":[{"id":1,"type":"FunctionInput","name":"tex"}]}},"nodes":[{"id":1,"type":"TextureObject","map":"Emissive"},{"id":2,"type":"Function","function":"Route","arguments":{"tex":1}},{"id":3,"type":"TextureSample","a":2}],"outputs":{"baseColor":3}}})";
+        const auto routedSource = GenerateMaterialGraphHlsl(routedResource);
+        assert(routedSource && routedSource->find("graphTextures[3]") != std::string::npos);
+        const auto publicResources = R"({"graph":{"parameters":{"map":{"type":"Texture2D","default":""},"sampling":{"type":"Sampler","default":"LinearRepeat"}},"nodes":[{"id":1,"type":"TextureObject","parameter":"map"},{"id":2,"type":"Sampler","parameter":"sampling"},{"id":3,"type":"TextureSample","a":1,"weight":2}],"outputs":{"baseColor":3}}})";
+        const auto resourcePixel = GenerateMaterialGraphPixelHlsl(publicResources);
+        assert(resourcePixel && resourcePixel->find("Load(graphDataOffset + 0)") != std::string::npos &&
+            resourcePixel->find("Load(graphDataOffset + 16)") != std::string::npos);
+        const auto stageSpecific = R"({"graph":{"nodes":[{"id":1,"type":"CustomHlsl","body":"return ddx(uv.x);","rayBody":"return uv.x;","outputType":"float","fallback":0}],"outputs":{"roughness":1}}})";
+        const auto stageSource = GenerateMaterialGraphPixelHlsl(stageSpecific);
+        assert(stageSource && stageSource->find("#ifdef NEXUS_GRAPH_RAY\nreturn uv.x;") != std::string::npos);
+    }
     {
         DirectoryChangeWatcher watcher;
         assert(watcher.Start(assets));

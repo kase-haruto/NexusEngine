@@ -1,6 +1,6 @@
 #ifndef NEXUS_SHADOW_CONSTANTS
 #define NEXUS_SHADOW_CONSTANTS
-// Matches ShadowGpuConstants (288 bytes). All matrices use Engine row-vector convention.
+// Matches ShadowGpuConstants (336 bytes). All matrices use Engine row-vector convention.
 #include "../Common/Deformation.hlsli"
 cbuffer ShadowConstants : register(b0)
 {
@@ -12,6 +12,18 @@ cbuffer ShadowConstants : register(b0)
     uint4 shadowIndices;
     uint4 shadowDimensions;
     DeformationData deformation;
+    float4 materialUV;
+    float4 materialProjection;
+    uint alphaTexture, alphaSampler;
+    float alphaCutoff, alphaFactor;
+};
+
+struct DepthVertex {
+    float4 position : SV_POSITION;
+    float3 normal : NORMAL;
+    float2 uv : TEXCOORD;
+    float alpha : COLOR;
+    float3 worldPosition : TEXCOORD3;
 };
 
 float3 ReconstructShadowSurface(uint2 pixel, float depth)

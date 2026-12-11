@@ -37,6 +37,7 @@ namespace NexusEngine {
 		std::vector<VertexAttribute> vertexLayout; //< Vertex Shader inputと一致するCPU Vertex layout
 		DepthStencilFormat depthStencilFormat = DepthStencilFormat::None; //< PSOが接続するDepth Target format
 		DepthStencilStateDesc depthStencil; //< Depth TestとDepth Writeの動作
+        bool depthOnly = false; //< Alpha Clip対応の深度パスはRTVを接続しない。
 	};
 
 	/*-----------------------------------------------------------------------------------------

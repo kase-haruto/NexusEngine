@@ -184,7 +184,9 @@ void ContentBrowserPanel::DrawToolbar(const EditorContext &context) {
             state_.sort = static_cast<ContentSort>(sort);
             changed = true;
         }
+        changed |= ImGui::Checkbox(context.text.Text("cb.showProjectContent").c_str(), &showProject_);
         changed |= ImGui::Checkbox(context.text.Text("cb.engineContent").c_str(), &showEngine_);
+        changed |= ImGui::Checkbox(context.text.Text("cb.showEditorContent").c_str(), &showEditor_);
         changed |= ImGui::Checkbox(context.text.Text("cb.pluginContent").c_str(), &showPlugins_);
         changed |= ImGui::Checkbox(context.text.Text("cb.recursive").c_str(), &recursive_);
         bool automatic = catalog.AutomaticRefresh();
@@ -349,7 +351,10 @@ void ContentBrowserPanel::DrawSources(const EditorContext &context) {
         ImGui::PopID();
     };
     for (size_t i = 0; i < roots_.size(); ++i) {
-        if ((roots_[i].engine && !showEngine_) || (roots_[i].plugin && !showPlugins_)) {
+        const auto& root = roots_[i];
+        const bool projectContent = root.id == "Content" || root.id == "Levels";
+        if ((root.engine && !showEngine_) || (root.id == "Editor" && !showEditor_) ||
+            (projectContent && !showProject_) || (root.plugin && !showPlugins_)) {
             continue;
         }
         tree(i, roots_[i].catalog->Root(), 0);

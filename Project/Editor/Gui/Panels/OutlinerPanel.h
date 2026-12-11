@@ -61,7 +61,8 @@ namespace NexusEngine {
 		size_t builds_ = 0; //< 計測・診断用
 		uint64_t typeGeneration_ = 0; //< Metadataの差替えでもアイコンsnapshotを失効する
 		AddComponentWindow componentBrowser_; //< Detailsと共通の追加UI・transactionを使う
-		PersistentId renameTarget_;
+		PersistentId contextMenuTarget_;
+        PersistentId renameTarget_;
 		std::array<char, 4096> renameBuffer_{};
 		size_t renameGeneration_ = 0; //< Level交換後の同じIDへ名前変更を適用しない
 	};

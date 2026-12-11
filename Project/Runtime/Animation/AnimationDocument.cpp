@@ -34,8 +34,13 @@ Result<Json> ReadAnimation(const std::filesystem::path& file) {
 Json TrackJson(const AnimationTrack& track) {
     Json result{{"target", track.target}, {"component", track.component}, {"property", track.property},
         {"interpolation", static_cast<int>(track.interpolation)}, {"keys", Json::array()}};
+    if (track.materialSlot) {
+        result["materialSlot"] = *track.materialSlot;
+        result["materialType"] = track.materialType;
+    }
     for(const auto& key : track.keys) {
-        result["keys"].push_back({{"time", key.time}, {"value", key.value},
+        Json value = key.texture ? Json(*key.texture) : Json(key.value);
+        result["keys"].push_back({{"time", key.time}, {"value", std::move(value)},
             {"in", key.inTangent}, {"out", key.outTangent}});
     }
     return result;
@@ -70,19 +75,34 @@ Result<void> ValidateAnimationDocument(const AnimationClipDocument& document) {
     if(!Positive(document.duration) || document.tracks.size() > 4096 || document.events.size() > 10000) {
         return std::unexpected(InvalidAnimation("invalid duration or too many tracks/events"));
     }
-    std::set<std::tuple<std::string, std::string, std::string>> bindings;
+    std::set<std::tuple<std::string, std::string, std::string, std::optional<std::string>>> bindings;
     for(const auto& track : document.tracks) {
         if(track.component.empty() || track.property.empty() || track.keys.empty() || track.keys.size() > 100000 ||
-            !bindings.emplace(track.target, track.component, track.property).second) {
+            !bindings.emplace(track.target, track.component, track.property, track.materialSlot).second) {
             return std::unexpected(InvalidAnimation("empty or duplicate track"));
         }
         const auto dimensions = track.keys.front().value.size();
+        const bool textureTrack = track.materialSlot && track.materialType == "Texture2D";
+        if (track.materialSlot) {
+            const auto& type = track.materialType;
+            const size_t expected = type == "Texture2D" ? 0 : type == "Boolean" || type == "Float" ? 1 :
+                type == "Float2" ? 2 : type == "Float3" ? 3 : type == "Float4" || type == "Color" ? 4 : 5;
+            if (track.component != "PrimitiveRender" || dimensions != expected || expected > 4 ||
+                ((textureTrack || type == "Boolean") && track.interpolation != AnimationInterpolation::Step)) {
+                return std::unexpected(InvalidAnimation("invalid Material track binding or interpolation"));
+            }
+        }
         const size_t maximumDimensions = track.component == "$node" && track.property == "weights" ? kMaxMorphTargets : 4;
-        if(dimensions < 1 || dimensions > maximumDimensions || static_cast<int>(track.interpolation) < 0 || static_cast<int>(track.interpolation) > 2) {
+        if((!textureTrack && dimensions < 1) || dimensions > maximumDimensions || static_cast<int>(track.interpolation) < 0 || static_cast<int>(track.interpolation) > 2) {
             return std::unexpected(InvalidAnimation("invalid track dimension/interpolation"));
         }
         float previous = -1;
         for(const auto& key : track.keys) {
+            if (key.texture.has_value() != textureTrack || (key.texture && (key.texture->size() > 4096 ||
+                key.texture->find('\0') != std::string::npos)) ||
+                (track.materialType == "Boolean" && (key.value.size() != 1 || (key.value[0] != 0 && key.value[0] != 1)))) {
+                return std::unexpected(InvalidAnimation("key value does not match Material parameter type"));
+            }
             if(!Positive(key.time) || key.time <= previous || key.time > document.duration || key.value.size() != dimensions ||
                 (!key.inTangent.empty() && key.inTangent.size() != dimensions) ||
                 (!key.outTangent.empty() && key.outTangent.size() != dimensions)) {
@@ -184,16 +204,17 @@ Result<AnimationClipDocument> LoadAnimationClipDocument(const std::filesystem::p
     try {
         const auto& json = *read;
         const int version = json.at("version");
-        if(version < 1 || version > 4) {
+        if(version < 1 || version > 5) {
             return std::unexpected(InvalidAnimation("unsupported clip version"));
         }
         AnimationClipDocument document;
         if(version >= 3) {
             const auto kind = json.at("kind").get<std::string>();
-            if(kind != "Keyframe" && kind != "Skeletal") {
+            if(kind != "Keyframe" && kind != "Skeletal" && (version < 5 || kind != "Legacy")) {
                 return std::unexpected(InvalidAnimation("unknown clip kind"));
             }
-            document.kind = kind == "Keyframe" ? AnimationClipKind::Keyframe : AnimationClipKind::Skeletal;
+            document.kind = kind == "Keyframe" ? AnimationClipKind::Keyframe :
+                kind == "Skeletal" ? AnimationClipKind::Skeletal : AnimationClipKind::Legacy;
         }
         document.source = json.value("source", "");
         document.clip = json.value("clip", "");
@@ -210,9 +231,18 @@ Result<AnimationClipDocument> LoadAnimationClipDocument(const std::filesystem::p
             track.component = trackJson.at("component");
             track.property = trackJson.at("property");
             track.interpolation = static_cast<AnimationInterpolation>(trackJson.value("interpolation", 1));
+            if (trackJson.contains("materialSlot")) {
+                track.materialSlot = trackJson.at("materialSlot").get<std::string>();
+                track.materialType = trackJson.at("materialType").get<std::string>();
+            }
             for(const auto& key : trackJson.at("keys")) {
-                track.keys.push_back({key.at("time"), key.at("value").get<std::vector<float>>(),
-                    key.value("in", std::vector<float>{}), key.value("out", std::vector<float>{})});
+                const auto& value = key.at("value");
+                AnimationKey parsed{key.at("time"), value.is_string() ? std::vector<float>{} : value.get<std::vector<float>>(),
+                    key.value("in", std::vector<float>{}), key.value("out", std::vector<float>{})};
+                if (value.is_string()) {
+                    parsed.texture = value.get<std::string>();
+                }
+                track.keys.push_back(std::move(parsed));
             }
             document.tracks.push_back(std::move(track));
         }
@@ -339,6 +369,12 @@ Result<void> SaveAnimationDocument(const std::filesystem::path& file, const Anim
         json["retargetProfile"] = document.retargetProfile;
         json["skeletonSource"] = document.skeletonSource;
     }
+    if (std::ranges::any_of(document.tracks, [](const auto& track) { return track.materialSlot.has_value(); })) {
+        json["version"] = 5;
+        if (!json.contains("kind")) {
+            json["kind"] = "Legacy";
+        }
+    }
     for(const auto& track : document.tracks) {
         json["tracks"].push_back(TrackJson(track));
     }
@@ -394,6 +430,15 @@ Result<void> SaveAnimationDocument(const std::filesystem::path& file, const Time
     }
     return WriteFileAtomically(file, json.dump(2) + "\n");
 }
+const AnimationKey* SampleSteppedAnimationKey(const AnimationTrack& track, float time) {
+    if (track.keys.empty()) {
+        return nullptr;
+    }
+    const auto upper = std::upper_bound(track.keys.begin(), track.keys.end(), time,
+        [](float sample, const AnimationKey& key) { return sample < key.time; });
+    return upper == track.keys.begin() ? &track.keys.front() : &*(upper - 1);
+}
+
 std::vector<float> SampleAnimationTrack(const AnimationTrack& track, float time) {
     if(track.keys.empty()) {
         return {};
@@ -414,7 +459,8 @@ std::vector<float> SampleAnimationTrack(const AnimationTrack& track, float time)
     const float interval = right.time - left.time;
     const float amount = (time - left.time) / interval;
     auto result = left.value;
-    if(track.property == "rotation" && result.size() == 4 && track.interpolation == AnimationInterpolation::Linear) {
+    if(!track.materialSlot && track.property == "rotation" && result.size() == 4 &&
+        track.interpolation == AnimationInterpolation::Linear) {
         float dot = 0;
         for(size_t index = 0; index < 4; ++index) {
             dot += left.value[index]*right.value[index];

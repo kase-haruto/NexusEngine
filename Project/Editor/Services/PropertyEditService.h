@@ -44,6 +44,7 @@ public:
         std::string entityName;
         uint64_t schema;
         bool selected = true;
+        bool capturedDynamicMaterial = false;
     };
     void BindRuntime(Level* level, PropertyEditService& editor, bool writable);
     void ClearRuntimeChanges();

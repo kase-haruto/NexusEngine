@@ -15,5 +15,8 @@ Result<std::filesystem::path> ResolveAssetReference(const std::filesystem::path&
 /** \brief fileとsidecarを一緒に改名しregistryを更新する。既存の宛先は置換しない。 */
 Result<void> RenameAssetWithIdentity(const std::filesystem::path& root, const std::filesystem::path& source,
     const std::filesystem::path& destination);
+/** \brief Runtime参照を登録ルートへ限定する。Editor Contentは解決しない。 */
+Result<std::filesystem::path> ResolveRuntimeAssetReference(const std::filesystem::path& projectRoot,
+    const std::filesystem::path& engineContent, const std::string& reference);
 bool SameAssetReference(const std::filesystem::path& root, const std::string& first, const std::string& second);
 }

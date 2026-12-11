@@ -4,8 +4,29 @@
 #include "Runtime/Reflection/TypeRegistry.h"
 #include "Foundation/Utility/String/ConvertString.h"
 #include "ThirdParty/nlohmann/json.hpp"
+#include "Graphics/Material/MaterialAsset.h"
 
 namespace NexusEngine {
+void ContentBrowserServices::ApplyMaterialDraft(const std::filesystem::path& file, std::optional<std::string> draft) {
+    if (!appliedMaterialDrafts && !draft) {
+        return;
+    }
+    if (appliedMaterialDrafts) {
+        const auto found = appliedMaterialDrafts->find(file);
+        if (draft ? found != appliedMaterialDrafts->end() && found->second == *draft : found == appliedMaterialDrafts->end()) {
+            return;
+        }
+    }
+    auto updated = appliedMaterialDrafts ? std::make_shared<MaterialDrafts>(*appliedMaterialDrafts) :
+        std::make_shared<MaterialDrafts>();
+    if (draft) {
+        updated->insert_or_assign(file, std::move(*draft));
+    } else {
+        updated->erase(file);
+    }
+    appliedMaterialDrafts = updated->empty() ? nullptr : std::move(updated);
+}
+
 std::optional<ContentImportOrigin> ContentBrowserServices::Origin(const ContentReference &reference) const {
     if (!settings) {
         return {};
@@ -63,7 +84,7 @@ void ContentBrowserServices::AddRoot(std::string id, std::string label, std::str
 void ContentBrowserServices::AddOwnedRoot(std::string id, std::string label, std::string icon,
                                           std::filesystem::path path, bool readOnly, bool source, bool engine,
                                           bool plugin) {
-    auto catalog = std::make_shared<AssetCatalog>(std::move(path));
+    auto catalog = std::make_shared<AssetCatalog>(std::move(path), readOnly);
     AddRoot(std::move(id), std::move(label), std::move(icon), *catalog, readOnly, source);
     roots.back().owner = std::move(catalog);
     roots.back().engine = engine;
@@ -98,6 +119,13 @@ Result<ContentReference> ContentBrowserServices::Reference(const std::filesystem
         }
         return ContentReference{value.id, *reference};
     }
+    // 配布済みのIDを優先し、IDのないEditor素材は従来どおりルート内パスで参照する。
+    if (value.readOnly && !error) {
+        const auto id = ReadAssetIdentity(value.catalog->Root(), file);
+        if (!id.empty()) {
+            return ContentReference{value.id, id};
+        }
+    }
     return ContentReference{value.id, AssetCatalog::Utf8(file.lexically_relative(value.catalog->Root()))};
 }
 Result<std::filesystem::path> ContentBrowserServices::Resolve(const ContentReference &reference) const {
@@ -114,7 +142,7 @@ Result<std::filesystem::path> ContentBrowserServices::Resolve(const ContentRefer
 std::vector<ContentGraphRoot> ContentBrowserServices::GraphRoots() const {
     std::vector<ContentGraphRoot> result;
     for (const auto &root : roots) {
-        result.push_back({root.id, root.catalog->Root(), root.engine || root.plugin});
+        result.push_back({root.id, root.catalog->Root(), root.readOnly});
     }
     return result;
 }
@@ -143,6 +171,45 @@ void ContentBrowserServices::UpdateSourceTypes(const TypeRegistry &types, const 
         }
     }
     dependencies.SetSourceTypes(std::move(bindings));
+}
+Result<std::filesystem::path> ContentBrowserServices::CreateMaterial(const std::filesystem::path& folder,
+    std::string_view name, const std::string& materialTemplate, const std::string& parent) {
+    const auto owner = RootFor(folder);
+    if (!owner || roots[*owner].id != "Content" || roots[*owner].readOnly) {
+        return std::unexpected(Error(ErrorCategory::Resource, 297, "Choose a writable Project Content folder."));
+    }
+    auto& catalog = *roots[*owner].catalog;
+    std::filesystem::path engine;
+    for (const auto& root : roots) {
+        if (root.id == "Engine") {
+            engine = root.catalog->Root();
+        }
+    }
+    const auto extension = parent.empty() ? ".nxmat" : ".nxmatinstance";
+    nlohmann::json document{{"version", 1}, {"parameters", nlohmann::json::object()}};
+    if (parent.empty()) {
+        document["template"] = materialTemplate;
+    } else {
+        document["parent"] = parent;
+    }
+    for (size_t index = 1; index < 10000; ++index) {
+        const auto file = folder / (std::string(name) + std::to_string(index) + extension);
+        if (std::filesystem::exists(file)) {
+            continue;
+        }
+        const auto written = SaveMaterialAsset(catalog.Root(), engine, file, document.dump(2) + "\n");
+        if (!written) {
+            return std::unexpected(written.error());
+        }
+        const auto identity = catalog.StableReference(file);
+        if (!identity) {
+            return std::unexpected(identity.error());
+        }
+        catalog.Refresh();
+        revealAsset = file;
+        return file;
+    }
+    return std::unexpected(Error(ErrorCategory::Resource, 297, "Could not allocate a Material asset name."));
 }
 void ContentBrowserServices::Poll() {
     if (observedFileRevision_ != *fileRevision) {

@@ -254,7 +254,7 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
     const float resetWidth = change ? ImGui::GetFrameHeightWithSpacing() : 0.f;
     const bool asset = descriptor.kind == PropertyKind::MeshAsset || descriptor.kind == PropertyKind::TextureAsset || descriptor.kind == PropertyKind::MeshNode ||
         descriptor.kind == PropertyKind::InputActionReference || descriptor.kind == PropertyKind::InputMappingContextReference ||
-        descriptor.kind == PropertyKind::PrefabReference;
+        descriptor.kind == PropertyKind::PrefabReference || descriptor.kind == PropertyKind::MaterialAsset;
     // Stable columns align labels across independently drawn reflected properties.
     // Asset cards keep their full-width layout for previews and drop targets.
     const bool fullWidth = asset || descriptor.kind == PropertyKind::Vector2 || descriptor.kind == PropertyKind::Vector3 ||

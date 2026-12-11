@@ -1,4 +1,4 @@
-﻿# ユーザー実行用。通常ファイルのfixtureをPackageへ渡すだけで、Build / dotnet / DLL / Gameは起動しない。
+# ユーザー実行用。通常ファイルのfixtureをPackageへ渡すだけで、Build / dotnet / DLL / Gameは起動しない。
 $ErrorActionPreference='Stop'
 $source=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $artifacts=Join-Path ([IO.Path]::GetDirectoryName($source)) ('Generated/Phase8Validation/Packaging/'+[guid]::NewGuid().ToString('N'))
@@ -76,6 +76,43 @@ foreach($kind in @('Cpp','CSharp','Hybrid')) {
  Require ((Test-Path -LiteralPath (Join-Path $fixture.output 'Bin/Game.dll')) -eq $fixture.native) 'Native Module presence differs from Project.'
  Require ((Test-Path -LiteralPath (Join-Path $fixture.output 'Bin/Managed/GameScripts.dll')) -eq $fixture.managed) 'Managed Module presence differs from Project.'
 }
+$fixture=New-Fixture 'MaterialClosure' 'Cpp'
+Copy-Item -LiteralPath (Join-Path $source 'EngineContent') -Destination (Join-Path $fixture.engine 'Data') -Recurse
+Copy-Item -LiteralPath (Join-Path $source 'Shaders') -Destination (Join-Path $fixture.engine 'Data') -Recurse -Force
+Put (Join-Path $fixture.engine 'Data/Resources/Editor/Icons/EditorOnly.png') 'editor fixture'
+$projectMaterialId='8a8edf8e-9841-4494-ae69-384478fd9e34'
+Json (Join-Path $fixture.game 'Assets/.nexusassets.json') @{version=1;assets=@{$projectMaterialId='Blockout.nxmatinstance'}}
+Json (Join-Path $fixture.game 'Assets/Blockout.nxmatinstance') @{version=1;parent='engine://Materials/Blockout/MI_Blockout_Red.nxmatinstance';parameters=@{textureSet='Surface.nxpbrset'}}
+Json (Join-Path $fixture.game 'Assets/Surface.nxpbrset') @{version=1;parameters=@{normalTexture='engine://Textures/Develop/Orange/texture_02.png'}}
+Json (Join-Path $fixture.game 'Assets/Surface.nxanim') @{version=5;kind='Keyframe';duration=1;tracks=@(
+ @{component='PrimitiveRender';property='map';materialSlot='';materialType='Texture2D';interpolation=0;keys=@(
+  @{time=0;value='engine://Textures/Develop/Green/texture_01.png'},@{time=1;value=''}
+ )}
+)}
+Put (Join-Path $fixture.game 'Levels/Main.level') ('PRIMITIVE 1 "" "asset://'+$projectMaterialId+'"')
+Package $fixture
+$engineContent=Join-Path $fixture.output 'EngineData/EngineContent'
+Require (Test-Path (Join-Path $engineContent 'Materials/Blockout/M_Blockout.nxmat')) 'Material parent was omitted.'
+$cookedPath='EngineData/Shaders/Shadow/DepthMask.PS.hlsl.main.ps_6_6.dxil'
+$cookedManifest=Get-Content -Raw (Join-Path $fixture.output 'Bin/NexusGame.package.json') | ConvertFrom-Json
+$cooked=$cookedManifest.files | Where-Object path -eq $cookedPath
+Require ($cooked -and $cooked.sha256 -ceq (Digest (Join-Path $fixture.output $cookedPath))) 'Cooked shader missing from verified inventory.'
+Require (Test-Path (Join-Path $engineContent 'Materials/Blockout/MI_Blockout_Red.nxmatinstance')) 'Material Instance was omitted.'
+Require (Test-Path (Join-Path $engineContent 'Textures/Develop/Dark/texture_01.png')) 'Parent texture was omitted.'
+Require (Test-Path (Join-Path $engineContent 'Textures/Develop/Red/texture_01.png')) 'Instance texture was omitted.'
+Require (Test-Path (Join-Path $engineContent 'Textures/Develop/Orange/texture_02.png')) 'PBR texture dependency was omitted.'
+Require (Test-Path (Join-Path $engineContent 'Textures/Develop/Green/texture_01.png')) 'Material animation texture was omitted.'
+Require (-not (Test-Path (Join-Path $engineContent 'Textures/Develop/Purple'))) 'Unused Engine Content was packaged.'
+Require (-not (Test-Path (Join-Path $fixture.output 'EngineData/Resources/Editor'))) 'Editor Content was packaged.'
+$fixture=New-Fixture 'MissingEngineAsset' 'Cpp'
+Put (Join-Path $fixture.game 'Levels/Main.level') 'PRIMITIVE 1 "" "engine://Materials/Missing.nxmat"'
+Reject $fixture 'Engine Content reference was not found'
+$fixture=New-Fixture 'MissingMaterialMap' 'Cpp'
+Json (Join-Path $fixture.game 'Assets/Unreferenced.nxmat') @{version=1;template='StandardPBR';parameters=@{occlusionTexture='Missing.png'}}
+Reject $fixture 'Material dependency was not found'
+$fixture=New-Fixture 'EditorReference' 'Cpp'
+Put (Join-Path $fixture.game 'Levels/Main.level') 'PRIMITIVE 1 "" "editor://Icons/EditorOnly.png"'
+Reject $fixture 'Game content references Editor Content'
 $fixture=New-Fixture 'UnstampedManaged'
 Put (Join-Path $fixture.bin 'Managed/Unstamped.dll') 'not part of the verified Build'
 Reject $fixture 'not covered by the Build stamp'

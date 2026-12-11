@@ -13,6 +13,7 @@
 #include "Graphics/Renderer/PrimitiveRenderer.h"
 #include "Runtime/Rendering/RenderSceneExtractor.h"
 #include <set>
+#include <chrono>
 #include <future>
 #include "Graphics/Resource/WicImageDecoder.h"
 
@@ -135,7 +136,10 @@ namespace NexusEngine {
 		std::future<Result<std::unique_ptr<PreparedAssets>>> previewBuild_; //< カメラ表示の開始時も同期ロードしない
 		size_t buildingPreviewAssetRevision_ = 0;
 		std::vector<ModelAssetLibrary::Request> requestedAssets_;
+        std::shared_ptr<const MaterialDrafts> requestedMaterialDrafts_;
 		size_t assetRequestRevision_ = 0, buildingAssetRevision_ = 0, resolvedAssetRequestRevision_ = 0, failedAssetRequestRevision_ = 0;
+        std::chrono::steady_clock::time_point nextMaterialSourcePoll_;
+        bool reloadMaterialSources_ = false;
 		std::future<Result<DecodedImage>> thumbnailBuild_; //< サムネイルの生成もUIスレッドを使わない
 		std::string thumbnailBuildKey_;
 		std::set<std::string> failedThumbnails_;

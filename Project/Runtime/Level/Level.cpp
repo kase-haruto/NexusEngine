@@ -7,6 +7,7 @@
 // engine
 #include "LevelSerializer.h"
 #include "Runtime/Scene/Components/PersistentIdComponent.h"
+#include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
 #include "Runtime/Scene/TransformUpdateSystem.h"
 #include "Runtime/Scene/AnimationUpdateSystem.h"
 #include "Runtime/Physics/PhysicsUpdateSystem.h"
@@ -83,6 +84,11 @@ namespace NexusEngine {
 	}
 
 	std::unique_ptr<Scene> Level::ExchangeScene(std::unique_ptr<Scene> scene) noexcept {
+        if (scene_) {
+            scene_->ForEach<PrimitiveRenderComponent>([](Entity, auto& renderer) {
+                renderer.animatedMaterialSlots.clear();
+            });
+        }
         animationRuntime_.ResetScene();
 		if(!scene) return {};
 		// Undo/Reloadの候補SceneはIDが同一でも別World。solverの一時参照を交換前に捨てる。
@@ -137,6 +143,7 @@ namespace NexusEngine {
             return configured;
         }
         animationRuntime_.SetRoot(root / "Assets");
+        animationRuntime_.SetMaterialContentRoots(materialContentRoot_, engineMaterialContentRoot_);
         resourceRoot_ = std::move(root);
         return {};
     }
@@ -151,6 +158,20 @@ namespace NexusEngine {
         inputAssetRoot_ = selectedAssets;
         return {};
     }
+    void Level::SetMaterialContentRoots(std::filesystem::path project, std::filesystem::path engine) {
+        materialContentRoot_ = std::move(project);
+        engineMaterialContentRoot_ = std::move(engine);
+        animationRuntime_.SetMaterialContentRoots(materialContentRoot_, engineMaterialContentRoot_);
+    }
+
+    const std::filesystem::path& Level::MaterialContentRoot() const noexcept {
+        return materialContentRoot_;
+    }
+
+    const std::filesystem::path& Level::EngineMaterialContentRoot() const noexcept {
+        return engineMaterialContentRoot_;
+    }
+
     const std::filesystem::path& Level::InputAssetRoot() const noexcept {
         return inputAssetRoot_;
     }

@@ -213,8 +213,36 @@ void ContentBrowserPanel::DrawEntryActions(const EditorContext &context, const A
             error_ = result.error().GetMessageText();
         }
     }
+    const auto extension = entry.path.extension();
+    if ((extension == ".nxmat" || extension == ".nxmatinstance") && entryRoot &&
+        (services_->roots[*entryRoot].engine || services_->roots[*entryRoot].id == "Content") &&
+        UI::IconMenuItem("add", context.text.Text("material.createInstance").c_str(), false,
+                         state_.selection.size() == 1 && !context.session.IsPlaying())) {
+        const auto source = services_->Reference(entry.path);
+        if (source) {
+            const auto parent = (services_->roots[*entryRoot].engine ? "engine://" : "") + source->reference;
+            const auto folder = services_->roots[*entryRoot].engine ? assets_.Root() : entry.path.parent_path();
+            const auto created = services_->CreateMaterial(folder, "MI_", {}, parent);
+            if (!created) {
+                error_ = created.error().GetMessageText();
+            }
+        } else {
+            error_ = source.error().GetMessageText();
+        }
+    }
     if (entryRoot && services_->roots[*entryRoot].readOnly) {
         ImGui::TextDisabled("%s", context.text.Text("cb.readOnlyRoot").c_str());
+        if (UI::IconMenuItem("copy", context.text.Text("cb.duplicateEngineTexture").c_str(), false,
+                            services_->roots[*entryRoot].engine && entry.typeKey == "asset.texture" &&
+                                state_.selection.size() == 1 && !context.session.IsPlaying() && !import_.Busy())) {
+            // テクスチャ単体を既存Importの確認・Undoへ渡し、元のsidecarはコピーしない。
+            import_.Cancel();
+            importSources_ = {entry.path};
+            importOptions_ = {};
+            importOptions_.dependencies = false;
+            importDestination_ = assets_.Root();
+            importRequested_ = true;
+        }
     }
 
     if (UI::IconMenuItem("reimport", context.text.Text("cb.reimport").c_str(), false,
@@ -272,6 +300,11 @@ void ContentBrowserPanel::DrawEntryActions(const EditorContext &context, const A
                 references += '\n';
             }
             // Asset picker / Runtimeへ渡す既存の参照文字列をそのままcopyする。
+            if (reference->root == "Engine") {
+                references += "engine://";
+            } else if (reference->root == "Editor") {
+                references += "editor://";
+            }
             references += reference->reference;
         }
         ImGui::SetClipboardText(references.c_str());

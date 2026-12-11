@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "template": "Unlit",
+  "parameters": {
+    "baseColor": [
+      0.04,
+      0.02,
+      0.01,
+      1
+    ],
+    "emissive": [
+      1.8,
+      0.3,
+      0.08
+    ]
+  }
+}

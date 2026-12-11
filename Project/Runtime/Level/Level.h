@@ -86,6 +86,9 @@ namespace NexusEngine {
         /** \brief 起動前にProject資源Rootを設定する。Sceneの保存/交換では変更しない */
         [[nodiscard]] Result<void> SetResourceRoot(std::filesystem::path root);
         const std::filesystem::path& ResourceRoot() const noexcept { return resourceRoot_; }
+        void SetMaterialContentRoots(std::filesystem::path project, std::filesystem::path engine);
+        const std::filesystem::path& MaterialContentRoot() const noexcept;
+        const std::filesystem::path& EngineMaterialContentRoot() const noexcept;
         /** \brief 必要時に共通Audio Backendを生成する。デバイス生成はPlayでのみ行う */
         AudioWorld& Audio();
         AnimationRuntime& Animations() noexcept;
@@ -164,6 +167,7 @@ namespace NexusEngine {
 		std::string			   name_;						  //< Editorと診断に使うLevel名
 		std::unique_ptr<Scene> scene_;						  //< EntityとComponentを所有するECS World
         std::filesystem::path resourceRoot_; //< Applicationが選択したProject Root。Levelファイルへ保存しない
+        std::filesystem::path materialContentRoot_, engineMaterialContentRoot_;
         std::optional<std::filesystem::path> nextLevel_; //< Project内の検証済み遷移要求。Scene保存/Cloneの対象外
         std::unique_ptr<AudioWorld> audio_; //< Level所有。Scene snapshotには複製せず、client終了時にvoiceを解除する
         PhysicsWorld::ModelSource physicsModels_; //< Host所有cacheへの借用callback。Game/Managed objectは保持しない

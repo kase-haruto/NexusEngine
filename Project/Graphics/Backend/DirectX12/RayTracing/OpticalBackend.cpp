@@ -11,7 +11,11 @@
 #include "Graphics/Model/ModelAssetData.h"
 #include "Graphics/Shader/Shader.h"
 #include "Graphics/Shader/ShaderCompiler.h"
+#include "Graphics/Material/MaterialAsset.h"
+#include "Platform/FileSystem/AtomicFile.h"
 #include "Foundation/Logging/Logger.h"
+#include <fstream>
+#include <format>
 
 namespace NexusEngine {
 	namespace {
@@ -81,9 +85,43 @@ namespace NexusEngine {
 		commands->ResolveQueryData(timingQueries_.Get(),D3D12_QUERY_TYPE_TIMESTAMP,frame*5,5,timingReadback_.Get(),frame*5*sizeof(uint64_t));
 		timingRecorded_[frame]=1;
 	}
-	Result<void> OpticalBackend::CreatePipeline() {
+	Result<void> OpticalBackend::CreatePipeline(const std::vector<std::string>& graphs) {
 		Shader shader;
-		auto result = shader.Initialize({shaders_ / L"RayTracing/Optical.hlsl", L"", L"lib_6_6"}, ShaderStage::RayTracingLibrary);
+        ShaderCompileDesc compile{shaders_ / L"RayTracing/Optical.hlsl", L"", L"lib_6_6"};
+        if (!graphs.empty()) {
+            std::ifstream optical(NativeFilePath(compile.sourcePath), std::ios::binary);
+            if (!optical) {
+                return std::unexpected(Error(ErrorCategory::Graphics, 70, "Could not open the optical shader source."));
+            }
+            // Graph ごとの補助関数を隔離し、Closest Hit から同じ評価関数を呼び出す。
+            auto& source = compile.sourceText;
+            source = "#define NEXUS_GRAPH_RAY 1\n#include \"../Primitive/PrimitiveGraphProjection.hlsli\"\n";
+            constexpr std::string_view header = "#define NEXUS_GRAPH_PIXEL 1\n";
+            constexpr std::string_view projection = "#include \"PrimitiveGraphProjection.hlsli\"\n";
+            constexpr std::string_view tail = "\n#include \"Primitive.PS.hlsl\"\n";
+            for (size_t index = 0; index < graphs.size(); ++index) {
+                auto graph = std::string_view(graphs[index]);
+                if (!graph.starts_with(header) || !graph.ends_with(tail)) {
+                    return std::unexpected(Error(ErrorCategory::Graphics, 70, "Unrecognized graph shader source."));
+                }
+                graph.remove_prefix(header.size());
+                graph.remove_suffix(tail.size());
+                auto body = std::string(graph);
+                if (const auto include = body.find(projection); include != std::string::npos) {
+                    body.erase(include, projection.size());
+                }
+                source += std::format("namespace Graph{} {{\n{}\n}}\n", index, body);
+            }
+            source += "#define NEXUS_RAY_GRAPH_CASES \\\n";
+            for (size_t index = 0; index < graphs.size(); ++index) {
+                source += std::format("case {}: return Graph{}::NexusEvaluateMaterial(NEXUS_RAY_GRAPH_ARGUMENTS); \\\n", index + 1, index);
+            }
+            source += "\n";
+            source.append(std::istreambuf_iterator<char>(optical), {});
+            compile.includeDirectories = {shaders_ / L"RayTracing"};
+            compile.cacheAcrossLaunches = true;
+        }
+		auto result = shader.Initialize(compile, ShaderStage::RayTracingLibrary);
 		if(!result) return result;
 		for(const auto& binding : shader.GetMetadata().resources) {
 			const bool valid = (binding.type == ShaderResourceType::ConstantBuffer && binding.bindPoint == 0 && binding.constantBufferSize <= sizeof(Constants)) ||
@@ -122,14 +160,15 @@ namespace NexusEngine {
 		Microsoft::WRL::ComPtr<ID3D12RootSignature> localRoot;
 		hr = device_->CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(), IID_PPV_ARGS(&localRoot));
 		if(FAILED(hr)) return std::unexpected(MakeDirectXError(70, hr, "Optical local root creation failed."));
-		const wchar_t* names[] {L"OpticalRaygen", L"OpticalMiss", L"OpticalHit",L"DDGIProbeRaygen"};
-		D3D12_EXPORT_DESC exports[4] {}; for(size_t i = 0; i < 4; ++i) exports[i].Name = names[i];
+		const wchar_t* names[] {L"OpticalRaygen", L"OpticalMiss", L"OpticalHit", L"DDGIProbeRaygen", L"OpticalAlphaHit"};
+		D3D12_EXPORT_DESC exports[5] {}; for(size_t i = 0; i < 5; ++i) exports[i].Name = names[i];
 		const auto bytes = shader.GetBytecode();
-		D3D12_DXIL_LIBRARY_DESC library {{bytes.data(), bytes.size()}, 4, exports};
+		D3D12_DXIL_LIBRARY_DESC library {{bytes.data(), bytes.size()}, 5, exports};
 		D3D12_HIT_GROUP_DESC hit {}; hit.HitGroupExport = L"OpticalHitGroup";
 		hit.Type = D3D12_HIT_GROUP_TYPE_TRIANGLES; hit.ClosestHitShaderImport = L"OpticalHit";
+        hit.AnyHitShaderImport = L"OpticalAlphaHit";
 		// raygenで経路を反復する。交差shaderはレイを生成しないため再帰深度は1のまま。
-		D3D12_RAYTRACING_SHADER_CONFIG config {100, 8};
+		D3D12_RAYTRACING_SHADER_CONFIG config {108, 8};
 		D3D12_RAYTRACING_PIPELINE_CONFIG pipelineConfig {1};
 		ID3D12RootSignature* global = root_.Get();
 		ID3D12RootSignature* local = localRoot.Get();
@@ -253,8 +292,20 @@ namespace NexusEngine {
 			for(const auto& sub:draw.geometry.mesh->GetSubmeshes()) {
 				if(sub.materialSlot>=materials.size()) return std::unexpected(Error(ErrorCategory::Graphics,70,"Optical material slot out of range."));
 				auto m=materials[sub.materialSlot];
+                if (draw.assetSurface.AppliesTo(sub.materialSlot, draw.materialBegin)) {
+                    draw.assetSurface.Apply(m.color, m.pbr, m.emissiveOcclusion);
+                }
                 if(draw.material.AppliesTo(sub.materialSlot, draw.materialBegin))
                     draw.material.Apply(m.color, m.pbr, m.emissiveOcclusion);
+                if (draw.slotMaterialOverrides) {
+                    const auto layer = draw.slotMaterialOverrides->find(sub.materialSlot - draw.materialBegin);
+                    if (layer != draw.slotMaterialOverrides->end()) {
+                        layer->second.Apply(m.color, m.pbr, m.emissiveOcclusion);
+                    }
+                }
+                if (draw.dynamicMaterial && sub.materialSlot == draw.materialBegin + static_cast<uint32_t>(draw.assetSurface.slot)) {
+                    draw.dynamicMaterial->Apply(m.color, m.pbr, m.emissiveOcclusion);
+                }
 				localReflections|=settings.enabled && settings.metallicReflections && m.pbr[0]>0 && (m.pbr[1]<.5f || m.metallicRoughnessTexture.IsValid());
 				optical|=m.optics.IsOptical();
 			}
@@ -276,12 +327,43 @@ namespace NexusEngine {
 		}
 		const auto inverse = TryInverse(vp);
 		if(!inverse) return std::unexpected(Error(ErrorCategory::Graphics, 70, "Optical camera matrix is singular."));
-		if(!pipelineReady_) { auto result = CreatePipeline(); if(!result) return std::unexpected(std::move(result.error())); }
+        std::vector<std::string_view> graphs;
+        for (const auto& draw : draws) {
+            if (draw.graph.program) {
+                graphs.push_back(draw.graph.parameters[3] ? draw.graph.program->dynamicSwitchSource : draw.graph.program->pixelSource);
+            }
+        }
+        std::ranges::sort(graphs);
+        graphs.erase(std::unique(graphs.begin(), graphs.end()), graphs.end());
+        if (!pipelineReady_ || !std::ranges::equal(graphs, pipelineGraphs_)) {
+            if (pipelineReady_) {
+                // 旧 state object とシェーダーテーブルを参照するフレームの完了を待つ。
+                const auto idle = queue_->WaitForIdle();
+                if (!idle) {
+                    return std::unexpected(idle.error());
+                }
+            }
+            pipelineReady_ = false;
+            std::vector<std::string> sources;
+            sources.reserve(graphs.size());
+            for (const auto graph : graphs) {
+                sources.emplace_back(graph);
+            }
+            auto result = CreatePipeline(sources);
+            if (!result) {
+                return std::unexpected(result.error());
+            }
+            pipelineGraphs_ = std::move(sources);
+            if (!pipelineGraphs_.empty()) {
+                NEXUS_LOG_INFO("Optics", "Material Graph evaluators installed in the DXR hit pipeline.");
+            }
+        }
 		const bool screenPass=(settings.enabled && optical) || gi.enabled;
 		if(localReflections) {auto filter=CreateReflectionFilter();if(!filter) return std::unexpected(std::move(filter.error()));}
 		if(screenPass) {auto resized = Resize(context.GetRenderWidth(), context.GetRenderHeight()); if(!resized) return std::unexpected(std::move(resized.error()));}
 		if(ddgi.enabled) {auto prepared=ddgi_.Prepare(ddgi);if(!prepared) return std::unexpected(std::move(prepared.error()));}
 		instances_.clear(); geometries_.clear(); accelerationDraws_.clear(); hitGroupOffsets_.clear();
+        bool hasAlphaGeometry = false;
 		auto& active = activeGenerations_.at(context.GetFrameIndex()); active.clear();
 		for(const auto& draw : draws) {
 			const auto* mesh = draw.geometry.mesh;
@@ -298,15 +380,54 @@ namespace NexusEngine {
 				if(submesh.materialSlot >= materials.size()) return std::unexpected(Error(ErrorCategory::Graphics, 70, "Optical material slot out of range."));
 				auto m = materials[submesh.materialSlot]; GeometryData geometry;
                 // Rasterと同じCPU値をFrame metadataへコピーし、共有Materialは書き換えない。
+                if (draw.assetSurface.AppliesTo(submesh.materialSlot, draw.materialBegin)) {
+                    draw.assetSurface.Apply(m.color, m.pbr, m.emissiveOcclusion);
+                    if (draw.graph.program) {
+                        const auto& source = draw.graph.parameters[3] ? draw.graph.program->dynamicSwitchSource : draw.graph.program->pixelSource;
+                        const auto entry = std::ranges::lower_bound(pipelineGraphs_, source);
+                        geometry.graphParameters = draw.graph.parameters;
+                        geometry.graphParameters[2] = static_cast<uint32_t>(entry - pipelineGraphs_.begin() + 1);
+                        geometry.graphBaseColor = draw.graph.baseColor;
+                        geometry.graphPbr = draw.graph.pbr;
+                        geometry.graphEmissive = draw.graph.emissive;
+                        geometry.graphCamera = draw.graph.camera;
+                        geometry.graphTint = draw.tint;
+                    }
+                    if (draw.assetUnlit) {
+                        geometry.graphParameters[3] |= 8;
+                    }
+                }
                 if(draw.material.AppliesTo(submesh.materialSlot, draw.materialBegin))
                     draw.material.Apply(m.color, m.pbr, m.emissiveOcclusion);
-				geometry.indices = {static_cast<uint32_t>(instances_.size() - 1), (*views)->indexView.index, mesh->vertexBuffer_.GetStride(),
+                if (draw.slotMaterialOverrides) {
+                    const auto layer = draw.slotMaterialOverrides->find(submesh.materialSlot - draw.materialBegin);
+                    if (layer != draw.slotMaterialOverrides->end()) {
+                        layer->second.Apply(m.color, m.pbr, m.emissiveOcclusion);
+                    }
+                }
+                if (draw.dynamicMaterial && submesh.materialSlot == draw.materialBegin + static_cast<uint32_t>(draw.assetSurface.slot)) {
+                    draw.dynamicMaterial->Apply(m.color, m.pbr, m.emissiveOcclusion);
+                }
+                geometry.indices = {static_cast<uint32_t>(instances_.size() - 1), (*views)->indexView.index, mesh->vertexBuffer_.GetStride(),
 					mesh->indexBuffer_.GetFormat() == IndexFormat::UInt32 ? 1U : 0U, submesh.firstIndex,
 					static_cast<uint32_t>(submesh.vertexOffset), m.texture.index, m.sampler.index};
 				for(size_t i = 0; i < 4; ++i) geometry.color[i] = m.color[i] * draw.tint[i];
 				geometry.optical = {m.optics.reflectivity, m.optics.transmission, m.optics.indexOfRefraction, 0};
+                if (draw.geometry.materialSlot == submesh.materialSlot) {
+                    if (draw.geometry.alphaBlend) {
+                        geometry.graphParameters[3] |= 4;
+                        hasAlphaGeometry = true;
+                    } else if (draw.geometry.alphaCutoff >= 0) {
+                        geometry.graphParameters[3] |= 2;
+                        geometry.optical[3] = draw.geometry.alphaCutoff;
+                        hasAlphaGeometry = true;
+                    }
+                }
 				geometry.pbr = m.pbr;
+                geometry.pbr[3] = materials[submesh.materialSlot].pbr[3];
                 geometry.uvTransform = draw.uvTransform;
+                geometry.textureProjection = draw.assetSurface.AppliesTo(submesh.materialSlot, draw.materialBegin) && draw.assetProjection[0] > 0 ?
+                    draw.assetProjection : draw.textureProjection;
 				geometry.emissiveOcclusion = m.emissiveOcclusion;
 				geometry.extraMaps = {m.emissiveTexture.index, m.emissiveSampler.index, m.occlusionTexture.index, m.occlusionSampler.index};
 				geometry.maps = {m.normalTexture.index, m.normalSampler.index, m.metallicRoughnessTexture.index, m.metallicRoughnessSampler.index};
@@ -342,6 +463,7 @@ namespace NexusEngine {
 		}
 		bindless_->CollectGarbage(queue_->GetCompletedFenceValue());
 		Constants constants; constants.environment = environment; constants.inverseViewProjection = *inverse;
+        constants.probeTrace[3] = hasAlphaGeometry ? 1U : 0U;
 		constants.lightDirection = {light.direction[0], light.direction[1], light.direction[2], light.intensity};
 		constants.lightColor = {light.color[0], light.color[1], light.color[2], 0};
 		constants.indices = {outputUav_.index, static_cast<uint32_t>(instanceBytes), settings.maxBounces, settings.enabled ? 1U : 0U};
@@ -383,7 +505,7 @@ namespace NexusEngine {
 		if(ddgi.enabled && ddgi_.NeedsUpdate()) {
 			ddgi_.Begin(commands.Get());
 			constants.ddgi=ddgi_.GetDrawData();
-			constants.probeTrace={ddgi_.RayUav(),ddgi_.Phase(),ddgi.feedback?1U:0U,0};
+			constants.probeTrace={ddgi_.RayUav(),ddgi_.Phase(),ddgi.feedback?1U:0U,hasAlphaGeometry?1U:0U};
 			auto write=probeConstants_.Write(context.GetFrameIndex(),{reinterpret_cast<const uint8_t*>(&constants),sizeof(constants)});
 			if(!write) return std::unexpected(std::move(write.error()));
 			commands->SetComputeRootSignature(root_.Get());commands->SetPipelineState1(pipeline_.Get());

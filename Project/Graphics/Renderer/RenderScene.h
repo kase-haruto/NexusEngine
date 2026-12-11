@@ -12,7 +12,7 @@
 #include "Foundation/Math/Matrix4x4.h"
 #include "Foundation/Math/DebugDrawLine.h"
 #include "Graphics/Shadow/ShadowTypes.h"
-#include "Graphics/Material/MaterialOverride.h"
+#include "Graphics/Material/MaterialAsset.h"
 #include "Graphics/Model/PrimitiveShape.h"
 #include "Graphics/Fog/FogSettings.h"
 #include "Graphics/Lighting/GlobalIlluminationSettings.h"
@@ -65,7 +65,21 @@ namespace NexusEngine {
         std::string meshAsset, baseColorTexture; //< 永続Asset参照。Hostが描画前に解決する
         uint32_t nodeBegin = 0, nodeEnd = UINT32_MAX; //< 解決済みモデルのNode範囲
         std::array<float, 4> uvTransform {1, 1, 0, 0}; //< xy:倍率、zw:オフセット
+        std::array<float, 4> textureProjection {}; //< x: ワールド単位のタイル寸法 (0 = Mesh UV)、y: ブレンド強度
+        std::string materialAsset, materialSlotName;
+        bool assetUnlit = false;
+        bool assetAlphaBlend = false;
+        float assetAlphaCutoff = -1;
+        std::array<float, 4> assetProjection {}; //< 共有材質をバインドしたSlotの投影設定
+        MaterialTextureMaps assetTextureMaps;
+        uint32_t assetTextureMapsSlot = UINT32_MAX;
+        uint32_t assetTextureSlot = UINT32_MAX; //< 元の全Slot共通Texture上書きとは別の範囲
+        std::shared_ptr<const MaterialGraphProgram> graphProgram;
+        MaterialOverride assetSurface; //< 共有材質から解決したSlotの基準値
         MaterialOverride material; //< 描画Instanceの材質値
+        MaterialSlotValues namedMaterialOverrides;
+        std::map<uint32_t, DynamicMaterialValues> slotMaterialOverrides;
+        std::optional<DynamicMaterialValues> dynamicMaterial;
         uint32_t materialBegin = 0; //< Source Slotから統合Slotへのoffset
         PrimitiveShape shape = PrimitiveShape::Asset;
         struct AnimationSample {
@@ -89,6 +103,7 @@ namespace NexusEngine {
 	 * - Scene、Entity、Component Storageの型とLifetimeには依存しない
 	 *---------------------------------------------------------------------------------------*/
 	struct RenderScene {
+        std::optional<float> materialTime; //< Editorのプレビューだけが時間を指定する。
         std::vector<DebugDrawLine> debugLines; //< 所有Sceneから抽出した診断値。Sceneを借用しない
         std::vector<ScreenEffect> screenEffects;
         GridSettings grid;

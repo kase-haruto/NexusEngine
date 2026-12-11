@@ -94,7 +94,7 @@ class ContentBrowserPanel final : public IEditorPanel {
     std::shared_ptr<const std::vector<AssetEntry>> merged_;
     std::vector<std::shared_ptr<const std::vector<AssetEntry>>> inputs_;
     std::string listingKey_;
-    bool showEngine_ = false, showPlugins_ = true, recursive_ = false;
+    bool showEngine_ = false, showEditor_ = false, showProject_ = true, showPlugins_ = true, recursive_ = false;
     ContentMutationService mutation_;
     bool mutationRequested_ = false;
     ContentImportService import_;

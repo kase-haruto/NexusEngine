@@ -280,6 +280,9 @@ Result<ContentImportPlan> ContentImportService::Prepare(std::span<const std::fil
 }
 Result<void> ContentImportService::Publish(AssetCatalog &catalog, const AssetDocumentRegistry &documents,
                                            EditorHistory &history, std::shared_ptr<size_t> revision) {
+    if (catalog.ReadOnly()) {
+        return std::unexpected(Failed("Cannot import into a read-only Content root."));
+    }
     if (!plan_ || !revision || plan_->root != catalog.Root()) {
         return std::unexpected(Failed("No import plan for this root."));
     }

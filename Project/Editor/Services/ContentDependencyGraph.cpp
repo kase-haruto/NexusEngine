@@ -99,7 +99,15 @@ void ContentDependencyGraph::Request(std::vector<ContentGraphRoot> roots) {
                     for (auto &dependency : metadata->dependencies) {
                         if (dependency.missing) {
                             for (const auto &other : roots) {
-                                const auto resolved = ResolveAssetReference(other.path, dependency.reference);
+                                // 明示名前空間は一致するルートだけに解決し、Editor素材をRuntime依存に含めない。
+                                const auto& reference = dependency.reference;
+                                if (other.id == "Editor" || reference.starts_with("editor://") ||
+                                    (reference.starts_with("engine://") && other.id != "Engine") ||
+                                    (reference.starts_with("project://") && other.id != "Content")) {
+                                    continue;
+                                }
+                                const auto resolved = ResolveRuntimeAssetReference(other.path,
+                                    other.id == "Engine" ? other.path : std::filesystem::path{}, reference);
                                 std::error_code error;
                                 if (resolved && std::filesystem::is_regular_file(*resolved, error) && !error) {
                                     dependency.resolved = *resolved;

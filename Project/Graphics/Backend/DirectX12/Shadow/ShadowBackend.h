@@ -30,8 +30,12 @@ namespace NexusEngine {
 		std::array<uint32_t, 4> indices {}; //< Surface SRV/Map SRV/Mask UAV/sample count
 		std::array<uint32_t, 4> dimensions {}; //< width/height/skinning/padding
         DeformationData deformation;
+        std::array<float, 4> materialUV {1, 1, 0, 0};
+        std::array<float, 4> materialProjection {};
+        uint32_t alphaTexture = 0, alphaSampler = 0;
+        float alphaCutoff = -1, alphaFactor = 1;
 	};
-    static_assert(sizeof(ShadowGpuConstants) == 288);
+    static_assert(sizeof(ShadowGpuConstants) == 336);
 
 	/*-----------------------------------------------------------------------------------------
 	 * ShadowTexture
@@ -160,12 +164,15 @@ namespace NexusEngine {
 		ShadowTexture surface; //< Camera Surface Depth
 		ShadowTexture mask; //< 共通Visibility Mask
 	private:
+        Microsoft::WRL::ComPtr<ID3D12PipelineState> maskedDepthPipeline_;
 		Microsoft::WRL::ComPtr<ID3D12PipelineState> depthPipeline_; //< 共通Depth Raster
 		std::unique_ptr<ShadowMapTechnique> map_; //< Map資源所有者
 		std::unique_ptr<RayTracedShadowTechnique> rayTracing_; //< RT資源所有者
 		IShadowTechnique* current_ = nullptr; //< 上記所有者の非所有選択参照
 		std::filesystem::path shaderDirectory_;
         std::vector<std::unique_ptr<ConstantBuffer>> constants_; //< Draw数の高水位まで再利用
+        std::vector<std::unique_ptr<ConstantBuffer>> graphConstants_;
+        size_t graphConstantCursor_ = 0;
         std::vector<std::unique_ptr<FrameDataBuffer>> paletteBuffers_;
 		size_t constantCursor_ = 0; //< 今回Frameだけの定数割当位置
 		bool rtFailed_ = false; //< RT初期化/AS失敗の反復を防ぐ

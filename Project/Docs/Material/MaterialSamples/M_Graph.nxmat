@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "template": "StandardPBR",
+  "parameters": {
+    "baseColor": [
+      0.28,
+      0.48,
+      0.68,
+      1
+    ],
+    "roughness": 0.35
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": 1,
+        "type": "Parameter",
+        "property": "baseColor",
+        "position": [
+          25,
+          30
+        ]
+      },
+      {
+        "id": 2,
+        "type": "Color",
+        "value": [
+          1,
+          0.5,
+          0.25,
+          1
+        ],
+        "position": [
+          25,
+          116
+        ]
+      },
+      {
+        "id": 3,
+        "type": "Multiply",
+        "a": 1,
+        "b": 2,
+        "position": [
+          194,
+          55
+        ]
+      }
+    ],
+    "outputs": {
+      "baseColor": 3
+    }
+  }
+}

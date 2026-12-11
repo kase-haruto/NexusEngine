@@ -640,16 +640,16 @@ void CollisionLayerOperations() {
     assert(restored.CollisionLayers() == matrix);
     std::ifstream savedFile(path, std::ios::binary);
     std::string savedText{std::istreambuf_iterator<char>(savedFile), std::istreambuf_iterator<char>()};
-    assert(savedText.starts_with("NEXUS_LEVEL 15\n"));
+    assert(savedText.starts_with("NEXUS_LEVEL 18\n"));
     assert(savedText.find("COLLISION_MATRIX") == std::string::npos);
     auto legacyText = savedText;
-    legacyText.replace(0, std::string("NEXUS_LEVEL 15").size(), "NEXUS_LEVEL 13");
-    // v15の末尾UVを除き、実際の旧形式レコードへ戻して移行を検証する。
+    legacyText.replace(0, std::string("NEXUS_LEVEL 18").size(), "NEXUS_LEVEL 13");
+    // UV、投影と材質参照を除き、実際のv13レコードへ戻して移行を検証する。
     for(size_t position = legacyText.find("PRIMITIVE 1 "); position != std::string::npos;
         position = legacyText.find("PRIMITIVE 1 ", position + 1)) {
         const auto end = legacyText.find('\n', position);
         auto begin = end;
-        for(int field = 0; field < 4; ++field) {
+        for(int field = 0; field < 9; ++field) {
             begin = legacyText.rfind(' ', begin - 1);
         }
         legacyText.erase(begin, end - begin);

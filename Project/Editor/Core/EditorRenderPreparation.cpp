@@ -1,9 +1,72 @@
 #include "EditorApplicationParts.h"
+#include "Editor/Services/ContentBrowserServices.h"
 #include "Graphics/Renderer/GraphicsSystem.h"
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
+#include <limits>
 
 namespace NexusEngine {
+namespace {
+struct PreviewBounds {
+    Vector3 center{};
+    float diameter = 1.f;
+};
+
+PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::string& reference) {
+    // 形状の走査は読み込み済みスナップショットの交代時だけ実行する。
+    static thread_local std::weak_ptr<const ModelAssetData> previous;
+    static thread_local std::string previousReference;
+    static thread_local PreviewBounds bounds;
+    const auto snapshot = library.SharedSnapshot();
+    if (previous.lock() == snapshot && previousReference == reference) {
+        return bounds;
+    }
+    const auto* model = library.FindModel(reference);
+    if (!model) {
+        return {};
+    }
+    previous = snapshot;
+    previousReference = reference;
+    bounds = {};
+    ModelInstance pose;
+    if (!pose.Initialize(*model)) {
+        return bounds;
+    }
+    constexpr float limit = (std::numeric_limits<float>::max)();
+    Vector3 low{limit, limit, limit}, high{-limit, -limit, -limit};
+    for (size_t index = 0; index < model->nodes.size(); ++index) {
+        const auto& matrix = pose.GetNodeWorldTransforms()[index];
+        for (const auto meshIndex : model->nodes[index].meshIndices) {
+            const auto& mesh = model->meshes[meshIndex];
+            if (mesh.vertexStride < sizeof(ModelVertex)) {
+                continue;
+            }
+            const size_t count = mesh.vertexData.size() / mesh.vertexStride;
+            for (size_t vertex = 0; vertex < count; ++vertex) {
+                std::array<float, 3> position{};
+                std::memcpy(position.data(), mesh.vertexData.data() + vertex * mesh.vertexStride, sizeof(position));
+                const auto coordinate = [&](int axis) {
+                    return position[0] * matrix.At(0, axis) + position[1] * matrix.At(1, axis) +
+                        position[2] * matrix.At(2, axis) + matrix.At(3, axis);
+                };
+                const Vector3 point{coordinate(0), coordinate(1), coordinate(2)};
+                low = {std::min(low.x, point.x), std::min(low.y, point.y), std::min(low.z, point.z)};
+                high = {std::max(high.x, point.x), std::max(high.y, point.y), std::max(high.z, point.z)};
+            }
+        }
+    }
+    if (low.x <= high.x && low.y <= high.y && low.z <= high.z) {
+        const auto extent = high - low;
+        const float diameter = std::sqrt(extent.x * extent.x + extent.y * extent.y + extent.z * extent.z);
+        if (std::isfinite(diameter)) {
+            bounds = {low + extent * .5f, std::max(.001f, diameter)};
+        }
+    }
+    return bounds;
+}
+} // namespace
+
     ////////////////////////////////////////////////////////////////////////////////////////////
         Result<void> EditorRenderPreparation::Prepare(EditorApplication& app, const uint32_t width, const uint32_t height) {
         if(app.workspace_) {
@@ -105,7 +168,86 @@ namespace NexusEngine {
             ? app.workspace_->AnimationStudio().PreviewLevel() : nullptr;
         auto extracted = app.extractor_.ExtractInto(*preview->GetScene(), aspect, app.renderScene_,
             (app.session_.IsPlaying() && !(app.workspace_ && app.workspace_->ViewportEditor().IsObservingPlay())) || app.session_.HasAnimationPreview());
-        const bool studioExtracted = EditorPreviewExtraction::ExtractStudio(app, studioLevel);
+        if (app.session_.IsPlaying()) {
+            app.renderScene_.materialTime = static_cast<float>(preview->GetScene()->Time().elapsed);
+        } else if (app.session_.HasAnimationPreview() && app.workspace_) {
+            app.renderScene_.materialTime = app.workspace_->AnimationStudio().time;
+        } else {
+            app.renderScene_.materialTime.reset();
+        }
+        const auto content = app.workspace_ ? app.workspace_->ContentServices() : nullptr;
+        const bool materialPreview = content && !content->materialPreviewRequest.empty() && !app.session_.IsPlaying();
+        bool studioExtracted = false;
+        if (materialPreview) {
+            // 共通カメラターゲットを使い、シーンに試作用のEntityを作成しない。
+            auto& scene = app.cameraPreviewScene_;
+            scene = RenderScene{};
+            auto& camera = scene.camera.emplace();
+            constexpr PrimitiveShape shapes[]{PrimitiveShape::Sphere, PrimitiveShape::Cube, PrimitiveShape::Plane,
+                PrimitiveShape::Asset, PrimitiveShape::Cylinder};
+            constexpr LightingDebugMode channels[]{LightingDebugMode::Final, LightingDebugMode::BaseColor,
+                LightingDebugMode::Roughness, LightingDebugMode::Metallic,
+                LightingDebugMode::Normal, LightingDebugMode::Emissive, LightingDebugMode::AO, LightingDebugMode::UVChecker};
+            const auto shape = shapes[content->materialPreviewShape];
+            const float scale = content->materialPreviewScale;
+            const bool compare = content->materialPreviewBaseline.has_value();
+            const auto bounds = shape == PrimitiveShape::Asset && app.modelLibrary_ ?
+                MeasurePreviewModel(*app.modelLibrary_, content->materialPreviewModel) : PreviewBounds{};
+            const float framing = bounds.diameter * scale;
+            // 実寸投影のScaleとカメラのZoomは独立させ、Scale 50でも画角内に維持する。
+            const float distance = (compare ? 3.2f : 2.3f) * framing / content->materialPreviewZoom;
+            const bool plane = shape == PrimitiveShape::Plane;
+            const auto asVector = [](const std::array<float, 3>& value) { return Vector3{value[0], value[1], value[2]}; };
+            const Vector3 position = (plane ? Vector3{0, distance * .7071f, -distance * .7071f} :
+                Vector3{0, 0, -distance}) + asVector(content->materialPreviewCameraPosition);
+            const Quaternion rotation = Quaternion::FromEulerRadians(
+                asVector(content->materialPreviewCameraRotation) + Vector3{plane ? .78539816f : 0.f, 0, 0});
+            const auto objectRotation = Quaternion::FromEulerRadians(asVector(content->materialPreviewRotation));
+            camera.viewMatrix = *TryInverse(MakeAffineMatrix(Vector3::One(), rotation, position));
+            scene.environment.debugMode = channels[content->materialPreviewChannel];
+            scene.environment.intensity = content->materialPreviewAmbient;
+            scene.materialTime = content->materialPreviewTime;
+            camera.projectionMatrix = MakePerspectiveFovMatrix(.75f, 16.f / 9.f, .05f * framing, 10.f * framing);
+            camera.viewProjectionMatrix = Multiply(camera.viewMatrix, camera.projectionMatrix);
+            scene.directionalLight.direction = content->materialPreviewLight;
+            scene.directionalLight.intensity = content->materialPreviewLightIntensity;
+            const auto addPreview = [&](float x, uint64_t id, const std::optional<ResolvedMaterialAsset>& draft) {
+                auto& mesh = scene.primitives.emplace_back();
+                mesh.sourceObject = {id};
+                mesh.worldMatrix = Multiply(MakeAffineMatrix(Vector3::One(), Quaternion{}, Vector3{} - bounds.center),
+                    MakeAffineMatrix({scale, scale, scale}, objectRotation, asVector(content->materialPreviewPosition) + Vector3{x, 0, 0}));
+                mesh.shape = shape;
+                if (shape == PrimitiveShape::Asset) {
+                    mesh.meshAsset = content->materialPreviewModel;
+                }
+                mesh.staticLighting = false;
+                if (draft) {
+                    mesh.assetSurface = draft->surface;
+                    mesh.graphProgram = draft->graphProgram;
+                    mesh.assetUnlit = draft->unlit;
+                    mesh.assetAlphaBlend = draft->alphaBlend;
+                    mesh.assetAlphaCutoff = draft->alphaCutoff;
+                    mesh.textureProjection = {draft->worldTileSize, draft->projectionSharpness, draft->objectAligned ? 1.f : 0.f, 0};
+                    mesh.baseColorTexture = draft->baseColorTexture;
+                    mesh.assetTextureMaps = draft->textureMaps;
+                    if (shape == PrimitiveShape::Asset) {
+                        if (!mesh.baseColorTexture.empty()) {
+                            mesh.assetTextureSlot = 0;
+                        }
+                        mesh.assetTextureMapsSlot = 0;
+                    }
+                } else {
+                    mesh.materialAsset = content->materialPreviewRequest;
+                }
+            };
+            if (compare) {
+                addPreview(-.85f * framing, 1, content->materialPreviewBaseline);
+            }
+            addPreview(compare ? .85f * framing : 0.f, 2, content->materialPreviewDraft);
+            studioExtracted = true;
+        } else {
+            studioExtracted = EditorPreviewExtraction::ExtractStudio(app, studioLevel);
+        }
         if(extracted && app.modelLibrary_ && app.graphicsSystem_) {
             std::vector<ModelAssetLibrary::Request> requests;
             std::vector<ModelAssetLibrary::Request> previewRequests;
@@ -122,7 +264,8 @@ namespace NexusEngine {
             if(!preparation) return preparation;
             const auto resolveItems = [&](auto& items, bool studio) {
             for(auto& item : items) {
-                auto range = app.modelLibrary_->FindRange(item.shape, item.meshAsset, item.baseColorTexture);
+                const auto applied = app.modelLibrary_->ApplyMaterial(item);
+                auto range = applied ? app.modelLibrary_->FindRange(item) : std::nullopt;
                 if(range) {
                     item.nodeBegin = range->begin; item.nodeEnd = range->end;
                     item.materialBegin = range->materialBegin;

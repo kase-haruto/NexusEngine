@@ -68,6 +68,7 @@ namespace NexusEngine {
 		PostProcessBackend cameraPreviewPost;
 		IGraphicsRenderer* cameraPreviewRenderer = nullptr;
 		bool cameraPreviewActive = false;
+        std::optional<float> cameraPreviewExposure;
 		bool viewportEnabled = false; //< ローカルEditorの専用出力経路
 		uint32_t viewportWidth = 0, viewportHeight = 0; //< 次frameへ集約するResize要求
 		PostProcessSettings postProcessSettings;
@@ -432,7 +433,9 @@ namespace NexusEngine {
             }
 			impl_->cameraPreviewRenderer->Render(previewContext);
 			impl_->cameraPreviewTarget.BeginWrite(frame.commandList.Get());
-			impl_->cameraPreviewPost.Resolve(frame.commandList.Get(), impl_->cameraPreviewTarget.Rtv(), impl_->postProcessSettings);
+            auto previewSettings = impl_->postProcessSettings;
+            if (impl_->cameraPreviewExposure) previewSettings.exposureEV = *impl_->cameraPreviewExposure;
+			impl_->cameraPreviewPost.Resolve(frame.commandList.Get(), impl_->cameraPreviewTarget.Rtv(), previewSettings);
 			impl_->cameraPreviewTarget.EndWrite(frame.commandList.Get());
 		}
 		// UI/extensions draw in display space after scene post processing.
@@ -607,6 +610,9 @@ namespace NexusEngine {
 	void GraphicsSystem::SetCameraPreviewActive(bool active) noexcept {
 		if(impl_) impl_->cameraPreviewActive = active && impl_->cameraPreviewRenderer;
 	}
+    void GraphicsSystem::SetCameraPreviewExposure(std::optional<float> exposure) noexcept {
+        if (impl_) impl_->cameraPreviewExposure = exposure;
+    }
 	ViewportImage GraphicsSystem::GetCameraPreviewImage() const noexcept {
 		return impl_ && impl_->cameraPreviewActive ? impl_->cameraPreviewTarget.Image() : ViewportImage{};
 	}

@@ -111,7 +111,7 @@ static void string_fragment(VTerm *vt, const char *str, size_t len, bool final)
 size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
 {
   size_t pos = 0;
-  const char *string_start;
+  const char *string_start = NULL;
 
   switch(vt->parser.state) {
   case NORMAL:
@@ -142,7 +142,8 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
 
     if(c == 0x00 || c == 0x7f) { // NUL, DEL
       if(IS_STRING_STATE()) {
-        string_fragment(vt, string_start, bytes + pos - string_start, false);
+        if(string_start)
+          string_fragment(vt, string_start, bytes + pos - string_start, false);
         string_start = bytes + pos + 1;
       }
       if(vt->parser.emit_nul)
@@ -171,7 +172,7 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
       if(vt->parser.state == SOS)
         continue; // All other C0s permitted in SOS
 
-      if(IS_STRING_STATE())
+      if(IS_STRING_STATE() && string_start)
         string_fragment(vt, string_start, bytes + pos - string_start, false);
       do_control(vt, c);
       if(IS_STRING_STATE())
@@ -180,7 +181,7 @@ size_t vterm_input_write(VTerm *vt, const char *bytes, size_t len)
     }
     // else fallthrough
 
-    size_t string_len = bytes + pos - string_start;
+    size_t string_len = string_start ? bytes + pos - string_start : 0;
 
     if(vt->parser.in_esc) {
       // Hoist an ESC letter into a C1 if we're not in a string mode
@@ -376,7 +377,7 @@ string_state:
   }
 
   if(string_start) {
-    size_t string_len = bytes + pos - string_start;
+    size_t string_len = string_start ? bytes + pos - string_start : 0;
     if(vt->parser.in_esc)
       string_len -= 1;
     string_fragment(vt, string_start, string_len, false);

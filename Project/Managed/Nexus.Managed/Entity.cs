@@ -36,6 +36,9 @@ public sealed class Entity : IEquatable<Entity>
         if(present > 1) throw new InvalidOperationException("Invalid Component presence value.");
         return present == 1;
     }
+    /// <summary>現在のPlay WorldにあるPrimitive Rendererの材質を操作する。</summary>
+    public GameMaterial Material => new(GetComponent("PrimitiveRender"));
+
     public GameComponent GetComponent(string typeId) => HasComponent(typeId) ? new(this, typeId) : throw new InvalidOperationException($"Missing Component: {typeId}");
     public bool TryGetComponent(string typeId, out GameComponent? component) { component = HasComponent(typeId) ? new(this, typeId) : null; return component != null; }
     /// <summary>型の安定 ID でコンポーネントを取得する。ネイティブポインターは保持しない。</summary>

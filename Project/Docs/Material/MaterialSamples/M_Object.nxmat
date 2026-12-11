@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "template": "Blockout",
+  "parameters": {
+    "baseColorTexture": "engine://Textures/Develop/Dark/texture_01.png",
+    "projectionMode": "ObjectAligned",
+    "worldTileSize": 0.75
+  }
+}

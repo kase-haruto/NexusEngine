@@ -13,13 +13,17 @@ namespace NexusEngine {
 			return std::unexpected(std::move(compileResult.error()));
 		}
 
-		// ReflectionはCompile直後に一度だけ実行し、描画中は保存済みMetadataだけを参照する。
+        return InitializeBytecode(std::move(*compileResult), stage);
+    }
+
+    Result<void> Shader::InitializeBytecode(std::vector<uint8_t> bytes, ShaderStage stage) {
+        // ReflectionはCompile直後に一度だけ実行し、描画中は保存済みMetadataだけを参照する。
 		ShaderReflector reflector;
-		auto reflectionResult = reflector.Reflect(*compileResult, stage);
+		auto reflectionResult = reflector.Reflect(bytes, stage);
 		if(!reflectionResult) {
 			return std::unexpected(std::move(reflectionResult.error()));
 		}
-		bytecode_ = std::move(*compileResult);
+		bytecode_ = std::move(bytes);
 		metadata_ = std::move(*reflectionResult);
 		stage_ = stage;
 		return {};

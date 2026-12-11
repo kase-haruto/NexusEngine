@@ -1,4 +1,7 @@
 #include "Runtime/Scene/Components/SkeletalAnimationComponent.h"
+#include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
+#include "Graphics/Material/MaterialAsset.h"
+#include "Editor/Gui/Widgets/AssetPropertyWidget.h"
 #include "Runtime/Scene/Components/KeyframeAnimationComponent.h"
 #include "AnimationStudioView.h"
 #include "Editor/Core/EditorSession.h"
@@ -33,6 +36,10 @@ std::vector<float> PropertyNumbers(const PropertyValue& value) {
     }, value);
 }
 std::string TrackLabel(const AnimationTrack& track) {
+    if (track.materialSlot) {
+        return (track.target.empty() ? "" : track.target + "/") + "Material [" +
+            (track.materialSlot->empty() ? "Default" : *track.materialSlot) + "]." + track.property;
+    }
     if(track.component != "$node") {
         return (track.target.empty() ? "" : track.target + "/") + track.component + "." + track.property;
     }
@@ -68,13 +75,57 @@ const PropertyDescriptor* FindProperty(const TypeRegistry& types, const Animatio
     const auto found = std::ranges::find(type->properties, track.property, &PropertyDescriptor::id);
     return found == type->properties.end() ? nullptr : &*found;
 }
-void InsertKey(AnimationTrack& track, float time, const std::vector<float>& value) {
+void InsertKey(AnimationTrack& track, float time, const std::vector<float>& value,
+    std::optional<std::string> texture = std::nullopt) {
     const auto found = std::ranges::find_if(track.keys, [time](const auto& key) { return std::abs(key.time - time) < .0001f; });
     if(found != track.keys.end()) {
         found->value = value;
+        found->texture = std::move(texture);
     } else {
-        track.keys.push_back({time, value, {}, {}});
+        track.keys.push_back({time, value, {}, {}, std::move(texture)});
         std::ranges::sort(track.keys, {}, &AnimationKey::time);
+    }
+}
+void InsertSampledKey(AnimationTrack& track, float time) {
+    if (track.materialType == "Texture2D") {
+        const auto* key = SampleSteppedAnimationKey(track, time);
+        if (key) {
+            InsertKey(track, time, {}, key->texture);
+        }
+    } else {
+        InsertKey(track, time, SampleAnimationTrack(track, time));
+    }
+}
+
+std::vector<PublicMaterialValue> MaterialBindings(const Level& level, const std::filesystem::path& fallback,
+    const PrimitiveRenderComponent& renderer) {
+    if (renderer.materialAsset.empty()) {
+        return {};
+    }
+    auto material = LoadMaterialAsset(level.MaterialContentRoot().empty() ? fallback : level.MaterialContentRoot(),
+        level.EngineMaterialContentRoot(), renderer.materialAsset);
+    if (!material) {
+        return {};
+    }
+    const auto stored = std::ranges::find(renderer.materialSlotOverrides, renderer.materialSlotName,
+        &MaterialSlotValues::value_type::first);
+    if (stored != renderer.materialSlotOverrides.end()) {
+        for (auto& parameter : material->publicValues) {
+            for (const auto& [id, value] : stored->second.graphValues) {
+                if (id == parameter.id && value.index() == parameter.value.index()) {
+                    parameter.value = value;
+                }
+            }
+        }
+    }
+    return std::move(material->publicValues);
+}
+
+void CaptureMaterialKey(AnimationTrack& track, float time, const DynamicGraphValue& value) {
+    if (const auto* texture = std::get_if<std::string>(&value)) {
+        InsertKey(track, time, {}, *texture);
+    } else {
+        std::visit([&](const auto& item) { InsertKey(track, time, PropertyNumbers(PropertyValue(item))); }, value);
     }
 }
 }
@@ -119,6 +170,35 @@ void AnimationStudioView::DrawClip(const EditorContext& context, AnimationClipDo
     }
     if(ImGui::BeginPopup("AddAnimatedProperty")) {
         auto entity = context.session.GetSelectedEntity();
+        const auto* level = context.session.GetLevel();
+        if (const auto* renderer = entity.IsAlive() ? entity.GetComponent<PrimitiveRenderComponent>() : nullptr;
+            renderer && level && clip.kind != AnimationClipKind::Skeletal) {
+            if (ImGui::BeginMenu("Material")) {
+                for (const auto& parameter : MaterialBindings(*level, document_.root, *renderer)) {
+                    if (parameter.resourceKind == GraphResourceKind::Sampler) {
+                        continue;
+                    }
+                    const bool duplicate = std::ranges::any_of(clip.tracks, [&](const auto& track) {
+                        return track.target.empty() && track.materialSlot == renderer->materialSlotName && track.property == parameter.id;
+                    });
+                    if (ImGui::MenuItem((parameter.label + "##" + parameter.id).c_str(), nullptr, false, !duplicate)) {
+                        AnimationTrack track;
+                        track.component = "PrimitiveRender";
+                        track.property = parameter.id;
+                        track.materialSlot = renderer->materialSlotName;
+                        track.materialType = parameter.type;
+                        if (parameter.type == "Boolean" || parameter.type == "Texture2D") {
+                            track.interpolation = AnimationInterpolation::Step;
+                        }
+                        CaptureMaterialKey(track, 0, parameter.value);
+                        clip.tracks.push_back(std::move(track));
+                        document_.selected = static_cast<int>(clip.tracks.size()) - 1;
+                        changed = true;
+                    }
+                }
+                ImGui::EndMenu();
+            }
+        }
         for(const auto& [id, type] : context.types.Types()) {
             if(!entity.IsAlive() || !type.contains(entity)) {
                 continue;
@@ -163,16 +243,18 @@ void AnimationStudioView::DrawClip(const EditorContext& context, AnimationClipDo
             ImGui::TextWrapped("ボーン: %s", TrackLabel(track).c_str());
         } else {
             changed |= AnimationStudioWidgets::TextField("対象（空=自身、子は名前/子の名前）", track.target);
-            ImGui::Text("%s.%s", track.component.c_str(), track.property.c_str());
+            ImGui::TextUnformatted(TrackLabel(track).c_str());
         }
         const char* modes[] = {"Step", "Linear", "CubicSpline"};
         int mode = static_cast<int>(track.interpolation);
-        if(ImGui::Combo("補間", &mode, modes, 3)) {
+        if (track.materialType == "Boolean" || track.materialType == "Texture2D") {
+            ImGui::TextDisabled("Step");
+        } else if (ImGui::Combo("補間", &mode, modes, 3)) {
             track.interpolation = static_cast<AnimationInterpolation>(mode);
             changed = true;
         }
         if(ImGui::Button("現在時刻へキー追加")) {
-            InsertKey(track, std::clamp(document_.time, 0.0f, clip.duration), SampleAnimationTrack(track, document_.time));
+            InsertSampledKey(track, std::clamp(document_.time, 0.0f, clip.duration));
             changed = true;
         }
         ImGui::SameLine();
@@ -182,7 +264,17 @@ void AnimationStudioView::DrawClip(const EditorContext& context, AnimationClipDo
             if(entity.IsAlive() && !track.target.empty()) {
                 entity = context.session.GetLevel()->Animations().Target(entity, track.target);
             }
-            if(property && entity.IsAlive()) {
+            if (track.materialSlot && entity.IsAlive()) {
+                const auto* renderer = entity.GetComponent<PrimitiveRenderComponent>();
+                if (renderer && renderer->materialSlotName == *track.materialSlot) {
+                    const auto definitions = MaterialBindings(*context.session.GetLevel(), document_.root, *renderer);
+                    const auto found = std::ranges::find(definitions, track.property, &PublicMaterialValue::id);
+                    if (found != definitions.end() && found->type == track.materialType) {
+                        CaptureMaterialKey(track, std::clamp(document_.time, 0.f, clip.duration), found->value);
+                        changed = true;
+                    }
+                }
+            } else if(property && entity.IsAlive()) {
                 auto current = property->get(entity);
                 if(current) {
                     InsertKey(track, std::clamp(document_.time, 0.0f, clip.duration), PropertyNumbers(*current));
@@ -198,6 +290,23 @@ void AnimationStudioView::DrawClip(const EditorContext& context, AnimationClipDo
             const float maximum = document_.key+1 == static_cast<int>(track.keys.size()) ? clip.duration : track.keys[document_.key+1].time - .0001f;
             changed |= ImGui::DragFloat("キー時刻", &key.time, .01f, minimum, maximum, "%.4f", ImGuiSliderFlags_AlwaysClamp);
             size_t channelBegin = 0, channelEnd = key.value.size();
+            if (key.texture && context.assets) {
+                PropertyValue value = *key.texture;
+                PropertyDescriptor descriptor;
+                descriptor.kind = PropertyKind::TextureAsset;
+                context.assets->Draw({.label = "Texture"}, value, descriptor, context.text, {}, -1);
+                if (const auto& reference = std::get<std::string>(value); reference != *key.texture) {
+                    key.texture = reference;
+                    changed = true;
+                }
+            } else if (track.materialType == "Boolean" && !key.value.empty()) {
+                bool value = key.value[0] != 0.f;
+                if (ImGui::Checkbox("Value", &value)) {
+                    key.value[0] = value ? 1.f : 0.f;
+                    changed = true;
+                }
+                channelEnd = 0;
+            }
             if(track.component == "$node" && track.property == "weights") {
                 ImGui::InputInt("先頭Morph channel", &morphChannelStart_, 4, 16);
                 morphChannelStart_ = std::clamp(morphChannelStart_, 0, static_cast<int>(key.value.size()) - 1);
@@ -352,7 +461,7 @@ void AnimationStudioView::DrawKeys(AnimationClipDocument& clip, bool& changed) {
             mouse.x <= origin.x + labelWidth + width && mouse.y >= y && mouse.y < y + row &&
             ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
             const float time = toTime(mouse.x);
-            InsertKey(track, time, SampleAnimationTrack(track, time));
+            InsertSampledKey(track, time);
             document_.selected = item.track;
             document_.time = time;
             changed = true;
@@ -383,7 +492,7 @@ void AnimationStudioView::DrawKeys(AnimationClipDocument& clip, bool& changed) {
 }
 ////////////////////////////////////////////////////////////////////////////////////////////
 void AnimationStudioView::DrawCurve(const AnimationTrack& track, float duration) {
-    if(track.keys.empty()) {
+    if(track.keys.empty() || track.materialType == "Texture2D") {
         return;
     }
     const ImVec2 size{(std::max)(100.0f, ImGui::GetContentRegionAvail().x), 150};

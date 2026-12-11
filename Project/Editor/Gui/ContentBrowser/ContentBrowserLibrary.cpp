@@ -214,7 +214,7 @@ void ContentBrowserPanel::DrawLibrary(const EditorContext &context) {
         virtualView_ = "Modified";
         folders_.clear();
         for (size_t index = 0; index < roots_.size(); ++index) {
-            if (!roots_[index].engine && !roots_[index].plugin) {
+            if (!roots_[index].readOnly) {
                 folders_.push_back({index, roots_[index].catalog->Root()});
             }
         }

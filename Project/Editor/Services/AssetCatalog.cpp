@@ -4,21 +4,34 @@
 #include "Platform/FileSystem/AssetIdentity.h"
 
 namespace NexusEngine {
-AssetCatalog::AssetCatalog(std::filesystem::path root) {
+AssetCatalog::AssetCatalog(std::filesystem::path root, bool readOnly) : readOnly_(readOnly) {
     std::error_code error;
     root_ = std::filesystem::weakly_canonical(root, error);
     if (error)
         root_ = std::move(root);
     current_ = root_;
 }
+bool AssetCatalog::ReadOnly() const noexcept {
+    return readOnly_;
+}
 std::string AssetCatalog::Utf8(const std::filesystem::path &path) {
     auto value = path.u8string();
     return {reinterpret_cast<const char *>(value.data()), value.size()};
 }
 Result<std::string> AssetCatalog::StableReference(const std::filesystem::path &file) const {
+    if (readOnly_) {
+        auto id = ReadAssetIdentity(root_, file);
+        if (id.empty()) {
+            return std::unexpected(Error(ErrorCategory::Resource, 297, "Read-only asset has no published identity."));
+        }
+        return id;
+    }
     return EnsureAssetIdentity(root_, file);
 }
 Result<void> AssetCatalog::Rename(const std::filesystem::path &source, const std::filesystem::path &destination) {
+    if (readOnly_) {
+        return std::unexpected(Error(ErrorCategory::Resource, 297, "Cannot rename an asset in a read-only Content root."));
+    }
     auto renamed = RenameAssetWithIdentity(root_, source, destination);
     if (renamed) {
         cache_.clear();

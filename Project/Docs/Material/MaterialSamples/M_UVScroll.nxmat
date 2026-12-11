@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "template": "Unlit",
+  "parameters": {
+    "baseColorTexture": "engine://Textures/Develop/Dark/texture_01.png"
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": 1,
+        "type": "CustomHlsl",
+        "expression": "float4(frac(time * 0.18), frac(time * 0.06), 0, 0)",
+        "fallback": 0
+      }
+    ],
+    "outputs": {
+      "uvOffset": 1
+    }
+  }
+}

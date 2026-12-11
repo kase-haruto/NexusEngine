@@ -49,6 +49,9 @@ namespace NexusEngine {
 			std::array<float, 4> emissiveOcclusion {};
 			std::array<uint32_t, 4> extraMaps {};
             std::array<float, 4> uvTransform {1, 1, 0, 0};
+            std::array<float, 4> textureProjection {};
+            std::array<uint32_t, 4> graphParameters {};
+            std::array<float, 4> graphBaseColor {}, graphPbr {}, graphEmissive {}, graphCamera {}, graphTint {};
 		};
 		struct Constants {
 			Matrix4x4 inverseViewProjection;
@@ -64,8 +67,9 @@ namespace NexusEngine {
 			std::array<uint32_t,4> probeTrace {}; //< レイUAV・方向位相・フィードバック有効・予約
 			std::array<uint32_t,4> reflectionTargets {}; //< Specular UAV, guide UAV, reserved
 		};
-		static_assert(sizeof(InstanceData) == 80 && sizeof(GeometryData) == 160 && sizeof(Constants) == 464);
-		[[nodiscard]] Result<void> CreatePipeline();
+		static_assert(sizeof(InstanceData) == 80 && sizeof(GeometryData) == 272 && sizeof(Constants) == 464);
+		[[nodiscard]] Result<void> CreatePipeline(const std::vector<std::string>& graphs);
+        std::vector<std::string> pipelineGraphs_;
 		[[nodiscard]] Result<void> CreateReflectionFilter();
 		[[nodiscard]] Result<void> InitializeTimings(uint32_t frames);
 		void BeginTimings(ID3D12GraphicsCommandList*,uint32_t frame);

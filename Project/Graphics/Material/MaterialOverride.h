@@ -1,9 +1,15 @@
 #pragma once
+#include <variant>
 #include "Foundation/Reflection/ReflectionMarkers.h"
 NEXUS_REFLECT_VALUE(MaterialOverride, "MaterialOverride", enabled, slot, baseColor, metallic, roughness, normalScale, emissive, occlusionStrength)
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <optional>
+#include <vector>
+#include <utility>
+#include <string>
+#include <string_view>
 
 namespace NexusEngine {
 /*-----------------------------------------------------------------------------------------
@@ -40,4 +46,19 @@ struct MaterialOverride {
         emission = {emissive[0], emissive[1], emissive[2], occlusionStrength};
     }
 };
+// Runtimeと保存済みSlotで共有する。各値は下位マテリアルの対応パラメータだけを上書きする。
+using DynamicGraphValue = std::variant<float, std::array<float, 4>, bool, std::array<float, 2>, std::array<float, 3>, std::string>;
+struct DynamicMaterialValues {
+    std::optional<std::array<float, 4>> baseColor;
+    std::optional<float> metallic, roughness, normalScale, occlusionStrength;
+    std::optional<std::array<float, 3>> emissive;
+    std::vector<std::pair<std::string, DynamicGraphValue>> graphValues;
+    bool operator==(const DynamicMaterialValues&) const = default;
+    bool IsValid() const;
+    void Apply(std::array<float, 4>& color, std::array<float, 4>& pbr, std::array<float, 4>& emission) const;
+};
+using MaterialSlotValues = std::vector<std::pair<std::string, DynamicMaterialValues>>;
+void MergeMaterialValues(DynamicMaterialValues& target, const DynamicMaterialValues& source);
+std::string SerializeMaterialSlots(const MaterialSlotValues& slots);
+std::optional<MaterialSlotValues> ParseMaterialSlots(std::string_view source);
 }

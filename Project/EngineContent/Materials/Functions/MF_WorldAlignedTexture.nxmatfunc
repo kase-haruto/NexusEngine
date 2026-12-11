@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "inputs": {
+    "TileSize": {
+      "type": "Float",
+      "default": 1.0
+    }
+  },
+  "outputs": {
+    "Value": {
+      "type": "Float4",
+      "node": 2
+    }
+  },
+  "nodes": [
+    {
+      "id": 1,
+      "type": "FunctionInput",
+      "name": "TileSize"
+    },
+    {
+      "id": 2,
+      "type": "WorldAlignedTexture",
+      "map": "BaseColor",
+      "b": 1
+    }
+  ]
+}

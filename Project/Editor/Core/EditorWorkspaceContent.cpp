@@ -18,8 +18,24 @@ void EditorWorkspace::InitializeContentServices(const std::filesystem::path &roo
     contentBrowser_ = std::make_shared<ContentBrowserServices>();
     auto &service = *contentBrowser_;
     service.settings = &settings_;
-    service.contentChanged = [this] {
+    const auto invalidateAnimationMaterials = [this] {
+        if (auto* level = session_.GetLevel()) {
+            level->Animations().InvalidateMaterials();
+        }
+        if (auto* preview = session_.HasAnimationPreview() ? session_.GetPreviewLevel() : nullptr) {
+            preview->Animations().InvalidateMaterials();
+        }
+        if (auto* studio = AnimationStudio().PreviewLevel()) {
+            studio->Animations().InvalidateMaterials();
+        }
+    };
+    service.contentChanged = [this, invalidateAnimationMaterials] {
+        invalidateAnimationMaterials();
         assetEditor_.RefreshPreviews(false);
+    };
+    service.materialSaved = [this, invalidateAnimationMaterials] {
+        invalidateAnimationMaterials();
+        assetEditor_.RefreshPreviews();
     };
     service.showInspector = [this] {
         panels_.Open("Details");
@@ -80,16 +96,33 @@ void EditorWorkspace::InitializeContentServices(const std::filesystem::path &roo
         }, [this](const auto& folder) {
             return !session_.IsPlaying() && ResolveProjectPath(assets_->Root(), folder).has_value();
         }});
+    for (const bool blockout : {false, true}) {
+        service.assetCreators["asset.material"].push_back({
+            blockout ? "material.createBlockout" : "material.createPBR", "asset_material",
+            [this, blockout](const std::filesystem::path& folder) -> Result<void> {
+                auto created = contentBrowser_->CreateMaterial(folder, "M_", blockout ? "Blockout" : "StandardPBR");
+                if (!created) {
+                    return std::unexpected(created.error());
+                }
+                return {};
+            }, [this](const std::filesystem::path& folder) {
+                return !session_.IsPlaying() && ResolveProjectPath(assets_->Root(), folder).has_value();
+            }});
+    }
     service.library.Initialize(&settings_, AssetCatalog::Utf8(assets_->Root()), config);
     service.AddRoot("Content", "browser.assets", "content", *assets_);
     service.AddRoot("Source", "browser.source", "source", *sources_, false, true);
     service.AddRoot("Levels", "asset.level", "asset_level", *levels_);
     service.AddOwnedRoot("Config", "Config", "settings", config, true, false, false, false);
     std::error_code error;
-    const auto engineAssets = engineRoot / "Resources/Assets";
+    const auto engineAssets = engineRoot / "EngineContent";
     if (!engineRoot.empty() && std::filesystem::is_directory(engineAssets, error) && !error &&
         !SameFilePath(engineAssets, assets_->Root())) {
-        service.AddOwnedRoot("Engine", "cb.engineContent", "content", engineAssets, true, false, true, false);
+        service.AddOwnedRoot("Engine", "cb.engineContentRoot", "content", engineAssets, true, false, true, false);
+    }
+    const auto editorAssets = engineRoot / "Resources/Editor";
+    if (!engineRoot.empty() && std::filesystem::is_directory(editorAssets, error) && !error) {
+        service.AddOwnedRoot("Editor", "cb.editorContent", "content", editorAssets, true, false, false, false);
     }
     const auto plugins = root / "Plugins";
     if (std::filesystem::is_directory(plugins, error) && !error) {

@@ -8,7 +8,8 @@ bool Occluded(float3 origin, float3 direction, float maxDistance) {
     // 始点は既に幾何法線で移動済み。TMinにも同じbiasを掛けると、
     // 角付近で隣接する壁を飛び越えて光が漏れるため二重の除外を避ける。
     ray.TMin = 0; ray.TMax = maxDistance;
-    TraceRay(opticalScene, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,
+    const uint flags = probeTrace.w != 0 ? RAY_FLAG_FORCE_NON_OPAQUE : RAY_FLAG_FORCE_OPAQUE;
+    TraceRay(opticalScene, flags | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,
         255, 0, 1, 0, ray, blocker);
     return blocker.hit != 0;
 }
@@ -16,7 +17,8 @@ Surface GIIntersect(float3 origin, float3 direction) {
     Surface hit = (Surface)0;
     RayDesc ray; ray.Origin = origin; ray.Direction = direction;
     ray.TMin = 0; ray.TMax = rayParameters.y;
-    TraceRay(opticalScene,RAY_FLAG_FORCE_OPAQUE,255,0,1,0,ray,hit);
+    const uint flags = probeTrace.w != 0 ? RAY_FLAG_FORCE_NON_OPAQUE : RAY_FLAG_FORCE_OPAQUE;
+    TraceRay(opticalScene,flags,255,0,1,0,ray,hit);
     return hit;
 }
 uint GIHash(uint value) {
