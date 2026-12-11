@@ -823,13 +823,14 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
         }
         nodeEditor_.ClearSelection();
     }
-    if(hovered && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && !ImGui::IsAnyItemActive()) {
-        int node = 0, link = 0;
-        contextState_ = nodeEditor_.HoveredNode(node) && node >= 10 ? node - 10 : -1;
-        contextTransition_ = contextState_ < 0 && nodeEditor_.HoveredLink(link) && link >= 10 ? link - 10 : -1;
-        const auto mouse = ImGui::GetMousePos();
-        const auto pan = nodeEditor_.Panning();
-        contextGraphPosition_ = {(mouse.x - origin.x - pan[0]) / drawZoom, (mouse.y - origin.y - pan[1]) / drawZoom};
+    UI::NodeEditor::ContextHit hit{};
+    if (nodeEditor_.ContextClick({origin.x, origin.y}, drawZoom, hit)) {
+        // ステートのピンを右クリックした場合も所属ステートの操作を維持する。
+        const int node = hit.target == UI::NodeEditor::ContextTarget::Node ? hit.id :
+            hit.target == UI::NodeEditor::ContextTarget::Pin ? hit.id / 3 : 0;
+        contextState_ = node >= 10 ? node - 10 : -1;
+        contextTransition_ = hit.target == UI::NodeEditor::ContextTarget::Link && hit.id >= 10 ? hit.id - 10 : -1;
+        contextGraphPosition_ = hit.position;
         ImGui::OpenPopup("Controller Context");
     }
     bool openTransition = false;
@@ -918,12 +919,8 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
     } else if(zoomIn || zoomOut) {
         const float targetZoom = zoomIn ? drawZoom * 1.15f : drawZoom / 1.15f;
         nodeZoom_ = nodeEditor_.ZoomAt(drawZoom, targetZoom, {size[0]*.5f,size[1]*.5f});
-    } else if(hovered && !ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(0) && !ImGui::IsMouseDown(1) &&
-        !ImGui::IsMouseDown(2) && ImGui::GetIO().MouseWheel != 0) {
-        const auto mouse = ImGui::GetMousePos();
-        const auto wheel = std::clamp(ImGui::GetIO().MouseWheel, -20.0f, 20.0f);
-        nodeZoom_ = nodeEditor_.ZoomAt(drawZoom, drawZoom * std::pow(1.15f, wheel),
-            {mouse.x - origin.x, mouse.y - origin.y});
+    } else if (hovered) {
+        nodeZoom_ = nodeEditor_.ZoomFromWheel(drawZoom, {origin.x, origin.y});
     }
     ImGui::EndChild();
 }

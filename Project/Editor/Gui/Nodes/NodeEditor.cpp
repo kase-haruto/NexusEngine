@@ -11,6 +11,7 @@ struct NodeEditor::Impl {
     ImNodesContext* previous = nullptr;
     ImGuiStyle gui;
     ImNodesStyle nodes;
+    std::vector<int> errors; //< 描画済み領域に診断枠を追加するノードだけ保持
     std::vector<int> arrows; //< Canvasの描画中に登録された有向Link
     bool session = false, canvas = false;
 };
@@ -55,7 +56,15 @@ void NodeEditor::BeginCanvas(float zoom, bool detachLinksWithPinDrag) {
     ImGui::GetStyle().ScaleAllSizes(zoom);
     ImGui::PushFont(nullptr, impl_->gui.FontSizeBase * (std::max)(.65f, zoom));
     auto& style = ImNodes::GetStyle();
-    style.GridSpacing *= zoom;
+    // 小目盛と主目盛の強さを分け、テーマ変更後も背景とノードの境界を保つ。
+    style.Flags |= ImNodesStyleFlags_GridLinesPrimary;
+    style.GridSpacing = 18.f * zoom;
+    style.NodeCornerRounding = 5.f;
+    style.PinCircleRadius = 4.f;
+    style.Colors[ImNodesCol_GridBackground] = ImGui::GetColorU32(ImGuiCol_WindowBg);
+    style.Colors[ImNodesCol_NodeBackground] = ImGui::GetColorU32(ImGuiCol_FrameBg);
+    style.Colors[ImNodesCol_NodeBackgroundHovered] = style.Colors[ImNodesCol_NodeBackground];
+    style.Colors[ImNodesCol_NodeBackgroundSelected] = style.Colors[ImNodesCol_NodeBackground];
     for(auto index : {ImNodesCol_GridLine, ImNodesCol_GridLinePrimary}) {
         auto color = ImGui::ColorConvertU32ToFloat4(style.Colors[index]);
         color.w *= .55f;
@@ -80,6 +89,7 @@ void NodeEditor::BeginCanvas(float zoom, bool detachLinksWithPinDrag) {
     ImGui::PushID(impl_->context);
     ImNodes::BeginNodeEditor();
     impl_->arrows.clear();
+    impl_->errors.clear();
     impl_->canvas = true;
 }
 void NodeEditor::EndCanvas() {
@@ -117,6 +127,29 @@ void NodeEditor::EndCanvas() {
         }
         draw->PopClipRect();
     }
+    // 当フレームの選択とドラッグ位置は EndNodeEditor の後で確定する。
+    if (draw) {
+        const auto bounds = impl_->context->CanvasRectScreenSpace;
+        draw->PushClipRect(bounds.Min, bounds.Max, true);
+        for (const auto id : SelectedNodes()) {
+            const auto index = editor.Nodes.IdMap.GetInt(static_cast<ImGuiID>(id), -1);
+            if (index >= 0) {
+                const auto& rect = editor.Nodes.Pool[index].Rect;
+                draw->AddRect(rect.Min, rect.Max, ImGui::GetColorU32(ImGuiCol_NavCursor),
+                    ImNodes::GetStyle().NodeCornerRounding, 2.f);
+            }
+        }
+        for (const auto id : impl_->errors) {
+            const auto index = editor.Nodes.IdMap.GetInt(static_cast<ImGuiID>(id), -1);
+            if (index >= 0) {
+                const auto& rect = editor.Nodes.Pool[index].Rect;
+                constexpr ImVec2 inset{3.f, 3.f};
+                draw->AddRect(rect.Min + inset, rect.Max - inset, IM_COL32(232, 100, 95, 255),
+                    ImNodes::GetStyle().NodeCornerRounding);
+            }
+        }
+        draw->PopClipRect();
+    }
     ImGui::PopID();
     ImNodes::PopAttributeFlag();
     ImGui::PopFont();
@@ -124,8 +157,11 @@ void NodeEditor::EndCanvas() {
     ImNodes::GetStyle() = impl_->nodes;
     impl_->canvas = false;
 }
-void NodeEditor::BeginNode(int id) {
+void NodeEditor::BeginNode(int id, bool error) {
     ImNodes::BeginNode(id);
+    if (error) {
+        impl_->errors.push_back(id);
+    }
 }
 void NodeEditor::EndNode() {
     ImNodes::EndNode();
@@ -136,14 +172,26 @@ void NodeEditor::BeginTitle() {
 void NodeEditor::EndTitle() {
     ImNodes::EndNodeTitleBar();
 }
-void NodeEditor::BeginInput(int id) {
-    ImNodes::BeginInputAttribute(id);
+void NodeEditor::BeginInput(int id, uint32_t color, bool connected) {
+    if (color) {
+        ImNodes::PushColorStyle(ImNodesCol_Pin, color);
+    }
+    ImNodes::BeginInputAttribute(id, connected ? ImNodesPinShape_CircleFilled : ImNodesPinShape_Circle);
+    if (color) {
+        ImNodes::PopColorStyle();
+    }
 }
 void NodeEditor::EndInput() {
     ImNodes::EndInputAttribute();
 }
-void NodeEditor::BeginOutput(int id) {
-    ImNodes::BeginOutputAttribute(id);
+void NodeEditor::BeginOutput(int id, uint32_t color, bool connected) {
+    if (color) {
+        ImNodes::PushColorStyle(ImNodesCol_Pin, color);
+    }
+    ImNodes::BeginOutputAttribute(id, connected ? ImNodesPinShape_CircleFilled : ImNodesPinShape_Circle);
+    if (color) {
+        ImNodes::PopColorStyle();
+    }
 }
 void NodeEditor::EndOutput() {
     ImNodes::EndOutputAttribute();
@@ -156,9 +204,13 @@ void NodeEditor::EndStatic() {
 }
 void NodeEditor::PushTitleColor(uint32_t color) {
     ImNodes::PushColorStyle(ImNodesCol_TitleBar, color);
+    ImNodes::PushColorStyle(ImNodesCol_TitleBarHovered, color);
+    ImNodes::PushColorStyle(ImNodesCol_TitleBarSelected, color);
 }
 void NodeEditor::PopTitleColor() {
-    ImNodes::PopColorStyle();
+    for (int index = 0; index != 3; ++index) {
+        ImNodes::PopColorStyle();
+    }
 }
 void NodeEditor::SetDraggable(int id, bool enabled) {
     ImNodes::SetNodeDraggable(id, enabled);
@@ -181,6 +233,37 @@ bool NodeEditor::LinkCreated(int& output, int& input) const {
 bool NodeEditor::LinkDestroyed(int& id) const {
     return ImNodes::IsLinkDestroyed(&id);
 }
+bool NodeEditor::ContextClick(std::array<float, 2> origin, float zoom, ContextHit& hit) const {
+    if (!ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) ||
+        !impl_->context->CanvasRectScreenSpace.Contains(ImGui::GetMousePos()) || !ImGui::IsMouseReleased(ImGuiMouseButton_Right) ||
+        ImGui::IsAnyItemActive()) {
+        return false;
+    }
+    const auto mouse = ImGui::GetMousePos();
+    const auto pan = Panning();
+    hit = {ContextTarget::Canvas, 0, {(mouse.x - origin[0] - pan[0]) / zoom,
+        (mouse.y - origin[1] - pan[1]) / zoom}};
+    if (ImNodes::IsPinHovered(&hit.id)) {
+        hit.target = ContextTarget::Pin;
+    } else if (HoveredNode(hit.id)) {
+        hit.target = ContextTarget::Node;
+    } else if (HoveredLink(hit.id)) {
+        hit.target = ContextTarget::Link;
+    }
+    return true;
+}
+
+float NodeEditor::ZoomFromWheel(float zoom, std::array<float, 2> origin) {
+    const float wheel = std::clamp(ImGui::GetIO().MouseWheel, -20.f, 20.f);
+    if (!ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) ||
+        !impl_->context->CanvasRectScreenSpace.Contains(ImGui::GetMousePos()) || wheel == 0.f || ImGui::IsAnyItemActive() ||
+        ImGui::IsMouseDown(0) || ImGui::IsMouseDown(1) || ImGui::IsMouseDown(2)) {
+        return zoom;
+    }
+    const auto mouse = ImGui::GetMousePos();
+    return ZoomAt(zoom, zoom * std::pow(1.15f, wheel), {mouse.x - origin[0], mouse.y - origin[1]});
+}
+
 bool NodeEditor::HoveredNode(int& id) const {
     return ImNodes::IsNodeHovered(&id);
 }

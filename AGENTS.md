@@ -42,6 +42,10 @@
 - 実装作業に適用する完了条件、ビルド前の確認、最終検証の手順は [Project/Agent/AGENT.md](Project/Agent/AGENT.md) に従う。
 - 長い依頼では仕様の正本、今回の必須項目と対象外、作業ツリー／ブランチ、通常のビルドターゲットを先に特定する。詳細な事例と依頼文の例は Obsidian の「マテリアル改修の振り返りと再発防止」を参照する。
 
+## C++ の反復検証
+
+- エディターを起動して C++ を調整する作業では、対応する Debug／Develop x64 ターゲットと Live++ の有効化ログを最初に確認し、対応範囲の変更は Live++ で実機に反映する。適用範囲と通常ビルドへの切替条件は [Project/Agent/AGENT.md](Project/Agent/AGENT.md) に従う。
+
 ## Obsidian Vault連携
 
 - 共有作業台としてObsidian Vault（GitHub非公開リポジトリ `KHart-Dev/dev-vault`）を使う。

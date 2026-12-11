@@ -104,7 +104,8 @@
     <ClCompile Include="..\ThirdParty\imgui\imgui_tables.cpp" />
     <ClCompile Include="..\ThirdParty\imgui\imgui_widgets.cpp" />
   </ItemGroup>
-  <ItemGroup><ClCompile Include="..\Editor\Gui\ViewportTools.cpp" /></ItemGroup>
+  <ItemGroup><ClCompile Include="..\Editor\Gui\ViewportTools.cpp" />
+    <ClCompile Include="..\Editor\Gui\Widgets\PreviewOrbit.cpp" /></ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\Editor\Core\EditorWorkspace.cpp" />
     <ClCompile Include="..\Editor\Gui\Panels\RuntimeChangesView.cpp" />

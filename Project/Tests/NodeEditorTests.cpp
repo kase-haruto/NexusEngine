@@ -1,4 +1,5 @@
 #include "Editor/Gui/Nodes/NodeEditor.h"
+#include "Editor/Gui/Widgets/PreviewOrbit.h"
 #include "ThirdParty/imnodes/imnodes.h"
 #include <cmath>
 #include <iostream>
@@ -23,6 +24,49 @@ void DrawNode(UI::NodeEditor& editor) {
     ImGui::TextUnformatted("Output");
     editor.EndOutput();
     editor.EndNode();
+}
+// カメラ入力はNative Windowに依存させず、本番と同じImGui itemへ右・中ボタンを送る。
+void CheckSharedPreviewCamera(ImGuiIO& io) {
+    float yaw = 0.f, pitch = 0.f, distance = 4.f;
+    Vector3 pan{};
+    const auto frame = [&] {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({30.f, 30.f});
+        ImGui::SetNextWindowSize({400.f, 260.f});
+        ImGui::SetNextWindowFocus();
+        ImGui::Begin("Preview input");
+        const bool focused = UI::DrawPreviewOrbitSurface(2, {340.f, 192.f}, {}, yaw, pitch, distance, pan, .15f, 1000.f);
+        ImGui::End();
+        ImGui::Render();
+        return focused;
+    };
+    io.AddMousePosEvent(120.f, 120.f);
+    frame();
+    frame();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+    frame();
+    io.AddMousePosEvent(150.f, 144.f);
+    frame();
+    ExpectNodes(yaw > .3f && pitch > .2f && pan.LengthSquared() == 0.f,
+        "Preview right drag did not orbit independently of pan.");
+    io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+    frame();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Middle, true);
+    frame();
+    io.AddMousePosEvent(190.f, 165.f);
+    frame();
+    ExpectNodes(pan.LengthSquared() > .01f && yaw < .4f && pitch < .32f,
+        "Preview middle drag changed the orbit or did not pan.");
+    io.AddMouseButtonEvent(ImGuiMouseButton_Middle, false);
+    frame();
+    io.AddMouseWheelEvent(0.f, 1.f);
+    frame();
+    ExpectNodes(distance < 4.f, "Preview did not zoom on the wheel.");
+    io.AddKeyEvent(ImGuiKey_F, true);
+    ExpectNodes(frame(), "Preview focus shortcut was not handled over the image.");
+    UI::FocusPreviewOrbit(distance, pan, 4.f);
+    ExpectNodes(distance == 4.f && pan.LengthSquared() == 0.f && yaw > .3f,
+        "Preview focus did not restore framing while retaining the orbit.");
 }
 }
 void RunNodeEditorTests() {
@@ -80,7 +124,9 @@ void RunNodeEditorTests() {
             ImGui::Render();
         }
     }
+    CheckSharedPreviewCamera(io);
     ImGui::DestroyContext();
+    std::cout << "PASS: shared preview right drag, middle drag, wheel zoom and focus\n";
     std::cout << "PASS: shared ImNodes wrapper context/selection/view isolation, nested restoration and cursor anchored zoom\n";
 }
 }

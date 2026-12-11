@@ -21,13 +21,14 @@ public:
     void EndSession();
     void BeginCanvas(float zoom = 1, bool detachLinksWithPinDrag = true);
     void EndCanvas();
-    void BeginNode(int id);
+    // 色とピン形状は呼び出し元のデータ型に従い、描画は両エディターで共有する。
+    void BeginNode(int id, bool error = false);
     void EndNode();
     void BeginTitle();
     void EndTitle();
-    void BeginInput(int id);
+    void BeginInput(int id, uint32_t color = 0, bool connected = true);
     void EndInput();
-    void BeginOutput(int id);
+    void BeginOutput(int id, uint32_t color = 0, bool connected = true);
     void EndOutput();
     void BeginStatic(int id);
     void EndStatic();
@@ -38,6 +39,15 @@ public:
     void Link(int id, int output, int input, uint32_t color = 0, bool directed = false);
     bool LinkCreated(int& output, int& input) const;
     bool LinkDestroyed(int& id) const;
+    enum class ContextTarget { Canvas, Node, Pin, Link };
+    struct ContextHit {
+        ContextTarget target;
+        int id;
+        std::array<float, 2> position;
+    };
+    /** キャンバスの右クリックと座標変換を共通化し、クリック対象の優先順位を揃える。 */
+    bool ContextClick(std::array<float, 2> origin, float zoom, ContextHit& hit) const;
+    float ZoomFromWheel(float zoom, std::array<float, 2> origin);
     bool HoveredNode(int& id) const;
     bool HoveredLink(int& id) const;
     bool NodeSelected(int id) const;

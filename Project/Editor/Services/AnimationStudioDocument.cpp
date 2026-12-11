@@ -1,3 +1,4 @@
+#include "Editor/Gui/Widgets/PreviewOrbit.h"
 #include "AnimationStudioDocument.h"
 #include "Editor/Core/EditorSession.h"
 #include "Graphics/Model/ModelAssetLibrary.h"
@@ -673,8 +674,7 @@ void AnimationStudioDocument::PreparePreviewCamera(Level& level, RenderScene& sc
     }
     const auto* camera = actor.GetComponent<CameraComponent>();
     const float fov = camera ? std::clamp(camera->verticalFieldOfViewRadians, .01f, 3.0f) : .785398f;
-    const Vector3 forward{std::cos(previewPitch) * std::sin(previewYaw), -std::sin(previewPitch),
-        std::cos(previewPitch) * std::cos(previewYaw)};
+    const auto forward = UI::PreviewOrbitForward(previewYaw, previewPitch);
     const auto world = MakeAffineMatrix(Vector3::One(), Quaternion::FromEulerRadians({previewPitch, previewYaw, 0}),
         center - forward * previewDistance);
     if(const auto view = TryInverse(world)) {

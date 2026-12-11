@@ -1058,7 +1058,7 @@ void EditorWorkspace::Draw(const InputFrame* editorInput) {
     const auto& io = ImGui::GetIO();
     if((!terminal || !terminal->CapturesKeyboard()) && !io.WantTextInput && !ImGui::IsAnyItemActive() && !viewportTools_.IsManipulating() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
         commands_.Dispatch(io.KeyCtrl, io.KeyShift, io.KeyAlt, [this](int key) {
-            return ((!renderGraph_.capturesKeyboard && !animationStudio_.focused && !curveDocument_.focused && !rigDocument_.focused) || key==ImGuiKey_F5) && ImGui::IsKeyPressed(static_cast<ImGuiKey>(key), false);
+            return ((!renderGraph_.capturesKeyboard && !animationStudio_.focused && !curveDocument_.focused && !rigDocument_.focused && !UI::IsMaterialEditorFocused()) || key==ImGuiKey_F5) && ImGui::IsKeyPressed(static_cast<ImGuiKey>(key), false);
         });
     if(showAbout_) { ImGui::OpenPopup("###About"); showAbout_ = false; }
     if(ImGui::BeginPopupModal(text_.Label("help.about", "About").c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {

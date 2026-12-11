@@ -17,9 +17,13 @@
 #include "Editor/Runtime/ViewportSession.h"
 #include "Editor/Gui/Nodes/NodeEditor.h"
 #include "Editor/Gui/Widgets/SearchBar.h"
+#include "Editor/Gui/Widgets/EditorIconButton.h"
+#include "Editor/Gui/Widgets/PreviewOrbit.h"
+#include "ThirdParty/imgui/imgui_internal.h"
 #include <fstream>
 #include <algorithm>
 #include <chrono>
+#include <charconv>
 #include <cmath>
 #include <set>
 
@@ -40,7 +44,18 @@ struct MaterialInspectorDocument {
     std::optional<ResolvedMaterialAsset> savedPreview;
     bool compareSaved = false;
     float graphZoom = 1.f;
-    std::string graphSearch;
+    std::string graphSearch, nodeMenuSearch;
+    UI::NodeEditor::ContextHit graphContext{};
+    std::array<float, 2> graphOutputPosition{320.f, 50.f};
+    std::map<int, std::array<float, 2>> graphFallbackPositions; //< 配置を持たない旧ノードの表示用
+    std::array<float, 2> graphPanning{}; //< Undo/RedoでNodeEditorを再生成しても視点を復元する。
+    std::optional<int> diagnosticNode;
+    bool graphMoving = false;
+    std::vector<int> pendingSelection; //< 次フレームでノード寸法が確定してから選択する。
+    std::string graphActionMessage;
+    std::string compileStatus; //< 下部ステータスと診断ポップアップで共有する。
+    std::vector<int> selection;
+    bool frameGraph = true;
     struct GraphCompileResult {
         std::string graph, hlsl;
         Result<std::vector<uint8_t>> code;
@@ -49,7 +64,7 @@ struct MaterialInspectorDocument {
     std::string requestedGraph, compiledGraph, compileError, generatedHlsl;
     bool compileSucceeded = false;
     bool autoCompile = false;
-    std::string functionEditorName, functionEditorText, functionEditorError;
+    std::string functionEditorName, functionEditorText, functionEditorError, functionInputName;
     std::string standaloneFunctionText;
     int previewNode = 0;
     int evaluatedPreviewNode = 0;
@@ -62,6 +77,202 @@ struct MaterialInspectorDocument {
 namespace NexusEngine::UI {
 namespace {
 using Json = nlohmann::json;
+
+bool MaterialToolbarButton(const char* icon, const char* label) {
+    const auto* texture = FindEditorIcon(icon);
+    if (!texture) {
+        return ImGui::Button(label);
+    }
+    // 画像とラベルを単一のボタン領域に含め、ラベルの配置だけを右へずらす。
+    const float side = ImGui::GetFontSize();
+    const auto& style = ImGui::GetStyle();
+    const float iconSpace = side + style.ItemInnerSpacing.x;
+    const auto labelSize = ImGui::CalcTextSize(label);
+    const bool pressed = ImGui::Button((std::string("##") + label).c_str(),
+        {labelSize.x + iconSpace + style.FramePadding.x * 2, ImGui::GetFrameHeight()});
+    const auto min = ImGui::GetItemRectMin();
+    const ImVec2 content{min.x + style.FramePadding.x, min.y + style.FramePadding.y};
+    const auto region = ResolveEditorIconRegion(*texture, side);
+    auto* draw = ImGui::GetWindowDrawList();
+    draw->AddImage(*texture, content, {content.x + side, content.y + side},
+        region.uv0, region.uv1, ImGui::GetColorU32(region.tint));
+    draw->AddText({content.x + iconSpace, content.y}, ImGui::GetColorU32(ImGuiCol_Text), label);
+    return pressed;
+}
+
+
+std::string MaterialFieldLabel(std::string_view caption, const char* id, bool compact) {
+    auto label = std::string(caption) + "###" + id;
+    const float labelWidth = std::min(125.f, ImGui::GetContentRegionAvail().x * .48f) - ImGui::GetStyle().ItemInnerSpacing.x;
+    if (compact && ImGui::CalcTextSize(caption.data(), caption.data() + caption.size()).x > labelWidth) {
+        ImGui::TextWrapped("%.*s", static_cast<int>(caption.size()), caption.data());
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        label = std::string("###") + id;
+    }
+    return label;
+}
+
+std::filesystem::path MaterialLayoutPath(const EditorSettingsStore& settings) {
+    return settings.UserDirectory() / "MaterialEditorLayout.json";
+}
+
+void LoadMaterialLayout(MaterialEditorLayout& layout, const EditorSettingsStore* settings) {
+    if (layout.initialized || !settings) {
+        return;
+    }
+    layout.initialized = true;
+    std::ifstream file(MaterialLayoutPath(*settings), std::ios::binary);
+    if (!file) {
+        return;
+    }
+    const auto data = Json::parse(file, nullptr, false);
+    if (!data.is_object()) {
+        layout.message = "Could not load Material Editor layout";
+        return;
+    }
+    const auto read = [&](const char* key, auto& target) {
+        if (const auto value = data.find(key); value != data.end()) {
+            if constexpr (std::is_same_v<std::remove_reference_t<decltype(target)>, bool>) {
+                if (value->is_boolean()) {
+                    target = value->get<bool>();
+                }
+            } else if (value->is_number()) {
+                const float fraction = value->get<float>();
+                if (std::isfinite(fraction)) {
+                    target = std::clamp(fraction, .1f, .7f);
+                }
+            }
+        }
+    };
+    read("preview", layout.preview);
+    read("details", layout.details);
+    read("maximized", layout.maximized);
+    read("left", layout.left);
+    read("right", layout.right);
+    read("focusLeft", layout.focusLeft);
+}
+
+void DrawMaterialLayoutMenu(MaterialEditorLayout& layout, const EditorSettingsStore* settings) {
+    if (EditorIconButton("view_details", "Layout")) {
+        ImGui::OpenPopup("Material Layout");
+    }
+    if (!ImGui::BeginPopup("Material Layout")) {
+        return;
+    }
+    if (ImGui::MenuItem("Three panes", nullptr, layout.preview && layout.details && !layout.maximized)) {
+        layout.preview = true;
+        layout.details = true;
+        layout.maximized = false;
+    }
+    if (ImGui::MenuItem("Graph focus", nullptr, layout.preview && !layout.details && !layout.maximized)) {
+        layout.preview = true;
+        layout.details = false;
+        layout.maximized = false;
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem("Preview / Material Settings", nullptr, &layout.preview) ||
+        ImGui::MenuItem("Details / Parameters / Functions", nullptr, &layout.details)) {
+        layout.maximized = false;
+    }
+    ImGui::MenuItem(layout.maximized ? "Restore Graph" : "Maximize Graph", nullptr, &layout.maximized);
+    ImGui::Separator();
+    if (ImGui::MenuItem("Save Layout", nullptr, false, settings != nullptr)) {
+        const Json data{{"preview", layout.preview}, {"details", layout.details}, {"maximized", layout.maximized},
+            {"left", layout.left}, {"right", layout.right}, {"focusLeft", layout.focusLeft}};
+        const auto saved = WriteFileAtomically(MaterialLayoutPath(*settings), data.dump(2) + "\n");
+        layout.message = saved ? "Layout saved" : saved.error().GetMessageText();
+    }
+    if (ImGui::MenuItem("Reset Layout")) {
+        auto clipboard = std::move(layout.graphClipboard);
+        layout = {};
+        layout.graphClipboard = std::move(clipboard);
+        layout.initialized = true;
+        // リセットも保存済みのレイアウトに反映し、次回起動時に古い配置へ戻さない。
+        if (settings) {
+            const auto saved = WriteFileAtomically(MaterialLayoutPath(*settings), "{}\n");
+            layout.message = saved ? "Layout reset" : saved.error().GetMessageText();
+        }
+    }
+    ImGui::EndPopup();
+}
+
+void DrawMaterialSplitter(const char* id, float width, float height, float total, float direction,
+    float current, float minimum, float maximum, float& fraction) {
+    ImGui::SameLine(0.f, 0.f);
+    ImGui::InvisibleButton(id, {width, height});
+    const bool active = ImGui::IsItemActive();
+    const bool hover = ImGui::IsItemHovered();
+    if (active || hover) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+    }
+    const auto idKey = ImGui::GetItemID();
+    auto* storage = ImGui::GetStateStorage();
+    if (ImGui::IsItemActivated()) {
+        storage->SetFloat(idKey, current);
+    }
+    const float delta = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.f).x;
+    if ((active || ImGui::IsItemDeactivated()) && delta != 0.f) {
+        // 押下時点からの総移動を使い、表示幅のクランプと低フレームレートの影響を避ける。
+        fraction = std::clamp(storage->GetFloat(idKey, current) + delta * direction, minimum, maximum) / total;
+    }
+    const auto min = ImGui::GetItemRectMin();
+    const auto max = ImGui::GetItemRectMax();
+    const float x = (min.x + max.x) * .5f;
+    ImGui::GetWindowDrawList()->AddLine({x, min.y}, {x, max.y},
+        ImGui::GetColorU32(active || hover ? ImGuiCol_SeparatorHovered : ImGuiCol_Separator), active ? 2.f : 1.f);
+    ImGui::SameLine(0.f, 0.f);
+}
+
+void DrawMaterialStatus(MaterialInspectorDocument& document, bool readOnly, const std::string& layoutMessage) {
+    const bool hasError = !document.error.empty() || !document.previewError.empty() || !document.graphActionMessage.empty() ||
+        document.compileStatus == "Compile failed" || !document.functionEditorError.empty();
+    const bool hasCode = document.compileStatus == "Compiled" ||
+        (document.compileStatus == "Compile failed" && !document.generatedHlsl.empty());
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", readOnly ? "Read-only" : document.versioned != document.saved ? "Unsaved" : "Saved");
+    if (!document.compileStatus.empty()) {
+        ImGui::SameLine();
+        ImGui::TextUnformatted(document.compileStatus.c_str());
+    }
+    if (hasError || hasCode || !layoutMessage.empty()) {
+        ImGui::SameLine();
+        if (EditorIconButton("help.about", "Diagnostics")) {
+            ImGui::OpenPopup("Material diagnostics");
+        }
+    }
+    if (const auto graph = document.versioned.find("graph");
+        graph != document.versioned.end() && graph->is_object() && graph->contains("nodes") && (*graph)["nodes"].is_array()) {
+        const int count = static_cast<int>((*graph)["nodes"].size()) + 1;
+        if (ImGui::GetContentRegionAvail().x >= ImGui::CalcTextSize("100 nodes").x) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%d nodes", count);
+        }
+    }
+    if (ImGui::BeginPopup("Material diagnostics")) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetFontSize() * 25);
+        for (const auto* issue : {&document.error, &document.previewError, &document.functionEditorError,
+            &document.graphActionMessage}) {
+            if (!issue->empty()) {
+                ImGui::TextUnformatted(issue->c_str());
+            }
+        }
+        if (!layoutMessage.empty()) {
+            ImGui::TextUnformatted(layoutMessage.c_str());
+        }
+        if (document.compileStatus == "Compile failed") {
+            ImGui::TextUnformatted(document.compileError.c_str());
+        }
+        ImGui::PopTextWrapPos();
+        if (hasCode && ImGui::CollapsingHeader("Generated HLSL")) {
+            if (ImGui::SmallButton("Copy HLSL")) {
+                ImGui::SetClipboardText(document.generatedHlsl.c_str());
+            }
+            ImGui::InputTextMultiline("##GraphHlsl", &document.generatedHlsl,
+                {ImGui::GetFontSize() * 26.f, 180.f}, ImGuiInputTextFlags_ReadOnly);
+        }
+        ImGui::EndPopup();
+    }
+}
 
 Json MakeParameterGraph() {
     constexpr std::array fields{"baseColor", "metallic", "roughness", "emissive"};
@@ -170,41 +381,15 @@ void ExtractMaterialFunction(Json& graph, const std::vector<int>& selection, int
     graph = std::move(changed);
 }
 
-void DrawMaterialGraph(MaterialInspectorDocument& document,
-    const std::filesystem::path& project, const std::filesystem::path& engine,
-    const std::filesystem::path& file, const AssetCatalog& catalog) {
+// グラフ表示の有無を問わず、同じ編集処理を左右のパネルやメニューから使用する。
+void DrawMaterialLibrary(MaterialInspectorDocument& document, bool showFunctions, bool showParameters) {
     auto& asset = document.versioned;
-    constexpr const char* fields[]{"baseColor", "metallic", "roughness", "emissive"};
-    constexpr std::array attributeFields{"baseColor", "metallic", "roughness", "emissive",
-        "normal", "ambientOcclusion", "opacity"};
-    // 既存のピン番号を維持し、追加フィールドだけ空いている番号を使う。
-    constexpr std::array attributePins{1, 2, 4, 5, 7, 8, 9};
-    if (!asset.contains("graph")) {
-        const bool empty = ImGui::Button("Add Empty Graph");
-        ImGui::SameLine();
-        const bool convert = ImGui::Button("Convert Parameters to Graph");
-        if (!empty && !convert) {
-            return;
-        }
-        asset["graph"] = convert ? MakeParameterGraph() :
-            Json{{"nodes", Json::array()}, {"outputs", Json::object()}};
-    }
-    auto& graph = asset["graph"];
-    if (!graph.is_object() || !graph.contains("nodes") || !graph["nodes"].is_array() ||
-        !graph.contains("outputs") || !graph["outputs"].is_object()) {
-        ImGui::TextDisabled("Invalid material graph.");
+    if (!asset.contains("graph") || !asset["graph"].is_object()) {
+        ImGui::TextDisabled("Add a graph to edit its library.");
         return;
     }
-    // Graphの世代はノード配置を含めず、編集後の旧DXC結果をUIへ表示しない。
-    auto program = graph;
-    for (auto& node : program["nodes"]) {
-        if (node.is_object()) {
-            node.erase("position");
-        }
-    }
-    const auto values = asset.value("parameters", Json::object()).value("graphValues", Json::object());
-    const auto snapshot = Json{{"graph", std::move(program)}, {"parameters", {{"graphValues", values}}}}.dump();
-    if (ImGui::CollapsingHeader("Material Functions")) {
+    auto& graph = asset["graph"];
+    if (showFunctions) {
         if (ImGui::Button("Add Function")) {
             if (!graph.contains("functions")) {
                 graph["functions"] = Json::object();
@@ -253,7 +438,7 @@ void DrawMaterialGraph(MaterialInspectorDocument& document,
             }
         }
     }
-    if (ImGui::CollapsingHeader("Public Parameters")) {
+    if (showParameters) {
         if (!graph.contains("parameters")) {
             if (ImGui::Button("Create Public Parameters")) {
                 graph["parameters"] = Json::object();
@@ -402,6 +587,396 @@ void DrawMaterialGraph(MaterialInspectorDocument& document,
             }
         }
     }
+}
+
+void DrawMaterialNodeDetails(MaterialInspectorDocument& document) {
+    if (!document.versioned.contains("graph") || !document.versioned["graph"].is_object()) {
+        ImGui::TextDisabled("No material graph.");
+        return;
+    }
+    auto& graph = document.versioned["graph"];
+    if (!graph.contains("nodes") || !graph["nodes"].is_array() ||
+        !graph.contains("outputs") || !graph["outputs"].is_object()) {
+        return;
+    }
+    constexpr const char* fields[]{"baseColor", "metallic", "roughness", "emissive"};
+    const auto& outputs = graph["outputs"];
+    std::map<int, Json*> index;
+    for (auto& node : graph["nodes"]) {
+        if (node.is_object() && node.contains("id") && node["id"].is_number_integer() &&
+            node.contains("type") && node["type"].is_string()) {
+            index.emplace(node["id"].get<int>(), &node);
+        }
+    }
+    const auto& selected = document.selection;
+    if (selected.size() != 1) {
+        ImGui::TextDisabled(selected.empty() ? "Select a node." : "Multiple nodes selected.");
+    } else {
+        const int id = selected.front();
+        if (id == 0) {
+            ImGui::SeparatorText("Material Output");
+            for (const char* field : fields) {
+                ImGui::BulletText("%s: %s", field, outputs.contains(field) ? "Connected" : "Material parameter");
+            }
+        } else if (const auto node = index.find(id); node != index.end()) {
+            const auto& type = node->second->at("type").get_ref<const std::string&>();
+            ImGui::SeparatorText("Selected Node");
+            const auto label = type + " #" + std::to_string(id);
+            ImGui::TextUnformatted(label.c_str());
+            if (const auto value = node->second->find("value"); value != node->second->end()) {
+                if (type == "Color" && value->is_array() && value->size() == 4 &&
+                    std::ranges::all_of(*value, [](const auto& channel) { return channel.is_number(); })) {
+                    const auto color = value->get<std::array<float, 4>>();
+                    ImGui::TextDisabled("Value");
+                    ImGui::SameLine();
+                    ImGui::ColorButton("##SelectedColor", {color[0], color[1], color[2], color[3]},
+                        ImGuiColorEditFlags_AlphaPreviewHalf, {ImGui::GetFontSize() * 4.f, ImGui::GetFrameHeight()});
+                } else {
+                    ImGui::TextWrapped("Value  %s", value->dump().c_str());
+                }
+            }
+            if (type != "MakeAttributes" && type != "BlendAttributes") {
+                if (ImGui::SmallButton(document.previewNode == id ? "Stop Node Preview" : "Preview Node")) {
+                    document.previewNode = document.previewNode == id ? 0 : id;
+                }
+            }
+            if (type == "Add" || type == "Multiply") {
+                ImGui::TextDisabled("A: %s / B: %s", node->second->contains("a") ? "Connected" : "Default",
+                    node->second->contains("b") ? "Connected" : "Default");
+            }
+            if (type == "Function") {
+                auto arguments = node->second->value("arguments", Json::object());
+                if (arguments.is_object()) {
+                    std::string removed;
+                    for (auto& [port, link] : arguments.items()) {
+                        ImGui::PushID(port.c_str());
+                        if (ImGui::SmallButton("Remove")) {
+                            removed = port;
+                        }
+                        ImGui::SameLine();
+                        const auto linkLabel = link.is_number_integer() ? "Node " + std::to_string(link.get<int>()) : "Unassigned";
+                        if (ImGui::BeginCombo(port.c_str(), linkLabel.c_str())) {
+                            for (const auto& [candidate, definition] : index) {
+                                if (candidate == id) continue;
+                                const auto choice = definition->value("type", std::string{}) + " #" + std::to_string(candidate);
+                                if (ImGui::Selectable(choice.c_str(), link == candidate)) {
+                                    link = candidate;
+                                    (*node->second)["arguments"] = arguments;
+                                }
+                            }
+                            ImGui::EndCombo();
+                        }
+                        ImGui::PopID();
+                    }
+                    if (!removed.empty()) {
+                        arguments.erase(removed);
+                        (*node->second)["arguments"] = arguments;
+                    }
+                    ImGui::InputText("Input Name", &document.functionInputName);
+                    if (ImGui::SmallButton("Add Input Link") && arguments.size() < 32 &&
+                        !document.functionInputName.empty() && index.size() > 1) {
+                        const int candidate = index.begin()->first == id ? std::next(index.begin())->first : index.begin()->first;
+                        arguments[document.functionInputName] = candidate;
+                        (*node->second)["arguments"] = std::move(arguments);
+                    }
+                }
+            }
+        }
+    }
+}
+
+constexpr std::array materialOutputKeys{"baseColor", "metallic", "roughness", "emissive", "attributes",
+    "uvOffset", "opacity", "normal", "ambientOcclusion", "opacityMask"};
+constexpr std::array materialOutputLabels{"Base Color", "Metallic", "Roughness", "Emissive", "Attributes",
+    "UV Offset", "Opacity", "World Normal", "Ambient Occlusion", "Opacity Mask"};
+constexpr std::array materialNodeKinds{"Scalar", "Float2", "Float3", "Float4", "Color", "Boolean",
+    "StaticSwitch", "Parameter", "Function", "MakeAttributes", "BlendAttributes", "BreakAttributes",
+    "PublicParameter", "CustomHlsl"};
+constexpr std::array materialOperandKeys{"a", "b", "weight", "d"};
+
+const char* MaterialNodeCategory(std::string_view type) {
+    if (type == "Scalar" || type == "Float" || type == "Float2" || type == "Float3" ||
+        type == "Float4" || type == "Boolean" || type == "Color") {
+        return "Constants";
+    }
+    if (type == "Parameter" || type == "PublicParameter" || type == "StaticSwitch") {
+        return "Parameters";
+    }
+    if (type.find("Texture") != type.npos || type == "Sampler" || type == "WorldAlignedNormal") {
+        return "Textures";
+    }
+    if (type.ends_with("Attributes") || type == "Function" || type == "CustomHlsl") {
+        return "Functions";
+    }
+    return "Operations";
+}
+
+uint32_t MaterialNodeHeader(std::string_view type) {
+    const std::string_view category = MaterialNodeCategory(type);
+    if (category == "Constants") {
+        return IM_COL32(48, 85, 66, 255);
+    }
+    if (category == "Parameters") {
+        return IM_COL32(56, 81, 118, 255);
+    }
+    if (category == "Textures") {
+        return IM_COL32(95, 72, 47, 255);
+    }
+    if (category == "Functions") {
+        return IM_COL32(87, 62, 104, 255);
+    }
+    return IM_COL32(58, 71, 86, 255);
+}
+
+uint32_t MaterialPinColor(std::string_view type) {
+    if (type == "Scalar" || type == "Float") {
+        return IM_COL32(145, 201, 129, 255);
+    }
+    if (type == "Boolean") {
+        return IM_COL32(222, 112, 118, 255);
+    }
+    if (type == "TextureObject" || type == "Texture2D") {
+        return IM_COL32(112, 175, 234, 255);
+    }
+    if (type == "Sampler") {
+        return IM_COL32(170, 134, 214, 255);
+    }
+    if (type.ends_with("Attributes")) {
+        return IM_COL32(103, 193, 179, 255);
+    }
+    if (type == "Color" || type.starts_with("Float") || type == "float4" || type == "float3" || type == "float2") {
+        return IM_COL32(226, 191, 113, 255);
+    }
+    return IM_COL32(165, 173, 184, 255);
+}
+
+std::string MaterialOutputType(const Json& node, const Json& graph) {
+    const auto& type = node.at("type").get_ref<const std::string&>();
+    if (type == "PublicParameter") {
+        const auto parameters = graph.find("parameters");
+        const auto id = node.value("parameter", std::string{});
+        if (parameters != graph.end() && parameters->is_object()) {
+            const auto parameter = parameters->find(id);
+            if (parameter != parameters->end() && parameter->is_object()) {
+                return parameter->value("type", std::string{});
+            }
+        }
+    }
+    if (type == "Parameter" || type == "BreakAttributes") {
+        const auto property = node.value("property", std::string{});
+        return property == "baseColor" || property == "emissive" ? "Color" :
+            property == "normal" ? "Float3" : "Float";
+    }
+    if (type == "CustomHlsl") {
+        return node.value("outputType", std::string{});
+    }
+    if (type == "TextureSample" || type == "WorldAlignedTexture") {
+        return "Color";
+    }
+    if (type == "WorldAlignedNormal") {
+        return "Float3";
+    }
+    return type;
+}
+
+int ReadMaterialLink(const Json& container, const char* key) {
+    const auto value = container.find(key);
+    return value != container.end() && value->is_number_integer() ? value->get<int>() : 0;
+}
+
+/** 配置やプリセットをコピーするときは、参照の場所だけを辿って値フィールドを保護する。 */
+void RewriteMaterialNodeLinks(Json& node, const std::function<int(int)>& remap) {
+    const auto rewrite = [&](Json& value) {
+        if (!value.is_number_integer()) {
+            return true;
+        }
+        if (const int target = remap(value.get<int>())) {
+            value = target;
+            return true;
+        }
+        return false;
+    };
+    for (const auto* key : materialOperandKeys) {
+        if (const auto entry = node.find(key); entry != node.end() && !rewrite(*entry)) {
+            node.erase(entry);
+        }
+    }
+    for (const auto* key : {"fields", "arguments"}) {
+        if (const auto entries = node.find(key); entries != node.end() && entries->is_object()) {
+            for (auto entry = entries->begin(); entry != entries->end();) {
+                if (rewrite(*entry)) {
+                    ++entry;
+                } else {
+                    entry = entries->erase(entry);
+                }
+            }
+        }
+    }
+}
+
+
+/** 座標を持たない旧アセットを、実際のノード寸法と接続順で配置する。 */
+void ArrangeLegacyMaterialNodes(MaterialInspectorDocument& document, NodeEditor& editor,
+    std::vector<NodeEditor::Layout>& layouts, const std::set<int>& missing,
+    const std::map<int, Json*>& index, float zoom) {
+    std::map<int, int> depths;
+    std::set<int> visiting;
+    const auto depthOf = [&](auto&& self, int id) -> int {
+        if (const auto known = depths.find(id); known != depths.end()) {
+            return known->second;
+        }
+        if (!index.contains(id) || !visiting.insert(id).second) {
+            // 循環などの旧データも開けるようにし、プログラムの検証はコンパイラーに委ねる。
+            return 0;
+        }
+        int depth = 0;
+        auto references = *index.at(id);
+        RewriteMaterialNodeLinks(references, [&](int source) {
+            if (index.contains(source)) {
+                depth = std::max(depth, self(self, source) + 1);
+            }
+            return source;
+        });
+        visiting.erase(id);
+        return depths.emplace(id, depth).first->second;
+    };
+    std::map<int, std::vector<NodeEditor::Layout*>> columns;
+    float top = 32.f;
+    const bool entirelyUnplaced = missing.size() == index.size();
+    for (auto& layout : layouts) {
+        if (missing.contains(layout.id)) {
+            columns[depthOf(depthOf, layout.id)].push_back(&layout);
+        } else if (!entirelyUnplaced) {
+            // 配置済みのグラフがある場合、追加の行を下に作り、保存された位置と衝突させない。
+            top = std::max(top, layout.position[1] + editor.NodeDimensions(layout.id)[1] / zoom + 40.f);
+        }
+    }
+    float left = 30.f;
+    for (const auto& entry : columns) {
+        const auto& column = entry.second;
+        float y = top;
+        float width = 0.f;
+        for (auto* layout : column) {
+            const auto size = editor.NodeDimensions(layout->id);
+            layout->position = {left, y};
+            document.graphFallbackPositions[layout->id] = layout->position;
+            editor.SetNodePosition(layout->id, {left * zoom, y * zoom});
+            y += std::max(50.f, size[1] / zoom) + 32.f;
+            width = std::max(width, size[0] / zoom);
+        }
+        left += std::max(100.f, width) + 55.f;
+    }
+    if (entirelyUnplaced) {
+        document.graphOutputPosition = {left, top};
+        layouts.front().position = document.graphOutputPosition;
+        editor.SetNodePosition(0, {left * zoom, top * zoom});
+    }
+}
+
+Json MakeMaterialNode(const char* kind, int id, std::array<float, 2> position) {
+    const std::string_view type(kind);
+    Json node{{"id", id}, {"type", kind}, {"position", position}};
+    if (type == "CustomHlsl") {
+        node["expression"] = "a";
+        node["fallback"] = 0.f;
+    } else if (type == "Scalar") {
+        node["value"] = 1.f;
+    } else if (type.starts_with("Float")) {
+        node["value"] = std::vector<float>(static_cast<size_t>(type.back() - '0'), 0.f);
+    } else if (type == "Color") {
+        node["value"] = {1.f, 1.f, 1.f, 1.f};
+    } else if (type == "Boolean") {
+        node["value"] = false;
+    } else if (type == "MakeAttributes") {
+        node["fields"] = Json::object();
+    } else if (type == "Parameter" || type == "BreakAttributes") {
+        node["property"] = materialOutputKeys.front();
+    }
+    return node;
+}
+
+/** エンジン登録済みの演算と、専用エディターを持つノードから追加メニューを作る。 */
+const char* DrawMaterialNodeMenu(std::string& search) {
+    if (ImGui::IsWindowAppearing()) {
+        ImGui::SetKeyboardFocusHere();
+    }
+    SearchBar("CreateMaterialNode", search, "Search nodes", ImGui::GetFontSize() * 14.f);
+    const ImGuiTextFilter filter(search.c_str());
+    std::map<std::string_view, std::vector<const char*>> categories;
+    const auto add = [&](const char* type) {
+        const auto* category = MaterialNodeCategory(type);
+        if (filter.PassFilter(type) || filter.PassFilter(category)) {
+            categories[category].push_back(type);
+        }
+    };
+    for (const auto* type : materialNodeKinds) {
+        add(type);
+    }
+    for (const auto& operation : MaterialGraphOperations()) {
+        add(operation.name.data());
+    }
+    const char* result = nullptr;
+    if (ImGui::BeginChild("MaterialNodeKinds", {0, ImGui::GetFontSize() * 13})) {
+        for (const auto& [category, entries] : categories) {
+            if (search.empty() && !ImGui::TreeNodeEx(category.data(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                continue;
+            }
+            for (const auto* type : entries) {
+                if (ImGui::Selectable(type)) {
+                    result = type;
+                }
+            }
+            if (search.empty()) {
+                ImGui::TreePop();
+            }
+        }
+        if (categories.empty()) {
+            ImGui::TextDisabled("No matching nodes.");
+        }
+    }
+    ImGui::EndChild();
+    if (result) {
+        ImGui::CloseCurrentPopup();
+    }
+    return result;
+}
+
+void DrawMaterialGraph(MaterialInspectorDocument& document,
+    const std::filesystem::path& project, const std::filesystem::path& engine,
+    const std::filesystem::path& file, const AssetCatalog& catalog, AssetPropertyWidget* assets,
+    bool compile, std::string& clipboard) {
+    document.compileStatus.clear();
+    document.graphMoving = false;
+    auto& asset = document.versioned;
+    constexpr std::array attributeFields{"baseColor", "metallic", "roughness", "emissive",
+        "normal", "ambientOcclusion", "opacity"};
+    // 既存のピン番号を維持し、追加フィールドだけ空いている番号を使う。
+    constexpr std::array attributePins{1, 2, 4, 5, 7, 8, 9};
+    if (!asset.contains("graph")) {
+        const bool empty = ImGui::Button("Add Empty Graph");
+        ImGui::SameLine();
+        const bool convert = ImGui::Button("Convert Parameters to Graph");
+        if (!empty && !convert) {
+            return;
+        }
+        asset["graph"] = convert ? MakeParameterGraph() :
+            Json{{"nodes", Json::array()}, {"outputs", Json::object()}};
+    }
+    auto& graph = asset["graph"];
+    if (!graph.is_object() || !graph.contains("nodes") || !graph["nodes"].is_array() ||
+        !graph.contains("outputs") || !graph["outputs"].is_object()) {
+        ImGui::TextDisabled("Invalid material graph.");
+        return;
+    }
+    // Graphの世代はノード配置を含めず、編集後の旧DXC結果をUIへ表示しない。
+    auto program = graph;
+    for (auto& node : program["nodes"]) {
+        if (node.is_object()) {
+            node.erase("position");
+        }
+    }
+    const auto values = asset.value("parameters", Json::object()).value("graphValues", Json::object());
+    const auto snapshot = Json{{"graph", std::move(program)}, {"parameters", {{"graphValues", values}}}}.dump();
     if (document.graphCompile.valid() &&
         document.graphCompile.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         auto result = document.graphCompile.get();
@@ -412,11 +987,6 @@ void DrawMaterialGraph(MaterialInspectorDocument& document,
             document.compileError = result.code ? std::string{} : result.code.error().GetMessageText();
         }
     }
-    ImGui::BeginDisabled(document.graphCompile.valid());
-    const bool compile = ImGui::SmallButton("Compile Graph");
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::Checkbox("Auto Compile", &document.autoCompile);
     if (!document.graphCompile.valid() && (compile || (document.autoCompile && snapshot != document.requestedGraph))) {
         document.requestedGraph = snapshot;
         document.graphCompile = std::async(std::launch::async, [snapshot, project, engine] {
@@ -430,22 +1000,24 @@ void DrawMaterialGraph(MaterialInspectorDocument& document,
             return MaterialInspectorDocument::GraphCompileResult{snapshot, std::move(*source), std::move(compiled)};
         });
     }
-    if (document.graphCompile.valid()) {
-        ImGui::TextDisabled("Compiling graph library...");
-    } else if (document.compiledGraph == snapshot) {
-        if (document.compileSucceeded) {
-            ImGui::TextDisabled("Graph library compiled");
-        } else {
-            ImGui::TextWrapped("%s", document.compileError.c_str());
+// 診断が現在のプログラムに対応する場合だけ結果を表示する。
+document.compileStatus = document.graphCompile.valid() ? "Compiling" :
+    document.compiledGraph != snapshot ? "Ready" :
+    document.compileSucceeded ? "Compiled" : "Compile failed";
+    document.diagnosticNode.reset();
+    if (document.compileStatus == "Compile failed") {
+        constexpr std::string_view marker = "node ";
+        const auto error = std::string_view(document.compileError);
+        if (const auto offset = error.find(marker); offset != error.npos) {
+            const auto idText = error.substr(offset + marker.size());
+            int id = 0;
+            if (std::from_chars(idText.data(), idText.data() + idText.size(), id).ec == std::errc{} &&
+                id > 0 && std::ranges::any_of(graph["nodes"], [id](const auto& candidate) {
+                    return candidate.is_object() && candidate.contains("id") && candidate.at("id") == id;
+                })) {
+                document.diagnosticNode = id;
+            }
         }
-    }
-    if (document.compiledGraph == snapshot && !document.generatedHlsl.empty() &&
-        ImGui::CollapsingHeader("Generated HLSL")) {
-        if (ImGui::SmallButton("Copy HLSL")) {
-            ImGui::SetClipboardText(document.generatedHlsl.c_str());
-        }
-        ImGui::InputTextMultiline("##GraphHlsl", &document.generatedHlsl, ImVec2(-1, 180),
-            ImGuiInputTextFlags_ReadOnly);
     }
     auto& nodes = graph["nodes"];
     auto& outputs = graph["outputs"];
@@ -464,142 +1036,131 @@ void DrawMaterialGraph(MaterialInspectorDocument& document,
         }
         next = std::max(next, id + 1);
     }
-    if (!document.graphEditor) {
+    const bool createEditor = !document.graphEditor;
+    if (createEditor) {
         document.graphEditor = std::make_unique<NodeEditor>();
-        NodeEditorSession session(*document.graphEditor);
-        for (const auto& [id, node] : index) {
-            const auto position = node->find("position");
-            std::array<float, 2> origin{30.f, static_cast<float>(id % 64) * 58.f};
-            if (position != node->end() && position->is_array() && position->size() == 2 &&
-                (*position)[0].is_number() && (*position)[1].is_number()) {
-                const auto saved = position->get<std::array<float, 2>>();
-                if (std::isfinite(saved[0]) && std::isfinite(saved[1])) {
-                    origin = saved;
-                }
-            }
-            document.graphEditor->SetNodePosition(id, origin);
-        }
-        document.graphEditor->SetNodePosition(0, {320, 50});
     }
     auto& editor = *document.graphEditor;
     NodeEditorSession session(editor);
+    if (createEditor) {
+        editor.SetPanning(document.graphPanning);
+    }
     const auto operations = MaterialGraphOperations();
-    if (nodes.size() < 64 && next <= 1000000) {
-        const char* constant = nullptr;
-        ImGui::SetNextItemWidth(130);
-        if (ImGui::BeginCombo("##GraphConstant", "Add Constant")) {
-            for (const char* type : {"Scalar", "Float2", "Float3", "Float4", "Color", "Boolean"}) {
-                if (ImGui::Selectable(type)) {
-                    constant = type;
-                }
-            }
-            ImGui::EndCombo();
-        }
+    if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x +
+        ImGui::GetFrameHeightWithSpacing() * 2.f <= ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) {
         ImGui::SameLine();
-        for (const char* kind : {"Scalar", "Float2", "Float3", "Float4", "Color", "Boolean", "StaticSwitch",
-            "Parameter", "Function", "MakeAttributes", "BlendAttributes", "BreakAttributes", "PublicParameter", "CustomHlsl"}) {
-            const std::string_view type(kind);
-            const bool isConstant = type == "Scalar" || type.starts_with("Float") || type == "Color" || type == "Boolean";
-            const bool create = isConstant ? constant && type == constant : ImGui::SmallButton(kind);
-            if (create) {
-                Json node{{"id", next}, {"type", kind}};
-                if (std::string_view(kind) == "CustomHlsl") {
-                    node["expression"] = "a";
-                    node["fallback"] = 0.f;
-                } else if (std::string_view(kind) == "Scalar") {
-                    node["value"] = 1.f;
-                } else if (type.starts_with("Float")) {
-                    node["value"] = std::vector<float>(static_cast<size_t>(type.back() - '0'), 0.f);
-                } else if (type == "Color") {
-                    node["value"] = {1.f, 1.f, 1.f, 1.f};
-                } else if (type == "Boolean") {
-                    node["value"] = false;
-                } else if (std::string_view(kind) == "MakeAttributes") {
-                    node["fields"] = Json::object();
-                } else if (std::string_view(kind) == "Parameter" || std::string_view(kind) == "BreakAttributes") {
-                    node["property"] = fields[0];
-                }
-                const std::array<float, 2> position{30.f, 30.f + static_cast<float>(next % 6) * 45.f};
-                node["position"] = position;
-                nodes.push_back(std::move(node));
-                editor.SetNodePosition(next, position);
-                return;
-            }
-            if (!isConstant) {
-                ImGui::SameLine();
-            }
-        }
-        ImGui::NewLine();
-        ImGui::SetNextItemWidth(165);
-        std::string math;
-        if (ImGui::BeginCombo("##GraphOperation", "Add Math Node")) {
-            for (const auto& operation : operations) {
-                if (ImGui::Selectable(operation.name.data())) math = operation.name;
-            }
-            ImGui::EndCombo();
-        }
-        if (!math.empty()) {
-            const std::array<float, 2> position{30.f, 30.f + static_cast<float>(next % 6) * 45.f};
-            nodes.push_back({{"id", next}, {"type", std::move(math)}, {"position", position}});
-            editor.SetNodePosition(next, position);
-            return;
-        }
     }
-    SearchBar("MaterialGraphSearch", document.graphSearch, "Find a node by type or ID");
-    const ImGuiTextFilter filter(document.graphSearch.c_str());
     int focusNode = 0;
-    if (!document.graphSearch.empty() && ImGui::BeginChild("GraphSearchResults", {0, 80}, ImGuiChildFlags_Borders)) {
-        for (const auto& [id, node] : index) {
-            const auto label = node->at("type").get<std::string>() + " #" + std::to_string(id);
-            if (filter.PassFilter(label.c_str()) && ImGui::Selectable(label.c_str())) {
-                focusNode = id;
+    const bool fitPressed = EditorIconButton("window.reset", "Fit Graph");
+    const bool firstFrame = std::exchange(document.frameGraph, false);
+    const bool frameGraph = firstFrame || fitPressed;
+    ImGui::SameLine();
+    if (EditorIconButton("search", "Find Node")) {
+        ImGui::OpenPopup("Find Material Node");
+    }
+    if (ImGui::BeginPopup("Find Material Node")) {
+        if (ImGui::IsWindowAppearing()) {
+            ImGui::SetKeyboardFocusHere();
+        }
+        SearchBar("MaterialGraphSearch", document.graphSearch, "Find a node by type or ID", ImGui::GetFontSize() * 15.f);
+        const ImGuiTextFilter filter(document.graphSearch.c_str());
+        if (ImGui::BeginChild("GraphSearchResults", {0, ImGui::GetFontSize() * 12.f})) {
+            for (const auto& [id, node] : index) {
+                const auto label = node->at("type").get<std::string>() + " #" + std::to_string(id);
+                if (filter.PassFilter(label.c_str()) && ImGui::Selectable(label.c_str())) {
+                    focusNode = id;
+                    ImGui::CloseCurrentPopup();
+                }
             }
         }
-    }
-    if (!document.graphSearch.empty()) {
         ImGui::EndChild();
+        ImGui::EndPopup();
     }
-    const bool frameGraph = ImGui::SmallButton("Fit Graph");
-    {
-        auto parameters = asset.value("parameters", Json::object());
-        bool usesTexture = parameters.value("graphColorIncludesTexture", false);
-        if (ImGui::Checkbox("Base Color Includes Texture", &usesTexture)) {
-            parameters["graphColorIncludesTexture"] = usesTexture;
-            asset["parameters"] = std::move(parameters);
-        }
+    // ノードの出力色と接続状態は、グラフの参照関係から算出する。
+    std::map<int, uint32_t> outputColors;
+    std::set<int> connectedOutputs;
+    for (const auto& [id, node] : index) {
+        outputColors[id] = MaterialPinColor(MaterialOutputType(*node, graph));
+        auto references = *node;
+        RewriteMaterialNodeLinks(references, [&](int source) {
+            connectedOutputs.insert(source);
+            return source;
+        });
     }
-    const auto drawLink = [&](int pin, const Json& json, const char* key) {
-        const auto field = json.find(key);
-        if (field != json.end() && field->is_number_integer() && index.contains(field->get<int>())) {
-            editor.Link(pin, field->get<int>() * 16, pin);
-        }
+    for (const auto* key : materialOutputKeys) {
+        connectedOutputs.insert(ReadMaterialLink(outputs, key));
+    }
+    struct InputPin {
+        Json* data;
+        const char* key;
+        std::string_view type;
     };
-    if (ImGui::BeginChild("MaterialGraphCanvas", {0, 320}, ImGuiChildFlags_Borders)) {
-        const auto canvasSize = ImGui::GetContentRegionAvail();
+    std::map<int, InputPin> inputs;
+    const auto beginInput = [&](int pin, Json& data, const char* key, std::string_view type = {}) {
+        const int source = ReadMaterialLink(data, key);
+        editor.BeginInput(pin, !type.empty() ? MaterialPinColor(type) :
+            outputColors.contains(source) ? outputColors.at(source) : MaterialPinColor({}), index.contains(source));
+        inputs.emplace(pin, InputPin{&data, key, type});
+    };
+    if (ImGui::BeginChild("MaterialGraphCanvas", {0, 0}, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        const float zoom = document.graphZoom;
+        const auto origin = ImGui::GetCursorScreenPos();
         std::vector<NodeEditor::Layout> layouts;
+        std::set<int> missingPositions;
         layouts.reserve(index.size() + 1);
-        layouts.push_back({0, editor.NodePosition(0)});
+        layouts.push_back({0, document.graphOutputPosition});
         for (const auto& [id, node] : index) {
-            layouts.push_back({id, editor.NodePosition(id)});
+            auto position = std::array<float, 2>{30.f, static_cast<float>(id % 64) * 58.f};
+            bool placed = false;
+            if (const auto value = node->find("position"); value != node->end() && value->is_array() &&
+                value->size() == 2 && (*value)[0].is_number() && (*value)[1].is_number()) {
+                const auto saved = value->get<std::array<float, 2>>();
+                if (std::isfinite(saved[0]) && std::isfinite(saved[1])) {
+                    position = saved;
+                    placed = true;
+                }
+            }
+            if (!placed) {
+                if (const auto fallback = document.graphFallbackPositions.find(id);
+                    fallback != document.graphFallbackPositions.end()) {
+                    position = fallback->second;
+                } else {
+                    missingPositions.insert(id);
+                }
+            }
+            layouts.push_back({id, position});
         }
-        NodeEditorCanvas canvas(editor, document.graphZoom);
+        // ImNodes は表示座標を持ち、ドキュメントは倍率に依存しない座標を持つ。
+        NodeEditorCanvas canvas(editor, zoom);
+        for (const auto& layout : layouts) {
+            editor.SetNodePosition(layout.id, {layout.position[0] * zoom, layout.position[1] * zoom});
+        }
+        const auto canvasSize = ImGui::GetWindowSize();
         for (const auto& [id, node] : index) {
             const auto& type = node->at("type").get_ref<const std::string&>();
             const auto operation = std::ranges::find(operations, std::string_view(type), &MaterialGraphOperation::name);
-            editor.BeginNode(id);
+            editor.PushTitleColor(MaterialNodeHeader(type));
+            const bool nodeError = document.diagnosticNode == id;
+            editor.BeginNode(id, nodeError);
             editor.BeginTitle();
+            if (nodeError) {
+                EditorInlineIcon("help.about");
+            }
             ImGui::TextUnformatted(type.c_str());
+            if (nodeError) {
+                ImGui::SetItemTooltip("%s", document.compileError.c_str());
+            }
             editor.EndTitle();
             const bool textureSample = type == "TextureSample" || type == "WorldAlignedTexture" || type == "WorldAlignedNormal";
             if (type == "TextureObject" || type == "Sampler" || textureSample) {
                 if (textureSample) {
-                    editor.BeginInput(id * 16 + 1);
+                    beginInput(id * 16 + 1, *node, "a", "TextureObject");
                     ImGui::TextUnformatted("Texture");
                     editor.EndInput();
-                    editor.BeginInput(id * 16 + 2);
+                    beginInput(id * 16 + 2, *node, "b", type == "TextureSample" ? "Float2" : "Float");
                     ImGui::TextUnformatted(type == "TextureSample" ? "UV" : "Tile Size");
                     editor.EndInput();
-                    editor.BeginInput(id * 16 + 4);
+                    beginInput(id * 16 + 4, *node, "weight", "Sampler");
                     ImGui::TextUnformatted("Sampler");
                     editor.EndInput();
                 }
@@ -624,33 +1185,57 @@ void DrawMaterialGraph(MaterialInspectorDocument& document,
                     }
                     ImGui::EndCombo();
                 }
+                if (assets && type != "Sampler") {
+                    const auto& preview = document.previewDraft ? document.previewDraft : document.savedPreview;
+                    std::string reference;
+                    if (preview) {
+                        if (map == "BaseColor") {
+                            reference = preview->baseColorTexture;
+                        } else {
+                            constexpr std::array maps{"MetallicRoughness", "Normal", "Emissive", "Occlusion"};
+                            const auto found = std::ranges::find(maps, map);
+                            if (found != maps.end()) {
+                                reference = preview->textureMaps.references[static_cast<size_t>(found - maps.begin())];
+                            }
+                        }
+                    }
+                    // リンク先が別TextureObjectの場合は、このノードに属さない画像を表示しない。
+                    if (!reference.empty() && !node->contains("parameter") && !node->contains("a")) {
+                        assets->DrawPreview(reference, true, -1, ImGui::GetFontSize() * 4.f);
+                    }
+                }
                 ImGui::PopID();
                 editor.EndStatic();
             } else if (type == "MakeAttributes") {
                 for (size_t field = 0; field < attributePins.size(); ++field) {
-                    editor.BeginInput(id * 16 + attributePins[field]);
+                    // fields が存在しない旧データは描画だけで書き換えず、接続時に生成する。
+                    auto* properties = node->contains("fields") ? &node->at("fields") : node;
+                    const std::string_view fieldType = field == 0 || field == 3 ? "Color" :
+                        field == 4 ? "Float3" : "Float";
+                    beginInput(id * 16 + attributePins[field], *properties, attributeFields[field], fieldType);
                     ImGui::TextUnformatted(attributeFields[field]);
                     editor.EndInput();
                 }
             } else if (operation != operations.end() || type == "Function" || type == "StaticSwitch" ||
                 type == "BlendAttributes" || type == "CustomHlsl") {
                 if (operation == operations.end() || operation->pinCount >= 1) {
-                    editor.BeginInput(id * 16 + 1);
+                    beginInput(id * 16 + 1, *node, "a", type == "BlendAttributes" ? "Attributes" : "");
                     ImGui::TextUnformatted(type == "StaticSwitch" ? "True" : "A");
                     editor.EndInput();
                 }
                 if (operation == operations.end() || operation->pinCount >= 2) {
-                    editor.BeginInput(id * 16 + 2);
+                    beginInput(id * 16 + 2, *node, "b", type == "BlendAttributes" ? "Attributes" : "");
                     ImGui::TextUnformatted(type == "StaticSwitch" ? "False" : "B");
                     editor.EndInput();
                 }
                 if ((operation != operations.end() && operation->pinCount >= 3) || type == "BlendAttributes") {
-                    editor.BeginInput(id * 16 + 4);
+                    beginInput(id * 16 + 4, *node, "weight", type == "Branch" ? "Boolean" :
+                        type == "TilingOffset" ? "Float2" : "Float");
                     ImGui::TextUnformatted(type == "Combine" ? "Z" : type == "TilingOffset" ? "Offset" : "Weight");
                     editor.EndInput();
                 }
-                if (type == "Combine") {
-                    editor.BeginInput(id * 16 + 6);
+                if (operation != operations.end() && operation->pinCount >= 4) {
+                    beginInput(id * 16 + 6, *node, "d", "Float");
                     ImGui::TextUnformatted("W");
                     editor.EndInput();
                 }
@@ -819,7 +1404,7 @@ void DrawMaterialGraph(MaterialInspectorDocument& document,
                 }
             } else {
                 if (type == "BreakAttributes") {
-                    editor.BeginInput(id * 16 + 1);
+                    beginInput(id * 16 + 1, *node, "a", "Attributes");
                     ImGui::TextUnformatted("Attributes");
                     editor.EndInput();
                 }
@@ -827,12 +1412,14 @@ void DrawMaterialGraph(MaterialInspectorDocument& document,
                 ImGui::PushID(id);
                 ImGui::SetNextItemWidth(98);
                 if (type == "Scalar" || type == "Float") {
-                    float value = (*node)["value"].is_number() ? (*node)["value"].get<float>() : 0;
+                    const auto field = node->find("value");
+                    float value = field != node->end() && field->is_number() ? field->get<float>() : 0.f;
                     if (ImGui::DragFloat("##value", &value, .01f)) {
                         (*node)["value"] = value;
                     }
                 } else if (type == "Boolean") {
-                    bool value = (*node)["value"].is_boolean() && (*node)["value"].get<bool>();
+                    const auto field = node->find("value");
+                    bool value = field != node->end() && field->is_boolean() && field->get<bool>();
                     if (ImGui::Checkbox("##value", &value)) {
                         (*node)["value"] = value;
                     }
@@ -858,11 +1445,19 @@ void DrawMaterialGraph(MaterialInspectorDocument& document,
                         })) {
                         color = field->get<std::array<float, 4>>();
                     }
-                    if (ImGui::ColorEdit4("##value", color.data(), ImGuiColorEditFlags_NoInputs)) {
-                        (*node)["value"] = color;
+                    if (ImGui::ColorButton("##value", {color[0], color[1], color[2], color[3]},
+                        ImGuiColorEditFlags_AlphaPreviewHalf, {ImGui::GetFontSize() * 5.f, ImGui::GetFrameHeight()})) {
+                        ImGui::OpenPopup("Color");
+                    }
+                    if (ImGui::BeginPopup("Color")) {
+                        if (ImGui::ColorPicker4("##picker", color.data(), ImGuiColorEditFlags_AlphaBar)) {
+                            (*node)["value"] = color;
+                        }
+                        ImGui::EndPopup();
                     }
                 }
                 if (type == "PublicParameter") {
+                    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.f);
                     const auto selected = node->value("parameter", std::string{});
                     if (ImGui::BeginCombo("##publicParameter", selected.c_str())) {
                         const auto definitions = graph.find("parameters");
@@ -878,11 +1473,12 @@ void DrawMaterialGraph(MaterialInspectorDocument& document,
                     }
                 }
                 if (type == "Parameter" || type == "BreakAttributes") {
+                    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.f);
                     const auto property = node->find("property");
                     const std::string name = property != node->end() && property->is_string() ?
                         property->get<std::string>() : "";
                     if (ImGui::BeginCombo("##parameter", name.c_str())) {
-                        const size_t count = type == "BreakAttributes" ? attributeFields.size() : std::size(fields);
+                        const size_t count = type == "BreakAttributes" ? attributeFields.size() : 4u;
                         for (size_t field = 0; field < count; ++field) {
                             const auto* attribute = attributeFields[field];
                             if (ImGui::Selectable(attribute, name == attribute)) {
@@ -895,62 +1491,82 @@ void DrawMaterialGraph(MaterialInspectorDocument& document,
                 ImGui::PopID();
                 editor.EndStatic();
             }
-            editor.BeginOutput(id * 16);
+            editor.BeginOutput(id * 16, outputColors.at(id), connectedOutputs.contains(id));
             ImGui::TextUnformatted(type == "MakeAttributes" || type == "BlendAttributes" ? "Attributes" :
                 type == "TextureObject" ? "Texture2D" : type == "Sampler" ? "Sampler" : "Value");
             editor.EndOutput();
             editor.EndNode();
+            editor.PopTitleColor();
         }
-        editor.BeginNode(0);
+        editor.PushTitleColor(IM_COL32(113, 71, 61, 255));
+        const bool outputError = document.compileStatus == "Compile failed" && !document.diagnosticNode;
+        editor.BeginNode(0, outputError);
         editor.BeginTitle();
+        EditorInlineIcon(outputError ? "help.about" : "asset_material");
         ImGui::TextUnformatted("Material Output");
+        if (outputError) {
+            ImGui::SetItemTooltip("%s", document.compileError.c_str());
+        }
         editor.EndTitle();
-        for (int i = 0; i < 4; ++i) {
-            editor.BeginInput(i + 1);
-            ImGui::TextUnformatted(fields[i]);
+        constexpr std::array outputTypes{"Color", "Float", "Float", "Float3", "Attributes",
+            "Float2", "Float", "Float3", "Float", "Float"};
+        for (size_t i = 0; i < materialOutputKeys.size(); ++i) {
+            beginInput(static_cast<int>(i + 1), outputs, materialOutputKeys[i], outputTypes[i]);
+            ImGui::TextUnformatted(materialOutputLabels[i]);
+            // 固定値を持つ未接続ピンで既存Materialパラメータを編集する。接続すると同じ欄を隠す。
+            const auto* key = materialOutputKeys[i];
+            if (i < 3 && !outputs.contains("attributes") && !outputs.contains(key)) {
+                const auto material = asset.find("parameters");
+                const bool hasParameters = material != asset.end() && material->is_object();
+                ImGui::PushID(key);
+                ImGui::SameLine();
+                if (i == 0) {
+                    auto color = document.effective.surface.baseColor;
+                    if (hasParameters) {
+                        if (const auto field = material->find(key); field != material->end() && field->is_array() &&
+                            field->size() == color.size() && std::ranges::all_of(*field, [](const auto& value) {
+                                return value.is_number();
+                            })) {
+                            color = field->get<std::array<float, 4>>();
+                        }
+                    }
+                    if (ImGui::ColorEdit4("##Default", color.data(), ImGuiColorEditFlags_NoInputs)) {
+                        asset["parameters"][key] = color;
+                    }
+                } else {
+                    float number = i == 1 ? document.effective.surface.metallic : document.effective.surface.roughness;
+                    if (hasParameters) {
+                        if (const auto field = material->find(key); field != material->end() && field->is_number()) {
+                            number = field->get<float>();
+                        }
+                    }
+                    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 3.5f);
+                    if (ImGui::DragFloat("##Default", &number, .01f, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+                        asset["parameters"][key] = number;
+                    }
+                }
+                ImGui::PopID();
+            }
             editor.EndInput();
         }
-        editor.BeginInput(5);
-        ImGui::TextUnformatted("Attributes");
-        editor.EndInput();
-        editor.BeginInput(6);
-        ImGui::TextUnformatted("UV Offset");
-        editor.EndInput();
-        editor.BeginInput(7);
-        ImGui::TextUnformatted("Opacity");
-        editor.EndInput();
-        editor.BeginInput(8);
-        ImGui::TextUnformatted("World Normal");
-        editor.EndInput();
-        editor.BeginInput(9);
-        ImGui::TextUnformatted("Ambient Occlusion");
-        editor.EndInput();
-        editor.BeginInput(10);
-        ImGui::TextUnformatted("Opacity Mask");
-        editor.EndInput();
         editor.EndNode();
-        drawLink(5, outputs, "attributes");
-        drawLink(6, outputs, "uvOffset");
-        drawLink(7, outputs, "opacity");
-        drawLink(8, outputs, "normal");
-        drawLink(9, outputs, "ambientOcclusion");
-        drawLink(10, outputs, "opacityMask");
-        for (const auto& [id, node] : index) {
-            if (node->at("type") == "MakeAttributes" && node->contains("fields")) {
-                for (size_t field = 0; field < attributePins.size(); ++field) {
-                    drawLink(id * 16 + attributePins[field], node->at("fields"), attributeFields[field]);
-                }
+        editor.PopTitleColor();
+        for (const auto& [pin, target] : inputs) {
+            const int source = ReadMaterialLink(*target.data, target.key);
+            if (outputColors.contains(source)) {
+                const auto sourceColor = outputColors.at(source);
+                const auto wireColor = sourceColor == MaterialPinColor({}) && !target.type.empty() ?
+                    MaterialPinColor(target.type) : sourceColor;
+                editor.Link(pin, source * 16, pin, wireColor);
             }
-            drawLink(id * 16 + 1, *node, "a");
-            drawLink(id * 16 + 2, *node, "b");
-            drawLink(id * 16 + 4, *node, "weight");
-            drawLink(id * 16 + 6, *node, "d");
         }
-        for (int i = 0; i < 4; ++i) {
-            drawLink(i + 1, outputs, fields[i]);
+        if (canvasSize.x >= 300.f && canvasSize.y >= 200.f) {
+            editor.MiniMap();
         }
-        editor.MiniMap();
         canvas.Close();
+        if (!missingPositions.empty()) {
+            ArrangeLegacyMaterialNodes(document, editor, layouts, missingPositions, index, zoom);
+        }
         if (focusNode) {
             const auto selected = std::ranges::find(layouts, focusNode, &NodeEditor::Layout::id);
             editor.ClearSelection();
@@ -958,52 +1574,70 @@ void DrawMaterialGraph(MaterialInspectorDocument& document,
             document.graphZoom = editor.FrameAll({*selected}, {canvasSize.x, canvasSize.y}, document.graphZoom);
         } else if (frameGraph) {
             document.graphZoom = editor.FrameAll(layouts, {canvasSize.x, canvasSize.y}, document.graphZoom);
+            if (firstFrame && !fitPressed && document.graphZoom > 1.25f) {
+                // 余白のあるウィンドウで少数のノードを開いても、既定の文字サイズを大きく崩さない。
+                document.graphZoom = editor.ZoomAt(document.graphZoom, 1.25f, {canvasSize.x * .5f, canvasSize.y * .5f});
+            }
         }
         const auto setLink = [&](int pin, int source) {
-            Json* target = nullptr;
-            const char* key = nullptr;
-            if (pin >= 1 && pin <= 10) {
-                target = &outputs;
-                constexpr std::array outputNames{"baseColor", "metallic", "roughness", "emissive", "attributes", "uvOffset", "opacity",
-                    "normal", "ambientOcclusion", "opacityMask"};
-                key = outputNames[pin - 1];
-            } else if (const auto node = index.find(pin / 16); node != index.end()) {
-                const int slot = pin % 16;
-                if (node->second->at("type") == "MakeAttributes") {
-                    const auto attribute = std::ranges::find(attributePins, slot);
-                    if (attribute != attributePins.end()) {
-                        target = &(*node->second)["fields"];
-                        key = attributeFields[static_cast<size_t>(attribute - attributePins.begin())];
-                    }
-                } else if (slot == 1 || slot == 2 || slot == 4 || slot == 6) {
-                    target = node->second;
-                    key = slot == 6 ? "d" : slot == 4 ? "weight" : slot == 1 ? "a" : "b";
-                }
+            const auto target = inputs.find(pin);
+            if (target == inputs.end()) {
+                return;
             }
-            if (target && source) {
-                const auto& sourceType = index.at(source)->at("type");
-                const bool bundle = sourceType == "MakeAttributes" || sourceType == "BlendAttributes";
-                bool expectsBundle = pin == 5;
-                const bool resourceValue = sourceType == "TextureObject" || sourceType == "Sampler";
-                bool expectsResource = false;
-                if (pin >= 16) {
-                    const auto& targetType = index.at(pin / 16)->at("type");
-                    expectsBundle = targetType == "BreakAttributes" ||
-                        (targetType == "BlendAttributes" && pin % 16 != 4);
-                    expectsResource = (targetType == "TextureSample" || targetType == "WorldAlignedTexture" ||
-                        targetType == "WorldAlignedNormal") && (pin % 16 == 1 || pin % 16 == 4);
-                    if (expectsResource && sourceType != "Function" &&
-                        sourceType != (pin % 16 == 1 ? "TextureObject" : "Sampler")) {
-                        return;
-                    }
+            const int targetNode = pin / 16;
+            const auto& input = target->second;
+            Json* data = input.data;
+            const bool attribute = targetNode && index.at(targetNode)->at("type") == "MakeAttributes";
+            if (!source) {
+                if (!attribute || index.at(targetNode)->contains("fields")) {
+                    data->erase(input.key);
                 }
-                // 外部 Function の出力型はアセット解決後のコンパイル時に検査する。
-                if (bundle == expectsBundle && (resourceValue == expectsResource || sourceType == "Function")) {
-                    (*target)[key] = source;
-                }
-            } else if (target) {
-                target->erase(key);
+                return;
             }
+            if (!index.contains(source) || source == targetNode) {
+                return;
+            }
+            // 既知のリソースとAttributeはここで検査する。外部Functionの型解決は既存コンパイラーに委ねる。
+            const auto output = MaterialOutputType(*index.at(source), graph);
+            const auto resource = [](std::string_view type) {
+                return type == "TextureObject" || type == "Texture2D" ? 1 : type == "Sampler" ? 2 :
+                    type.ends_with("Attributes") ? 3 : 0;
+            };
+            const auto type = targetNode ? index.at(targetNode)->at("type").get<std::string>() : "";
+            const bool unknownKind = output == "Function" || output == "Reroute" || output == "FunctionInput";
+            const bool allowBoolean = type == "Reroute" || type == "PreviewValue" ||
+                (type == "Branch" && std::string_view(input.key) == "weight");
+            if (!unknownKind && (resource(output) != resource(input.type) || (output == "Boolean" && !allowBoolean))) {
+                document.graphActionMessage = "Incompatible pin types.";
+                return;
+            }
+            // 接続元の上流から接続先へ到達できる場合は循環になる。現在の接続は維持する。
+            std::set<int> visited;
+            const auto wouldCycle = [&](auto&& visit, int id) -> bool {
+                if (id == targetNode && targetNode != 0) {
+                    return true;
+                }
+                if (!index.contains(id) || !visited.insert(id).second) {
+                    return false;
+                }
+                auto references = *index.at(id);
+                bool cycle = false;
+                RewriteMaterialNodeLinks(references, [&](int upstream) {
+                    cycle = cycle || visit(visit, upstream);
+                    return upstream;
+                });
+                return cycle;
+            };
+            if (wouldCycle(wouldCycle, source)) {
+                document.graphActionMessage = "This connection would form a cycle.";
+                return;
+            }
+            document.graphActionMessage.clear();
+            if (attribute && !index.at(targetNode)->contains("fields")) {
+                data = &(*index.at(targetNode))["fields"];
+                *data = Json::object();
+            }
+            (*data)[input.key] = source;
         };
         int from = 0, to = 0;
         if (editor.LinkDestroyed(to)) {
@@ -1012,139 +1646,217 @@ void DrawMaterialGraph(MaterialInspectorDocument& document,
         if (editor.LinkCreated(from, to) && from % 16 == 0 && index.contains(from / 16) && from / 16 != to / 16) {
             setLink(to, from / 16);
         }
-        for (const auto& [id, node] : index) {
-            const auto position = editor.NodePosition(id);
-            const auto previous = std::ranges::find(layouts, id, &NodeEditor::Layout::id);
-            if (position != previous->position) {
-                (*node)["position"] = position;
-            }
-        }
-    }
-    ImGui::EndChild();
-    const auto selected = editor.SelectedNodes();
-    if (selected.size() == 1) {
-        const int id = selected.front();
-        if (id == 0) {
-            ImGui::SeparatorText("Material Output");
-            for (const char* field : fields) {
-                ImGui::BulletText("%s: %s", field, outputs.contains(field) ? "Connected" : "Material parameter");
-            }
-        } else if (const auto node = index.find(id); node != index.end()) {
-            const auto& type = node->second->at("type").get_ref<const std::string&>();
-            ImGui::SeparatorText("Selected Node");
-            const auto label = type + " #" + std::to_string(id);
-            ImGui::TextUnformatted(label.c_str());
-            if (type != "MakeAttributes" && type != "BlendAttributes") {
-                if (ImGui::SmallButton(document.previewNode == id ? "Stop Node Preview" : "Preview Node")) {
-                    document.previewNode = document.previewNode == id ? 0 : id;
-                }
-            }
-            if (type == "Add" || type == "Multiply") {
-                ImGui::TextDisabled("A: %s / B: %s", node->second->contains("a") ? "Connected" : "Default",
-                    node->second->contains("b") ? "Connected" : "Default");
-            }
-            if (type == "Function") {
-                auto arguments = node->second->value("arguments", Json::object());
-                if (arguments.is_object()) {
-                    std::string removed;
-                    for (auto& [port, link] : arguments.items()) {
-                        ImGui::PushID(port.c_str());
-                        if (ImGui::SmallButton("Remove")) {
-                            removed = port;
-                        }
-                        ImGui::SameLine();
-                        const auto linkLabel = link.is_number_integer() ? "Node " + std::to_string(link.get<int>()) : "Unassigned";
-                        if (ImGui::BeginCombo(port.c_str(), linkLabel.c_str())) {
-                            for (const auto& [candidate, definition] : index) {
-                                if (candidate == id) continue;
-                                const auto choice = definition->value("type", std::string{}) + " #" + std::to_string(candidate);
-                                if (ImGui::Selectable(choice.c_str(), link == candidate)) {
-                                    link = candidate;
-                                    (*node->second)["arguments"] = arguments;
-                                }
-                            }
-                            ImGui::EndCombo();
-                        }
-                        ImGui::PopID();
-                    }
-                    if (!removed.empty()) {
-                        arguments.erase(removed);
-                        (*node->second)["arguments"] = arguments;
-                    }
-                    ImGui::InputText("Input Name", &document.functionEditorName);
-                    if (ImGui::SmallButton("Add Input Link") && arguments.size() < 32 &&
-                        !document.functionEditorName.empty() && index.size() > 1) {
-                        const int candidate = index.begin()->first == id ? std::next(index.begin())->first : index.begin()->first;
-                        arguments[document.functionEditorName] = candidate;
-                        (*node->second)["arguments"] = std::move(arguments);
-                    }
+        // 移動だけを永続化する。ズームの丸め誤差は文書の編集履歴へ送らない。
+        for (const auto& layout : layouts) {
+            const auto position = editor.NodePosition(layout.id);
+            const std::array<float, 2> logical{position[0] / zoom, position[1] / zoom};
+            constexpr float positionTolerance = .001f;
+            if (std::abs(logical[0] - layout.position[0]) > positionTolerance ||
+                std::abs(logical[1] - layout.position[1]) > positionTolerance) {
+                if (layout.id == 0) {
+                    document.graphOutputPosition = logical;
+                } else {
+                    document.graphMoving = true;
+                    (*index.at(layout.id))["position"] = logical;
                 }
             }
         }
-    }
-    if (!selected.empty() && ImGui::Button("Extract Material Function")) {
-        try {
-            ExtractMaterialFunction(graph, selected, next, project, engine, file, editor.NodePosition(selected.front()), catalog);
+        if (!document.pendingSelection.empty()) {
             editor.ClearSelection();
-            for (const auto& node : graph.at("nodes")) {
-                const auto id = node.at("id").get<int>();
-                if (id >= next) editor.SetNodePosition(id, node.at("position").get<std::array<float, 2>>());
+            for (const int id : document.pendingSelection) {
+                if (index.contains(id)) {
+                    editor.SelectNode(id);
+                }
             }
-            document.functionEditorError.clear();
-            return;
-        } catch (const std::exception& error) {
-            document.functionEditorError = error.what();
+            document.pendingSelection.clear();
         }
-    }
-    if (!selected.empty() && ImGui::Button("Delete selected nodes")) {
-        if (std::ranges::find(selected, document.previewNode) != selected.end()) document.previewNode = 0;
-        const auto removeLinks = [&](Json& document, const char* key) {
-            const auto field = document.find(key);
-            if (field != document.end() && field->is_number_integer() &&
-                std::ranges::find(selected, field->get<int>()) != selected.end()) {
-                document.erase(field);
+
+        NodeEditor::ContextHit hit{};
+        if (editor.ContextClick({origin.x, origin.y}, zoom, hit)) {
+            document.graphContext = hit;
+            document.nodeMenuSearch.clear();
+            if (hit.target == NodeEditor::ContextTarget::Node && !editor.NodeSelected(hit.id)) {
+                editor.ClearSelection();
+                editor.SelectNode(hit.id);
+            }
+            // メニューから戻った直後も、ノードのショートカットを受け取るウィンドウを維持する。
+            ImGui::SetWindowFocus();
+            ImGui::OpenPopup("Material Canvas Context");
+        }
+        const auto selected = editor.SelectedNodes();
+        const auto deletable = [&](int id) {
+            return id != 0 && std::ranges::find(selected, id) != selected.end();
+        };
+        const bool hasNodes = std::ranges::any_of(selected, deletable);
+        document.selection = selected;
+        const auto copyNodes = [&] {
+            Json clip = Json::array();
+            for (const auto id : selected) {
+                if (const auto entry = index.find(id); entry != index.end()) {
+                    auto copy = *entry->second;
+                    const auto position = editor.NodePosition(id);
+                    copy["position"] = std::array{position[0] / zoom, position[1] / zoom};
+                    clip.push_back(std::move(copy));
+                }
+            }
+            return clip;
+        };
+        const auto canAdd = [&](size_t count) {
+            return count && nodes.size() + count <= 64 && next + static_cast<int>(count) - 1 <= 1000000;
+        };
+        const auto pasteNodes = [&](Json clip, std::optional<std::array<float, 2>> location, bool keepInputs) {
+            if (!canAdd(clip.size())) {
+                return;
+            }
+            const auto first = clip.front().at("position").get<std::array<float, 2>>();
+            const auto destination = location.value_or(std::array{first[0] + 28.f, first[1] + 28.f});
+            std::map<int, int> remap;
+            int newId = next;
+            for (const auto& node : clip) {
+                remap.emplace(node.at("id").get<int>(), newId++);
+            }
+            for (auto& node : clip) {
+                const auto position = node.at("position").get<std::array<float, 2>>();
+                const int id = remap.at(node.at("id").get<int>());
+                node["id"] = id;
+                node["position"] = std::array{destination[0] + position[0] - first[0],
+                    destination[1] + position[1] - first[1]};
+                RewriteMaterialNodeLinks(node, [&](int source) {
+                    const auto resolved = remap.find(source);
+                    return resolved != remap.end() ? resolved->second : keepInputs ? source : 0;
+                });
+                nodes.push_back(std::move(node));
+                document.pendingSelection.push_back(id);
             }
         };
-        for (const auto& [id, node] : index) {
-            removeLinks(*node, "a");
-            removeLinks(*node, "b");
-            removeLinks(*node, "weight");
-            removeLinks(*node, "d");
-            if (auto bundle = node->find("fields"); bundle != node->end() && bundle->is_object()) {
-                for (const char* field : fields) {
-                    removeLinks(*bundle, field);
+        const auto disconnect = [&](int pin) {
+            if (pin % 16 == 0) {
+                for (const auto& [destination, input] : inputs) {
+                    if (ReadMaterialLink(*input.data, input.key) == pin / 16) {
+                        setLink(destination, 0);
+                    }
                 }
-            }
-            if (auto links = node->find("arguments"); links != node->end() && links->is_object()) {
-                auto& connectedPorts = links->get_ref<Json::object_t&>();
-                std::erase_if(connectedPorts, [&](const auto& link) {
-                    return link.second.is_number_integer() &&
-                        std::ranges::find(selected, link.second.template get<int>()) != selected.end();
-                });
-            }
-        }
-        for (const auto* field : fields) {
-            removeLinks(outputs, field);
-        }
-        removeLinks(outputs, "attributes");
-        removeLinks(outputs, "uvOffset");
-        removeLinks(outputs, "opacity");
-        removeLinks(outputs, "opacityMask");
-        removeLinks(outputs, "normal");
-        removeLinks(outputs, "ambientOcclusion");
-        for (auto node = nodes.begin(); node != nodes.end();) {
-            if (std::ranges::find(selected, node->at("id").get<int>()) != selected.end()) {
-                node = nodes.erase(node);
             } else {
-                ++node;
+                setLink(pin, 0);
+            }
+        };
+        const auto mouse = ImGui::GetMousePos();
+        const auto pan = editor.Panning();
+        const std::array mousePosition{(mouse.x - origin.x - pan[0]) / zoom, (mouse.y - origin.y - pan[1]) / zoom};
+        // このキャンバスにフォーカスがある場合だけノード編集キーを所有する。
+        const bool shortcuts = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !ImGui::GetIO().WantTextInput &&
+            !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+        bool copy = shortcuts && hasNodes && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_C);
+        bool paste = shortcuts && !clipboard.empty() && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_V);
+        bool duplicate = shortcuts && hasNodes && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D);
+        bool remove = shortcuts && ImGui::Shortcut(ImGuiKey_Delete);
+        bool extract = false;
+        const char* create = nullptr;
+        auto destination = mousePosition;
+        if (ImGui::BeginPopup("Material Canvas Context")) {
+            const auto& target = document.graphContext;
+            destination = target.position;
+            switch (target.target) {
+            case NodeEditor::ContextTarget::Canvas:
+                if (canAdd(1)) {
+                    create = DrawMaterialNodeMenu(document.nodeMenuSearch);
+                } else {
+                    ImGui::TextDisabled("Graph node limit reached.");
+                }
+                ImGui::Separator();
+                paste |= ImGui::MenuItem("Paste", "Ctrl+V", false, !clipboard.empty() && canAdd(1));
+                if (ImGui::MenuItem("Fit Graph")) {
+                    document.graphZoom = editor.FrameAll(layouts, {canvasSize.x, canvasSize.y}, zoom);
+                }
+                break;
+            case NodeEditor::ContextTarget::Node:
+                if (target.id != 0) {
+                    if (ImGui::MenuItem(document.previewNode == target.id ? "Stop Node Preview" : "Preview Node")) {
+                        document.previewNode = document.previewNode == target.id ? 0 : target.id;
+                    }
+                    copy |= ImGui::MenuItem("Copy", "Ctrl+C", false, hasNodes);
+                    duplicate |= ImGui::MenuItem("Duplicate", "Ctrl+D", false, hasNodes && canAdd(selected.size()));
+                    extract = ImGui::MenuItem("Extract Material Function", nullptr, false, hasNodes);
+                    remove |= ImGui::MenuItem("Delete", "Del", false, hasNodes);
+                } else if (ImGui::MenuItem("Fit Graph")) {
+                    document.graphZoom = editor.FrameAll(layouts, {canvasSize.x, canvasSize.y}, zoom);
+                }
+                break;
+            case NodeEditor::ContextTarget::Pin: {
+                const auto input = inputs.find(target.id);
+                const bool connected = target.id % 16 == 0 ? connectedOutputs.contains(target.id / 16) :
+                    input != inputs.end() && ReadMaterialLink(*input->second.data, input->second.key) != 0;
+                if (ImGui::MenuItem("Break Connections", nullptr, false, connected)) {
+                    disconnect(target.id);
+                }
+                break;
+            }
+            case NodeEditor::ContextTarget::Link:
+                if (ImGui::MenuItem("Break Connection")) {
+                    disconnect(target.id);
+                }
+                break;
+            }
+            ImGui::EndPopup();
+        }
+        if (copy) {
+            clipboard = copyNodes().dump();
+        }
+        if (paste || duplicate || create || extract || remove) {
+            // ここから配列要素のアドレスが変わる。以降は入力ピンやindexを参照しない。
+            if (paste) {
+                const auto copied = Json::parse(clipboard, nullptr, false);
+                if (copied.is_array()) {
+                    pasteNodes(copied, destination, false);
+                }
+            } else if (duplicate) {
+                pasteNodes(copyNodes(), std::nullopt, true);
+            } else if (create) {
+                nodes.push_back(MakeMaterialNode(create, next, destination));
+                document.pendingSelection = {next};
+            } else if (extract) {
+                try {
+                    const int first = *std::ranges::find_if(selected, deletable);
+                    const auto position = editor.NodePosition(first);
+                    ExtractMaterialFunction(graph, selected, next, project, engine, file,
+                        {position[0] / zoom, position[1] / zoom}, catalog);
+                    editor.ClearSelection();
+                    document.selection.clear();
+                    document.functionEditorError.clear();
+                } catch (const std::exception& error) {
+                    document.functionEditorError = error.what();
+                }
+            } else {
+                for (int pin : editor.SelectedLinks()) {
+                    setLink(pin, 0);
+                }
+                if (hasNodes) {
+                    const auto keep = [&](int id) { return deletable(id) ? 0 : id; };
+                    for (auto& node : nodes) {
+                        RewriteMaterialNodeLinks(node, keep);
+                    }
+                    for (const auto* key : materialOutputKeys) {
+                        if (deletable(ReadMaterialLink(outputs, key))) {
+                            outputs.erase(key);
+                        }
+                    }
+                    if (deletable(document.previewNode)) {
+                        document.previewNode = 0;
+                    }
+                    std::erase_if(nodes.get_ref<Json::array_t&>(), [&](const auto& node) {
+                        return deletable(node.value("id", 0));
+                    });
+                }
+                editor.ClearSelection();
+                document.selection.clear();
             }
         }
-        editor.ClearSelection();
+        if (!frameGraph && !focusNode && document.graphZoom == zoom) {
+            document.graphZoom = editor.ZoomFromWheel(zoom, {origin.x, origin.y});
+        }
+        document.graphPanning = editor.Panning();
     }
-    if (ImGui::Button("Remove material graph")) {
-        asset.erase("graph");
-        // Sessionが終了するまでNodeEditorは保持する。
-    }
+    ImGui::EndChild();
 }
 
 void DrawMaterialFunctionDocument(ContentBrowserServices& service, const std::filesystem::path& file) {
@@ -1291,7 +2003,8 @@ void DrawMaterialTemplateDocument(const EditorContext& context, ContentBrowserSe
 }
 
 void DrawMaterialDocument(const EditorContext& context, ContentBrowserServices& service,
-    const std::filesystem::path& file, bool editorPanel = false) {
+    const std::filesystem::path& file, MaterialEditorLayout* layout = nullptr) {
+    const bool editorPanel = layout != nullptr;
     const bool instance = file.extension() == ".nxmatinstance";
     if (!instance && file.extension() != ".nxmat") {
         return;
@@ -1391,38 +2104,85 @@ void DrawMaterialDocument(const EditorContext& context, ContentBrowserServices& 
     };
     const bool dirty = document->versioned != document->saved;
     bool apply = false;
-    if (editorPanel) {
-        ImGui::BeginDisabled(!editable || !dirty || !document->versioned.is_object());
-        if (ImGui::Button(context.text.Text("cb.saveAsset").c_str())) {
-            save();
+    bool compile = false;
+    const auto restore = [&](auto& from, auto& to) {
+        if (editable && !from.empty()) {
+            to.push_back(std::move(document->versioned));
+            document->versioned = std::move(from.back());
+            from.pop_back();
+            document->graphEditor.reset();
+            document->selection.clear();
+            document->editing = false;
         }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!editable || !dirty || !document->versioned.is_object());
-        apply = ImGui::Button("Apply");
-        ImGui::EndDisabled();
-        const auto restore = [&](const char* label, auto& from, auto& to) {
-            ImGui::SameLine();
-            ImGui::BeginDisabled(!editable || from.empty());
-            if (ImGui::Button(label)) {
-                to.push_back(std::move(document->versioned));
-                document->versioned = std::move(from.back());
-                from.pop_back();
-                document->graphEditor.reset();
-                document->editing = false;
-            }
-            ImGui::EndDisabled();
-        };
-        restore("Undo", document->undo, document->redo);
-        restore("Redo", document->redo, document->undo);
-        ImGui::SameLine();
-    }
-    if (ImGui::Button(context.text.Text("material.reload").c_str())) {
+    };
+    const auto requestReload = [&] {
         if (dirty) {
             ImGui::OpenPopup("Discard Material Edits");
         } else {
             reload();
         }
+    };
+    bool reloadRequested = false;
+    if (editorPanel) {
+        const auto name = AssetCatalog::Utf8(file.filename()) + (dirty ? " *" : "");
+        EditorInlineIcon("asset_material");
+        ImGui::TextUnformatted(name.c_str());
+        const bool hasGraph = !instance && document->versioned.contains("graph");
+        const bool shortcuts = IsMaterialEditorFocused() && !ImGui::GetIO().WantTextInput &&
+            !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+        const bool validEdit = editable && dirty && document->versioned.is_object();
+        ImGui::BeginDisabled(!validEdit);
+        const bool savePressed = MaterialToolbarButton("save", "Save");
+        if (validEdit && (savePressed || (shortcuts && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S)))) {
+            save();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!editable || document->undo.empty());
+        const bool undo = EditorIconButton("edit.undo", "Undo");
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!editable || document->redo.empty());
+        const bool redo = EditorIconButton("edit.redo", "Redo");
+        ImGui::EndDisabled();
+        if (undo || (shortcuts && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z))) {
+            restore(document->undo, document->redo);
+        }
+        if (redo || (shortcuts && (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y) ||
+            ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z)))) {
+            restore(document->redo, document->undo);
+        }
+        const auto placeTool = [](float width) {
+            if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <=
+                ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) {
+                ImGui::SameLine();
+            }
+        };
+        if (hasGraph) {
+            placeTool(ImGui::CalcTextSize("Compile").x + ImGui::GetFrameHeight() * 2);
+            ImGui::BeginDisabled(!editable || document->graphCompile.valid());
+            compile = MaterialToolbarButton("asset_shader", "Compile");
+            ImGui::EndDisabled();
+        }
+        placeTool(ImGui::GetFrameHeight() * 2);
+        if (EditorIconButton("settings", "Material actions")) {
+            ImGui::OpenPopup("Material actions");
+        }
+        if (ImGui::BeginPopup("Material actions")) {
+            apply = ImGui::MenuItem("Apply draft", nullptr, false, validEdit);
+            reloadRequested = ImGui::MenuItem("Reload material");
+            if (hasGraph) {
+                ImGui::MenuItem("Auto Compile", nullptr, &document->autoCompile, editable);
+            }
+            ImGui::EndPopup();
+        }
+        placeTool(ImGui::GetFrameHeight() * 2);
+        DrawMaterialLayoutMenu(*layout, service.settings);
+    } else {
+        reloadRequested = ImGui::Button(context.text.Text("material.reload").c_str());
+    }
+    if (reloadRequested) {
+        requestReload();
     }
     if (ImGui::BeginPopupModal("Discard Material Edits", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("Reload the saved material and discard pending edits?");
@@ -1437,21 +2197,26 @@ void DrawMaterialDocument(const EditorContext& context, ContentBrowserServices& 
         }
         ImGui::EndPopup();
     }
-    if (editorPanel) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", readOnly ? "Read-only" :
-            document->versioned != document->saved ? "Unsaved" : "Saved");
-    }
     auto& asset = document->versioned;
     const auto beforeEdit = editable ? asset : Json{};
     bool refreshPreview = false;
-    const bool split = editorPanel && ImGui::BeginTable("MaterialLayout", 2,
-        ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp);
-    if (split) {
-        ImGui::TableSetupColumn("Preview", ImGuiTableColumnFlags_WidthStretch, 1.f);
-        ImGui::TableSetupColumn("Editor", ImGuiTableColumnFlags_WidthStretch, 1.f);
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted("Preview");
+    const auto drawPreview = [&] {
+        ImGui::SeparatorText("Preview");
+        const auto image = context.viewport && !service.materialPreviewRequest.empty() &&
+            service.materialPreviewRendered == service.materialPreviewRequest ?
+            context.viewport->CameraPreviewImage() : std::nullopt;
+        const auto texture = image && image->IsValid() ? static_cast<ImTextureID>(image->nativeId) : ImTextureID{};
+        const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
+        const auto focusPreview = [&] {
+            FocusPreviewOrbit(service.materialPreviewDistance, service.materialPreviewPan, 1.f);
+            service.materialPreviewCameraPosition = {};
+            service.materialPreviewCameraRotation = {};
+        };
+        if (DrawPreviewOrbitSurface(texture, {width, width * 9.f / 16.f},
+            context.text.Text("viewport.previewPending"), service.materialPreviewYaw, service.materialPreviewPitch,
+            service.materialPreviewDistance, service.materialPreviewPan, .4f, 3.f)) {
+            focusPreview();
+        }
         constexpr const char* shapes[]{"Sphere", "Cube", "Plane", "Model", "Cylinder"};
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
         ImGui::Combo("##PreviewShape", &service.materialPreviewShape, shapes, IM_ARRAYSIZE(shapes));
@@ -1466,19 +2231,33 @@ void DrawMaterialDocument(const EditorContext& context, ContentBrowserServices& 
         }
         constexpr const char* modes[]{"Lit", "Base Color", "Roughness", "Metallic", "World Normal", "Emissive", "Ambient Occlusion", "UV Checker"};
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-        ImGui::SliderFloat("##PreviewScale", &service.materialPreviewScale, .01f, 50.f,
-            "Scale %.2f", ImGuiSliderFlags_Logarithmic);
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
         ImGui::Combo("##PreviewChannel", &service.materialPreviewChannel, modes, IM_ARRAYSIZE(modes));
-        ImGui::SetNextItemWidth(std::max(1.f, ImGui::GetContentRegionAvail().x - 55.f));
-        ImGui::SliderFloat("##PreviewZoom", &service.materialPreviewZoom, .6f, 1.6f, "Zoom %.2fx");
-        ImGui::SameLine();
-        if (ImGui::Button("Fit")) {
-            service.materialPreviewZoom = 1.f;
-            service.materialPreviewCameraPosition = {};
-            service.materialPreviewCameraRotation = {};
+        if (EditorIconButton("window.reset", "Focus Model (F)")) {
+            focusPreview();
         }
-        if (ImGui::CollapsingHeader("Preview Settings")) {
+        ImGui::SameLine();
+        if (EditorIconButton("settings", "Preview Options")) {
+            ImGui::OpenPopup("Preview Options");
+        }
+        if (ImGui::BeginPopup("Preview Options")) {
+            ImGui::SliderFloat("Model Scale", &service.materialPreviewScale, .01f, 50.f, "%.2f", ImGuiSliderFlags_Logarithmic);
+            ImGui::BeginDisabled(!editable);
+            ImGui::Checkbox("Auto Apply", &document->autoApply);
+            ImGui::EndDisabled();
+            ImGui::Checkbox("Live Preview", &document->livePreview);
+            ImGui::Checkbox("Compare Saved", &document->compareSaved);
+            ImGui::BeginDisabled(document->livePreview || service.materialPreviewRequest.empty());
+            refreshPreview = ImGui::Button("Refresh Preview");
+            ImGui::EndDisabled();
+            if (ImGui::Button("Reset Camera Angle")) {
+                focusPreview();
+                service.materialPreviewYaw = 0.f;
+                service.materialPreviewPitch = 0.f;
+            }
+            float zoom = 1.f / service.materialPreviewDistance;
+            if (ImGui::SliderFloat("Zoom", &zoom, .6f, 1.6f, "%.2fx")) {
+                service.materialPreviewDistance = 1.f / zoom;
+            }
             ImGui::SliderFloat3("Camera Position", service.materialPreviewCameraPosition.data(), -50, 50);
             ImGui::SliderFloat3("Camera Rotation", service.materialPreviewCameraRotation.data(), -3.14159f, 3.14159f, "%.2f rad");
             ImGui::SliderFloat3("Object Position", service.materialPreviewPosition.data(), -50, 50);
@@ -1490,16 +2269,8 @@ void DrawMaterialDocument(const EditorContext& context, ContentBrowserServices& 
             ImGui::Checkbox("Play Time", &service.materialPreviewPlaying);
             ImGui::SliderFloat("Time", &service.materialPreviewTime, 0, 300, "%.2f s");
             ImGui::SliderFloat("Playback Speed", &service.materialPreviewSpeed, .1f, 4);
+            ImGui::EndPopup();
         }
-        if (service.materialPreviewPlaying) {
-            service.materialPreviewTime = std::fmod(service.materialPreviewTime +
-                std::clamp(ImGui::GetIO().DeltaTime, 0.f, .1f) * service.materialPreviewSpeed, 300.f);
-        }
-        ImGui::BeginDisabled(!editable);
-        ImGui::Checkbox("Auto Apply", &document->autoApply);
-        ImGui::EndDisabled();
-        ImGui::Checkbox("Live Preview", &document->livePreview);
-        ImGui::Checkbox("Compare Saved", &document->compareSaved);
         if (document->compareSaved) {
             ImGui::TextDisabled("Saved (left) / Draft (right)");
         }
@@ -1508,27 +2279,9 @@ void DrawMaterialDocument(const EditorContext& context, ContentBrowserServices& 
             ImGui::SameLine();
             if (ImGui::SmallButton("Show Material")) document->previewNode = 0;
         }
-        ImGui::BeginDisabled(document->livePreview || service.materialPreviewRequest.empty());
-        refreshPreview = ImGui::Button("Refresh Preview");
-        ImGui::EndDisabled();
-        const auto image = context.viewport && !service.materialPreviewRequest.empty() &&
-            service.materialPreviewRendered == service.materialPreviewRequest ?
-            context.viewport->CameraPreviewImage() : std::nullopt;
-        if (image && image->IsValid()) {
-            const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
-            ImGui::Image(static_cast<ImTextureID>(image->nativeId), {width, width * 9 / 16});
-        } else if (!service.materialPreviewRequest.empty()) {
-            ImGui::TextDisabled("%s", context.text.Text("viewport.previewPending").c_str());
-        }
-        if (!document->previewError.empty()) {
-            ImGui::TextWrapped("%s", document->previewError.c_str());
-        }
-        ImGui::TableNextColumn();
-    }
-    if (asset.is_object()) {
-        const bool tabs = editorPanel && ImGui::BeginTabBar("MaterialTabs");
-        const bool parameters = !editorPanel || (tabs && ImGui::BeginTabItem(instance ? "Instance" : "Parameters"));
-        if (parameters) {
+    };
+    const auto drawSettings = [&] {
+        if (asset.is_object()) {
             const auto& effective = document->effective;
             ImGui::BeginDisabled(!editable);
             const bool hadParameters = asset.contains("parameters");
@@ -1543,7 +2296,12 @@ void DrawMaterialDocument(const EditorContext& context, ContentBrowserServices& 
             } else {
                 const auto field = asset.find("template");
                 const auto shader = field != asset.end() && field->is_string() ? field->get<std::string>() : std::string{};
-                if (ImGui::BeginCombo(context.text.Text("material.template").c_str(), shader.c_str())) {
+                if (editorPanel) {
+                    ImGui::TextWrapped("%s", context.text.Text("material.template").c_str());
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                }
+                const auto templateLabel = editorPanel ? "##Template" : context.text.Text("material.template");
+                if (ImGui::BeginCombo(templateLabel.c_str(), shader.c_str())) {
                     for (const char* choice : {"StandardPBR", "Blockout", "Unlit", "Emissive", "Transparent"}) {
                         if (ImGui::Selectable(choice, shader == choice)) {
                             asset["template"] = choice;
@@ -1551,7 +2309,7 @@ void DrawMaterialDocument(const EditorContext& context, ContentBrowserServices& 
                     }
                     ImGui::EndCombo();
                 }
-                if (editable && ImGui::Button("Save as Template")) {
+                if (editable && MaterialToolbarButton("save_all", "Save as Template")) {
                     try {
                         const auto candidate = UniqueMaterialCopy(file, L".nxmattemplate");
                         const Json materialTemplate{{"version", 1}, {"name", AssetCatalog::Utf8(file.stem())},
@@ -1673,7 +2431,8 @@ void DrawMaterialDocument(const EditorContext& context, ContentBrowserServices& 
                 if (const auto field = values.find(key); field != values.end() && field->is_number()) {
                     value = field->get<float>();
                 }
-                if (ImGui::DragFloat(context.text.Text(label).c_str(), &value, .01f, low, high, "%.3f",
+                const auto caption = MaterialFieldLabel(context.text.Text(label), "Value", editorPanel);
+                if (ImGui::DragFloat(caption.c_str(), &value, .01f, low, high, "%.3f",
                                      ImGuiSliderFlags_AlwaysClamp)) {
                     values[key] = value;
                 }
@@ -1739,57 +2498,60 @@ void DrawMaterialDocument(const EditorContext& context, ContentBrowserServices& 
                 color = field->get<std::array<float, 4>>();
             }
             ImGui::BeginDisabled(!colorEditable);
-            if (ImGui::ColorEdit4(context.text.Text("material.baseColor").c_str(), color.data())) {
+            const auto colorLabel = MaterialFieldLabel(context.text.Text("material.baseColor"), "Color", editorPanel);
+            if (ImGui::ColorEdit4(colorLabel.c_str(), color.data(), editorPanel ? ImGuiColorEditFlags_NoInputs : 0)) {
                 values["baseColor"] = color;
             }
             ImGui::EndDisabled();
             ImGui::PopID();
-            const auto texturePicker = [&](const char* key, const std::string& inherited, const std::string& label) {
-                ImGui::PushID(key);
-                const bool textureEditable = overrideValue(key, inherited);
-                ImGui::BeginDisabled(!textureEditable);
-                if (context.assets) {
-                    std::string reference = inherited;
-                    if (const auto field = values.find(key); field != values.end() && field->is_string()) {
-                        reference = field->get<std::string>();
+            if (!editorPanel || ImGui::CollapsingHeader("Textures")) {
+                const auto texturePicker = [&](const char* key, const std::string& inherited, const std::string& label) {
+                    ImGui::PushID(key);
+                    const bool textureEditable = overrideValue(key, inherited);
+                    ImGui::BeginDisabled(!textureEditable);
+                    if (context.assets) {
+                        std::string reference = inherited;
+                        if (const auto field = values.find(key); field != values.end() && field->is_string()) {
+                            reference = field->get<std::string>();
+                        }
+                        PropertyValue value = reference;
+                        PropertyDescriptor descriptor;
+                        descriptor.kind = PropertyKind::TextureAsset;
+                        context.assets->Draw({.label = label}, value, descriptor, context.text, {}, -1);
+                        if (const auto& edited = std::get<std::string>(value); edited != reference) {
+                            values[key] = edited;
+                        }
                     }
-                    PropertyValue value = reference;
-                    PropertyDescriptor descriptor;
-                    descriptor.kind = PropertyKind::TextureAsset;
-                    context.assets->Draw({.label = label}, value, descriptor, context.text, {}, -1);
-                    if (const auto& edited = std::get<std::string>(value); edited != reference) {
-                        values[key] = edited;
+                    ImGui::EndDisabled();
+                    ImGui::PopID();
+                };
+                ImGui::PushID("TextureSet");
+                const auto set = values.find("textureSet");
+                std::string setReference = set != values.end() && set->is_string() ? set->get<std::string>() : "";
+                if (SearchBar("SetReference", setReference, "PBR Texture Set reference (.nxpbrset)")) {
+                    values["textureSet"] = setReference;
+                }
+                ImGui::PopID();
+                texturePicker("baseColorTexture", effective.baseColorTexture, context.text.Text("property.baseColorTexture"));
+                constexpr std::array labels{"Metallic / Roughness", "Normal", "Emissive", "Ambient Occlusion"};
+                for (size_t index = 0; index < kMaterialTextureKeys.size(); ++index) {
+                    texturePicker(kMaterialTextureKeys[index], effective.textureMaps.references[index], labels[index]);
+                }
+                constexpr std::array channelKeys{"metallicChannel", "roughnessChannel", "occlusionChannel"};
+                constexpr std::array channelLabels{"Metallic Channel", "Roughness Channel", "Occlusion Channel"};
+                for (uint32_t index = 0; index < channelKeys.size(); ++index) {
+                    const char* key = channelKeys[index];
+                    const int inherited = (effective.textureMaps.channels >> (index * 2)) & 3;
+                    ImGui::PushID(key);
+                    ImGui::BeginDisabled(!overrideValue(key, inherited));
+                    const auto field = values.find(key);
+                    int channel = field != values.end() && field->is_number_integer() ? field->get<int>() : inherited;
+                    if (ImGui::Combo(channelLabels[index], &channel, "R\0G\0B\0A\0")) {
+                        values[key] = channel;
                     }
+                    ImGui::EndDisabled();
+                    ImGui::PopID();
                 }
-                ImGui::EndDisabled();
-                ImGui::PopID();
-            };
-            ImGui::PushID("TextureSet");
-            const auto set = values.find("textureSet");
-            std::string setReference = set != values.end() && set->is_string() ? set->get<std::string>() : "";
-            if (SearchBar("SetReference", setReference, "PBR Texture Set reference (.nxpbrset)")) {
-                values["textureSet"] = setReference;
-            }
-            ImGui::PopID();
-            texturePicker("baseColorTexture", effective.baseColorTexture, context.text.Text("property.baseColorTexture"));
-            constexpr std::array labels{"Metallic / Roughness", "Normal", "Emissive", "Ambient Occlusion"};
-            for (size_t index = 0; index < kMaterialTextureKeys.size(); ++index) {
-                texturePicker(kMaterialTextureKeys[index], effective.textureMaps.references[index], labels[index]);
-            }
-            constexpr std::array channelKeys{"metallicChannel", "roughnessChannel", "occlusionChannel"};
-            constexpr std::array channelLabels{"Metallic Channel", "Roughness Channel", "Occlusion Channel"};
-            for (uint32_t index = 0; index < channelKeys.size(); ++index) {
-                const char* key = channelKeys[index];
-                const int inherited = (effective.textureMaps.channels >> (index * 2)) & 3;
-                ImGui::PushID(key);
-                ImGui::BeginDisabled(!overrideValue(key, inherited));
-                const auto field = values.find(key);
-                int channel = field != values.end() && field->is_number_integer() ? field->get<int>() : inherited;
-                if (ImGui::Combo(channelLabels[index], &channel, "R\0G\0B\0A\0")) {
-                    values[key] = channel;
-                }
-                ImGui::EndDisabled();
-                ImGui::PopID();
             }
             if (!hadParameters && values.empty()) {
                 asset.erase("parameters");
@@ -1798,51 +2560,167 @@ void DrawMaterialDocument(const EditorContext& context, ContentBrowserServices& 
                 save();
             }
             ImGui::EndDisabled();
-            if (tabs) {
-                ImGui::EndTabItem();
-            }
         }
-        if (tabs) {
-            if (!instance && ImGui::BeginTabItem("Graph")) {
-                if (editable) {
-                    if (ImGui::Button("Create Graph Copy")) {
-                        auto copy = asset;
-                        if (!copy.contains("graph")) {
-                            copy["graph"] = MakeParameterGraph();
-                        }
-                        const auto stem = file.stem().wstring() + L"_Graph";
-                        for (int suffix = 1; suffix < 10000; ++suffix) {
-                            const auto target = file.parent_path() / (stem + std::to_wstring(suffix) + L".nxmat");
-                            if (std::filesystem::exists(target)) {
-                                continue;
-                            }
-                            const auto written = SaveMaterialAsset(project, engine, target, copy.dump(2) + "\n");
-                            if (!written) {
-                                document->error = written.error().GetMessageText();
-                                break;
-                            }
-                            const auto identity = source.catalog->StableReference(target);
-                            if (!identity) {
-                                document->error = identity.error().GetMessageText();
-                                break;
-                            }
-                            source.catalog->Refresh();
-                            service.revealAsset = target;
-                            service.materialEditorFile = target;
-                            break;
-                        }
+    };
+    const auto createGraphCopy = [&] {
+        auto copy = asset;
+        if (!copy.contains("graph")) {
+            copy["graph"] = MakeParameterGraph();
+        }
+        const auto stem = file.stem().wstring() + L"_Graph";
+        for (int suffix = 1; suffix < 10000; ++suffix) {
+            const auto target = file.parent_path() / (stem + std::to_wstring(suffix) + L".nxmat");
+            if (std::filesystem::exists(target)) {
+                continue;
+            }
+            const auto written = SaveMaterialAsset(project, engine, target, copy.dump(2) + "\n");
+            if (!written) {
+                document->error = written.error().GetMessageText();
+                break;
+            }
+            const auto identity = source.catalog->StableReference(target);
+            if (!identity) {
+                document->error = identity.error().GetMessageText();
+                break;
+            }
+            source.catalog->Refresh();
+            service.revealAsset = target;
+            service.materialEditorFile = target;
+            break;
+        }
+    };
+    const auto drawSide = [&](bool left) {
+        if (left) {
+            drawPreview();
+            if (ImGui::CollapsingHeader(instance ? "Instance Settings" : "Material Settings", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::PushItemWidth(-std::min(125.f, ImGui::GetContentRegionAvail().x * .48f));
+                drawSettings();
+                ImGui::PopItemWidth();
+            }
+        } else if (ImGui::BeginTabBar("MaterialDetails")) {
+            for (int tab = 0; tab < 3; ++tab) {
+                constexpr const char* tabs[]{"Details", "Parameters", "Functions"};
+                const bool compact = ImGui::GetContentRegionAvail().x < ImGui::GetFontSize() * 16.f;
+                const auto* label = tab == 1 ? (compact ? "Params###Parameters" : "Parameters###Parameters") : tabs[tab];
+                if (ImGui::BeginTabItem(label)) {
+                    ImGui::PushItemWidth(-std::min(125.f, ImGui::GetContentRegionAvail().x * .48f));
+                    ImGui::BeginDisabled(!editable);
+                    if (tab == 0) {
+                        DrawMaterialNodeDetails(*document);
+                    } else {
+                        DrawMaterialLibrary(*document, tab == 2, tab == 1);
                     }
-                    DrawMaterialGraph(*document, project, engine, file, *source.catalog);
-                } else {
-                    ImGui::TextDisabled("Graph editing is unavailable while the material is read-only.");
+                    ImGui::EndDisabled();
+                    ImGui::PopItemWidth();
+                    ImGui::EndTabItem();
                 }
-                ImGui::EndTabItem();
             }
             ImGui::EndTabBar();
         }
+    };
+    if (editorPanel) {
+        const auto available = ImGui::GetContentRegionAvail();
+        const float height = std::max(1.f, available.y - ImGui::GetFrameHeightWithSpacing());
+        const float gutter = 6.f * ImGui::GetStyle().FontScaleDpi;
+        const float sideMin = ImGui::GetFontSize() * 10.5f;
+        const float graphMin = ImGui::GetFontSize() * 16.f;
+        const bool showLeft = !layout->maximized && layout->preview && available.x >= sideMin + graphMin + gutter;
+        const bool showRight = !instance && !layout->maximized && layout->details &&
+            available.x >= (showLeft ? 2 : 1) * (sideMin + gutter) + graphMin;
+        const float sideBudget = available.x - graphMin - gutter * (static_cast<int>(showLeft) + static_cast<int>(showRight));
+        const float left = showLeft ? std::clamp(available.x * (showRight ? layout->left : layout->focusLeft),
+            sideMin, sideBudget - (showRight ? sideMin : 0)) : 0.f;
+        const float right = showRight ? std::clamp(available.x * layout->right, sideMin, sideBudget - left) : 0.f;
+        if (showLeft) {
+            if (ImGui::BeginChild("MaterialPreviewSettings", {left, height}, ImGuiChildFlags_Borders)) {
+                drawSide(true);
+            }
+            ImGui::EndChild();
+            auto& fraction = showRight ? layout->left : layout->focusLeft;
+            DrawMaterialSplitter("Preview Divider", gutter, height, available.x, 1.f, left,
+                sideMin, sideBudget - right, fraction);
+        }
+        const float graphWidth = std::max(1.f, available.x - left - right -
+            gutter * (static_cast<int>(showLeft) + static_cast<int>(showRight)));
+        if (ImGui::BeginChild("MaterialGraphPane", {graphWidth, height}, ImGuiChildFlags_Borders,
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+            ImGui::TextUnformatted(instance ? "Material Instance" : "Material Graph");
+            const auto popupButton = [](const char* icon, const char* label) {
+                if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + ImGui::GetFrameHeight() <=
+                    ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) {
+                    ImGui::SameLine();
+                }
+                if (EditorIconButton(icon, label)) {
+                    ImGui::OpenPopup(label);
+                }
+            };
+            if (!showLeft) {
+                popupButton("details.Camera", "Preview and settings");
+                ImGui::SetNextWindowSize({sideMin * 1.5f, height}, ImGuiCond_Appearing);
+                if (ImGui::BeginPopup("Preview and settings")) {
+                    drawSide(true);
+                    ImGui::EndPopup();
+                }
+            }
+            if (!instance && !showRight) {
+                popupButton("view_details", "Details and graph library");
+                ImGui::SetNextWindowSize({sideMin * 1.6f, height}, ImGuiCond_Appearing);
+                if (ImGui::BeginPopup("Details and graph library")) {
+                    drawSide(false);
+                    ImGui::EndPopup();
+                }
+            }
+            if (!instance && editable && asset.is_object()) {
+                popupButton("settings", "Graph options");
+                if (ImGui::BeginPopup("Graph options")) {
+                    if (ImGui::MenuItem("Create Graph Copy")) {
+                        createGraphCopy();
+                    }
+                    if (asset.contains("graph")) {
+                        auto parameters = asset.value("parameters", Json::object());
+                        bool usesTexture = parameters.value("graphColorIncludesTexture", false);
+                        if (ImGui::MenuItem("Base Color Includes Texture", nullptr, &usesTexture)) {
+                            parameters["graphColorIncludesTexture"] = usesTexture;
+                            asset["parameters"] = std::move(parameters);
+                        }
+                        if (ImGui::MenuItem("Remove Material Graph")) {
+                            asset.erase("graph");
+                            document->graphEditor.reset();
+                            document->graphFallbackPositions.clear();
+                            document->graphOutputPosition = {320.f, 50.f};
+                            document->frameGraph = true;
+                            document->selection.clear();
+                            document->previewNode = 0;
+                        }
+                    }
+                    ImGui::EndPopup();
+                }
+                DrawMaterialGraph(*document, project, engine, file, *source.catalog, context.assets, compile, layout->graphClipboard);
+            } else if (instance) {
+                ImGui::TextDisabled("Graph inherited from the parent material.");
+                if (const auto parent = asset.find("parent"); parent != asset.end() && parent->is_string()) {
+                    ImGui::TextWrapped("%s", parent->get_ref<const std::string&>().c_str());
+                }
+            } else {
+                document->compileStatus.clear();
+                ImGui::TextDisabled("Graph editing is unavailable.");
+            }
+        }
+        ImGui::EndChild();
+        if (showRight) {
+            DrawMaterialSplitter("Details Divider", gutter, height, available.x, -1.f, right,
+                sideMin, sideBudget - left, layout->right);
+            if (ImGui::BeginChild("MaterialDetailsPane", {right, height}, ImGuiChildFlags_Borders)) {
+                drawSide(false);
+            }
+            ImGui::EndChild();
+        }
+    } else {
+        drawSettings();
     }
     if (editable) {
-        const bool active = ImGui::IsAnyItemActive();
+        const bool active = ImGui::IsAnyItemActive() ||
+            (document->graphMoving && ImGui::IsMouseDown(ImGuiMouseButton_Left));
         if (beforeEdit != asset) {
             // ドラッグ操作の開始時点を保持し、フレームごとの履歴追加を避ける。
             if (!document->editing) {
@@ -1855,13 +2733,13 @@ void DrawMaterialDocument(const EditorContext& context, ContentBrowserServices& 
         }
         document->editing = active && (document->editing || beforeEdit != asset);
     }
-    if (!document->error.empty()) {
-        ImGui::TextWrapped("%s", document->error.c_str());
-    }
-    if (split) {
-        ImGui::EndTable();
-    }
     if (editorPanel) {
+        DrawMaterialStatus(*document, readOnly, layout->message);
+
+        if (service.materialPreviewPlaying) {
+            service.materialPreviewTime = std::fmod(service.materialPreviewTime +
+                std::clamp(ImGui::GetIO().DeltaTime, 0.f, .1f) * service.materialPreviewSpeed, 300.f);
+        }
         service.materialPreviewDraft.reset();
         service.materialPreviewBaseline.reset();
         if (!service.materialPreviewRequest.empty() && asset.is_object()) {
@@ -1935,6 +2813,9 @@ void DrawMaterialDocument(const EditorContext& context, ContentBrowserServices& 
             }
         }
     }
+    if (!editorPanel && !document->error.empty()) {
+        ImGui::TextWrapped("%s", document->error.c_str());
+    }
     ImGui::PopID();
 }
 } // namespace
@@ -1947,7 +2828,18 @@ std::string_view MaterialEditorPanel::TitleKey() const noexcept {
 }
 
 std::array<float, 2> MaterialEditorPanel::InitialSize() const noexcept {
-    return {1040, 720};
+    return {1200, 760};
+}
+
+bool MaterialEditorPanel::IsScrollable() const noexcept {
+    return false;
+}
+
+bool IsMaterialEditorFocused() {
+    auto* window = ImGui::FindWindowByName("###MaterialEditor");
+    auto* focused = ImGui::GetCurrentContext()->NavWindow;
+    // Docking の祖先は共有しても、別のドックタブのショートカットは妨げない。
+    return window && focused && ImGui::IsWindowChildOf(focused, window, true, false);
 }
 
 void MaterialEditorPanel::Draw(const EditorContext& context) {
@@ -1957,7 +2849,6 @@ void MaterialEditorPanel::Draw(const EditorContext& context) {
     }
     auto& service = *context.browser;
     const auto file = service.materialEditorFile;
-    ImGui::TextUnformatted(AssetCatalog::Utf8(file.filename()).c_str());
     const auto owner = service.RootFor(file);
     if (owner && !context.session.IsPlaying()) {
         const auto& root = service.roots[*owner];
@@ -1967,7 +2858,8 @@ void MaterialEditorPanel::Draw(const EditorContext& context) {
                 AssetCatalog::Utf8(file.lexically_relative(root.catalog->Root()));
         }
     }
-    DrawMaterialDocument(context, service, file, true);
+    LoadMaterialLayout(layout_, service.settings);
+    DrawMaterialDocument(context, service, file, &layout_);
 }
 
 bool DrawContentAssetInspector(const EditorContext &context) {

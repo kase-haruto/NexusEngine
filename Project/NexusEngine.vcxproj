@@ -649,6 +649,7 @@ xcopy /E /I /Y "$(ProjectDir)EngineContent" "$(OutDir)EngineContent"</Command>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Editor\Gui\ViewportTools.cpp" />
+    <ClCompile Include="Editor\Gui\Widgets\PreviewOrbit.cpp" />
     <ClInclude Include="Editor\Gui\ViewportTools.h" />
   </ItemGroup>
   <ItemGroup>

@@ -4,6 +4,7 @@
 #include "ContentDependencyGraph.h"
 #include "AssetDocumentRegistry.h"
 #include "Graphics/Material/MaterialAsset.h"
+#include "Foundation/Math/Vector3.h"
 #include <map>
 
 namespace NexusEngine {
@@ -51,7 +52,9 @@ class ContentBrowserServices final {
     int materialPreviewShape = 0;
     std::string materialPreviewModel;
     int materialPreviewChannel = 0;
-    float materialPreviewZoom = 1.f;
+    float materialPreviewDistance = 1.f; //< モデルのフレーミング距離に対する倍率
+    float materialPreviewYaw = 0.f, materialPreviewPitch = 0.f;
+    Vector3 materialPreviewPan{}; //< モデル径を単位とする注視点オフセット
     float materialPreviewScale = 1.f;
     std::array<float, 3> materialPreviewPosition {}, materialPreviewRotation {};
     std::array<float, 3> materialPreviewCameraPosition {}, materialPreviewCameraRotation {};

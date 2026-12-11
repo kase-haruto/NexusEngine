@@ -91,6 +91,7 @@
     <ClCompile Include="..\Editor\Services\CollisionLayerEditor.cpp" />
     <ClCompile Include="..\Editor\Gui\Panels\InputConfigurationPanel.cpp" />
     <ClCompile Include="..\Editor\Gui\ViewportTools.cpp" />
+    <ClCompile Include="..\Editor\Gui\Widgets\PreviewOrbit.cpp" />
     <ClCompile Include="..\Editor\Gui\Widgets\AssetPropertyWidget.cpp" />
     <ClCompile Include="..\Editor\Gui\Widgets\PropertyWidgets.cpp" />
     <ClCompile Include="..\Editor\Gui\Widgets\SearchBar.cpp" />

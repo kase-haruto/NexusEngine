@@ -61,7 +61,6 @@ public:
     /** \brief 直前に描画したプレビュー画像へのマウス操作を反映する。
      * \param document 編集中のドキュメント。
      */
-    static void HandleCamera(AnimationStudioDocument& document);
 };
 
 /** ドキュメントとプレビューの診断表示に必要な情報を扱う。 */

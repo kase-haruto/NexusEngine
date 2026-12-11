@@ -2,6 +2,7 @@
 #include "Editor/Core/EditorSession.h"
 #include "Editor/Gui/Widgets/EditorIconButton.h"
 #include "Editor/Gui/Widgets/PropertyWidgets.h"
+#include "Editor/Gui/Widgets/PreviewOrbit.h"
 #include "Editor/Runtime/ViewportSession.h"
 #include "Editor/Services/LocalizationService.h"
 #include <algorithm>
@@ -16,25 +17,12 @@ void AnimationStudioPreview::Draw(const EditorContext& context, AnimationStudioD
         ? context.viewport->CameraPreviewImage() : std::nullopt;
     const float width = (std::max)(1.0f, ImGui::GetContentRegionAvail().x);
     const ImVec2 imageSize{width, width * 9 / 16};
-    // この領域だけホイールを止める。カメラドラッグは押下した画像がボタンを離すまで所有する。
-    constexpr auto canvasFlags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-    if(ImGui::BeginChild("PreviewCanvas", imageSize, ImGuiChildFlags_None, canvasFlags)) {
-        ImGui::InvisibleButton("Camera", imageSize, ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
-        ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelX);
-        ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
-        const auto min = ImGui::GetItemRectMin();
-        const auto max = ImGui::GetItemRectMax();
-        auto* draw = ImGui::GetWindowDrawList();
-        if(image && image->IsValid()) {
-            draw->AddImage(static_cast<ImTextureID>(image->nativeId), min, max);
-            AnimationStudioInput::HandleCamera(document);
-        } else {
-            draw->AddRectFilled(min, max, ImGui::GetColorU32(ImGuiCol_FrameBg));
-            const auto hint = visible ? context.text.Text("viewport.previewPending") : context.text.Text("animation.studio.previewHint");
-            draw->AddText({min.x + 8, min.y + 8}, ImGui::GetColorU32(ImGuiCol_TextDisabled), hint.c_str());
-        }
+    const auto texture = image && image->IsValid() ? static_cast<ImTextureID>(image->nativeId) : ImTextureID{};
+    const auto hint = visible ? context.text.Text("viewport.previewPending") : context.text.Text("animation.studio.previewHint");
+    if (UI::DrawPreviewOrbitSurface(texture, imageSize, hint, document.previewYaw, document.previewPitch,
+        document.previewDistance, document.previewPan, .15f, 1000.f)) {
+        UI::FocusPreviewOrbit(document.previewDistance, document.previewPan, 4.f);
     }
-    ImGui::EndChild();
     if(visible) {
         AnimationStudioDiagnostics::DrawPreview(context);
     }
@@ -116,8 +104,7 @@ void AnimationStudioPreview::Draw(const EditorContext& context, AnimationStudioD
         ImGui::Checkbox("Bones", &document.previewBones);
         ImGui::SameLine();
         if(ImGui::Button("Focus Model")) {
-            document.previewPan = {};
-            document.previewDistance = 4;
+            UI::FocusPreviewOrbit(document.previewDistance, document.previewPan, 4.f);
         }
     }
 }

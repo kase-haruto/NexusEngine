@@ -1,3 +1,4 @@
+#include "Editor/Gui/Widgets/PreviewOrbit.h"
 #include "EditorApplicationParts.h"
 #include "Editor/Services/ContentBrowserServices.h"
 #include "Graphics/Renderer/GraphicsSystem.h"
@@ -195,13 +196,15 @@ PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::s
                 MeasurePreviewModel(*app.modelLibrary_, content->materialPreviewModel) : PreviewBounds{};
             const float framing = bounds.diameter * scale;
             // 実寸投影のScaleとカメラのZoomは独立させ、Scale 50でも画角内に維持する。
-            const float distance = (compare ? 3.2f : 2.3f) * framing / content->materialPreviewZoom;
+            const float distance = (compare ? 3.2f : 2.3f) * framing * content->materialPreviewDistance;
             const bool plane = shape == PrimitiveShape::Plane;
             const auto asVector = [](const std::array<float, 3>& value) { return Vector3{value[0], value[1], value[2]}; };
-            const Vector3 position = (plane ? Vector3{0, distance * .7071f, -distance * .7071f} :
-                Vector3{0, 0, -distance}) + asVector(content->materialPreviewCameraPosition);
+            const float pitch = std::clamp(content->materialPreviewPitch + (plane ? .78539816f : 0.f), -1.45f, 1.45f);
+            const auto forward = UI::PreviewOrbitForward(content->materialPreviewYaw, pitch);
+            const Vector3 position = content->materialPreviewPan * framing -
+                forward * distance + asVector(content->materialPreviewCameraPosition);
             const Quaternion rotation = Quaternion::FromEulerRadians(
-                asVector(content->materialPreviewCameraRotation) + Vector3{plane ? .78539816f : 0.f, 0, 0});
+                asVector(content->materialPreviewCameraRotation) + Vector3{pitch, content->materialPreviewYaw, 0});
             const auto objectRotation = Quaternion::FromEulerRadians(asVector(content->materialPreviewRotation));
             camera.viewMatrix = *TryInverse(MakeAffineMatrix(Vector3::One(), rotation, position));
             scene.environment.debugMode = channels[content->materialPreviewChannel];
