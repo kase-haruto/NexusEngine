@@ -31,7 +31,7 @@ namespace NexusEngine {
 		constexpr int32_t kOpenFailed = 40;
 		constexpr int32_t kInvalidFormat = 41;
 		constexpr int32_t kDuplicatePersistentId = 42;
-		constexpr uint32_t kFormatVersion = 15;
+		constexpr uint32_t kFormatVersion = 18;
 
         // 既存の専用レコードは互換性と永続IDによる参照解決を維持する。
         const std::set<std::type_index>& BuiltinComponents() {
@@ -72,7 +72,9 @@ namespace NexusEngine {
                     return false;
                 }
             }
-            return valid(primitive.meshAsset) && valid(primitive.baseColorTexture) && primitive.material.IsValid() && IsValidPrimitiveShape(primitive.shape);
+            return std::isfinite(primitive.worldTileSize) && primitive.worldTileSize >= 0 &&
+                std::isfinite(primitive.projectionSharpness) && primitive.projectionSharpness >= 1 && primitive.projectionSharpness <= 32 &&
+                valid(primitive.meshAsset) && valid(primitive.baseColorTexture) && valid(primitive.materialAsset) && valid(primitive.materialSlotName) && primitive.material.IsValid() && IsValidPrimitiveShape(primitive.shape);
 		}
 
         // v1〜7にはInstance材質がないため、既定のdisabledを保つ。
@@ -239,7 +241,11 @@ namespace NexusEngine {
                     for(float value : material.emissive) output << ' ' << value;
                     output << ' ' << material.occlusionStrength << ' ' << static_cast<uint32_t>(primitive->shape)
                         << ' ' << primitive->uvScale[0] << ' ' << primitive->uvScale[1]
-                        << ' ' << primitive->uvOffset[0] << ' ' << primitive->uvOffset[1] << '\n';
+                        << ' ' << primitive->uvOffset[0] << ' ' << primitive->uvOffset[1]
+                        << ' ' << primitive->worldTileSize << ' ' << primitive->projectionSharpness
+                        << ' ' << std::quoted(primitive->materialAsset)
+                        << ' ' << std::quoted(primitive->materialSlotName)
+                        << ' ' << std::quoted(SerializeMaterialSlots(primitive->materialSlotOverrides)) << '\n';
 				} else {
 					output << "PRIMITIVE 0\n";
 				}
@@ -407,10 +413,23 @@ namespace NexusEngine {
                    (version >= 8 && !ReadMaterial(input, primitive.material)) ||
                    (version >= 9 && !ReadShape(input, primitive.shape)) ||
                    (version >= 15 && !(input >> primitive.uvScale[0] >> primitive.uvScale[1] >> primitive.uvOffset[0] >> primitive.uvOffset[1])) ||
-                   primitive.meshAsset.size() > 4096 || primitive.baseColorTexture.size() > 4096 ||
+                   (version >= 16 && !(input >> primitive.worldTileSize >> primitive.projectionSharpness
+                                               >> std::quoted(primitive.materialAsset))) ||
+                   (version >= 17 && !(input >> std::quoted(primitive.materialSlotName))) ||
 				   !IsValid(primitive)) {
 					return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat, "Primitive component is invalid."));
 				}
+                if (version >= 18) {
+                    std::string slotData;
+                    if (!(input >> std::quoted(slotData))) {
+                        return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat, "Material slot override record is missing."));
+                    }
+                    auto slots = ParseMaterialSlots(slotData);
+                    if (!slots) {
+                        return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat, "Material slot overrides are invalid."));
+                    }
+                    primitive.materialSlotOverrides = std::move(*slots);
+                }
                 if(version < 10 && primitive.shape == PrimitiveShape::Asset && primitive.meshAsset.empty())
                     primitive.meshAsset = kStartupModelAssetReference;
                 if(entity.AddComponent<PrimitiveRenderComponent>(primitive) == nullptr)

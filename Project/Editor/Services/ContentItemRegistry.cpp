@@ -12,8 +12,11 @@ ContentItemRegistry::ContentItemRegistry() {
               "asset_texture",
               {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".hdr", ".dds"},
               ContentPreview::Texture});
-    Register({"Material", "asset.material", "asset_material", {".mat", ".nxmat"}});
-    Register({"Level", "asset.level", "asset_level", {".level"}});
+    Register({"Material", "asset.material", "asset_material", {".mat", ".nxmat", ".nxmatinstance"}});
+    Register({"PbrTextureSet", "asset.pbrTextureSet", "asset_material", {".nxpbrset"}});
+    Register({"MaterialFunction", "asset.materialFunction", "asset_material", {".nxmatfunc"}});
+    Register({"MaterialTemplate", "asset.materialTemplate", "asset_material", {".nxmattemplate"}});
+    Register({"Level", "asset.level", "asset_level", {".level", ".nxlevel"}});
     Register({"Prefab", "asset.prefab", "asset_prefab", {".prefab", ".nxprefab"}, ContentPreview::Prefab});
     Register({"Animation", "asset.animation", "asset_animation", {".nxanim"}});
     Register({"Animator", "asset.animator", "asset_animation", {".nxcontroller"}});
@@ -27,7 +30,7 @@ ContentItemRegistry::ContentItemRegistry() {
     Register({"Header", "asset.header", "source_header", {".h", ".hpp", ".hxx"}, ContentPreview::None, true});
     Register({"CSharp", "asset.csharp", "source_csharp", {".cs"}, ContentPreview::None, true});
     for (auto &type : types_) {
-        type.moveAcrossFolders = type.id == "Prefab" || type.id == "Texture" || type.id == "Audio" || type.id == "Curve" || type.id == "InputAction" || type.id == "InputContext";
+        type.moveAcrossFolders = type.id == "Prefab" || type.id == "Material" || type.id == "Texture" || type.id == "Audio" || type.id == "Curve" || type.id == "InputAction" || type.id == "InputContext";
     }
 }
 bool ContentItemRegistry::Register(ContentItemType type) {

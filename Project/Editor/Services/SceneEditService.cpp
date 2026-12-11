@@ -624,7 +624,8 @@ bool SceneEditService::PlaceActor(std::string_view id, Vector3 position, Quatern
                     collider->shape = 3;
                     collider->meshAsset = ModelAssetLibrary::PrimitiveReference(entry->shape);
                 }
-                renderer->tint = {.65f, .65f, .65f, 1.f};
+                // 配置プリセットは共有アセットを指し、上書き値は各Entityに分離する。
+                renderer->materialAsset = "engine://asset://8f01036e-c0d8-4c7a-8e5d-b4450093ed0b";
             }
             transform->translation = position;
             transform->rotation = rotation;

@@ -277,7 +277,12 @@ void RegisterSceneTypes(TypeRegistry& registry) {
         [](auto& c, EnumValue v) {
             auto next = static_cast<PrimitiveShape>(v.value);
             if(!IsValidPrimitiveShape(next)) return false;
-            c.shape = next; return true;
+            if (c.shape != next) {
+                c.dynamicMaterial.reset();
+                c.dynamicSlots.clear();
+                c.shape = next;
+            }
+            return true;
         });
     shape.enumValues = {{0,"primitive.asset"},{1,"primitive.cube"},{2,"primitive.sphere"},
         {3,"primitive.plane"},{4,"primitive.cylinder"},{5,"primitive.cone"},
@@ -288,12 +293,51 @@ void RegisterSceneTypes(TypeRegistry& registry) {
         return v.size() <= 4096 && v.find('\0') == v.npos && v.find('\n') == v.npos && v.find('\r') == v.npos;
     };
     primitive.properties.push_back(Property<PrimitiveRenderComponent, std::string>("meshAsset", "property.mesh", PropertyKind::MeshAsset,
-        [](const auto& c) { return c.meshAsset; }, [validPath](auto& c, const auto& v) { if(!validPath(v)) return false; c.meshAsset = v; return true; }));
+        [](const auto& c) { return c.meshAsset; }, [validPath](auto& c, const auto& v) {
+            if (!validPath(v)) {
+                return false;
+            }
+            if (c.meshAsset != v) {
+                c.dynamicMaterial.reset();
+                c.dynamicSlots.clear();
+                c.meshAsset = v;
+            }
+            return true;
+        }));
     primitive.properties.push_back(Property<PrimitiveRenderComponent, int>("nodeIndex", "property.meshNode", PropertyKind::MeshNode,
         [](const auto& c) { return c.nodeIndex == PrimitiveRenderComponent::kAllNodes ? -1 : static_cast<int>(c.nodeIndex); },
         [](auto& c, int v) { if(v < -1) return false; c.nodeIndex = v == -1 ? PrimitiveRenderComponent::kAllNodes : static_cast<uint32_t>(v); return true; }));
     primitive.properties.push_back(Property<PrimitiveRenderComponent, std::string>("baseColorTexture", "property.baseColorTexture", PropertyKind::TextureAsset,
         [](const auto& c) { return c.baseColorTexture; }, [validPath](auto& c, const auto& v) { if(!validPath(v)) return false; c.baseColorTexture = v; return true; }));
+    primitive.properties.push_back(Property<PrimitiveRenderComponent, std::string>("materialAsset", "asset.material", PropertyKind::MaterialAsset,
+        [](const auto& component) {
+            return component.materialAsset;
+        }, [validPath](auto& component, const auto& value) {
+            if (!validPath(value) || value.starts_with("editor://")) {
+                return false;
+            }
+            if (component.materialAsset != value) {
+                component.dynamicMaterial.reset();
+                component.dynamicSlots.clear();
+                component.materialAsset = value;
+            }
+            return true;
+        }));
+    primitive.properties.push_back(Property<PrimitiveRenderComponent, std::string>("materialSlotName",
+        "material.assetSlotName", PropertyKind::String,
+        [](const auto& component) {
+            return component.materialSlotName;
+        }, [validPath](auto& component, const auto& value) {
+            if (!validPath(value)) {
+                return false;
+            }
+            if (component.materialSlotName != value) {
+                component.dynamicMaterial.reset();
+                component.dynamicSlots.clear();
+                component.materialSlotName = value;
+            }
+            return true;
+        }));
     // Texture置換と同じEntity単位で編集し、材質Overrideの有効状態には依存しない。
     primitive.properties.push_back(Property<PrimitiveRenderComponent, std::array<float, 2>>("uvScale", "material.uvScale", PropertyKind::Vector2,
         [](const auto& c) { return c.uvScale; }, [](auto& c, const auto& value) {
@@ -315,6 +359,26 @@ void RegisterSceneTypes(TypeRegistry& registry) {
             c.uvOffset = value;
             return true;
         }));
+    primitive.properties.push_back(Property<PrimitiveRenderComponent, float>("worldTileSize", "material.worldTileSize", PropertyKind::Float,
+        [](const auto& component) {
+            return component.worldTileSize;
+        }, [](auto& component, float value) {
+            if (!std::isfinite(value) || value < 0) {
+                return false;
+            }
+            component.worldTileSize = value;
+            return true;
+        }));
+    primitive.properties.push_back(Property<PrimitiveRenderComponent, float>("projectionSharpness", "material.projectionSharpness", PropertyKind::Float,
+        [](const auto& component) {
+            return component.projectionSharpness;
+        }, [](auto& component, float value) {
+            if (!std::isfinite(value) || value < 1 || value > 32) {
+                return false;
+            }
+            component.projectionSharpness = value;
+            return true;
+        }));
     primitive.properties.push_back(Property<PrimitiveRenderComponent, bool>("enabled", "property.visible", PropertyKind::Bool,
         [](const auto& c) { return c.enabled; }, [](auto& c, bool v) { c.enabled = v; return true; }));
     primitive.properties.push_back(Property<PrimitiveRenderComponent, bool>("staticLighting", "property.staticLighting", PropertyKind::Bool,
@@ -324,6 +388,18 @@ void RegisterSceneTypes(TypeRegistry& registry) {
             if(!std::ranges::all_of(v, [](float f) { return std::isfinite(f); })) return false;
             c.tint = v; return true;
         }));
+    auto materialSlots = Property<PrimitiveRenderComponent, std::string>("materialSlotOverrides", "material.assetSlotName",
+        PropertyKind::String, [](const auto& component) { return SerializeMaterialSlots(component.materialSlotOverrides); },
+        [](auto& component, const auto& serialized) {
+            auto slots = ParseMaterialSlots(serialized);
+            if (!slots) {
+                return false;
+            }
+            component.materialSlotOverrides = std::move(*slots);
+            return true;
+        });
+    materialSlots.hiddenInInspector = true;
+    primitive.properties.push_back(std::move(materialSlots));
     primitive.properties.push_back(MaterialProperty("materialEnabled", "material.override", PropertyKind::Bool, &MaterialOverride::enabled));
     primitive.properties.push_back(MaterialProperty("materialSlot", "material.slot", PropertyKind::Int, &MaterialOverride::slot));
     primitive.properties.push_back(MaterialProperty("materialBaseColor", "material.baseColor", PropertyKind::Color, &MaterialOverride::baseColor));

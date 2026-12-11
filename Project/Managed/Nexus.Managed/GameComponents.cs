@@ -77,18 +77,254 @@ public sealed class GameComponent
         _ = entity.World.ComponentCall(5, entity.Handle, TypeId, propertyId, value, text);
     }
 }
+/// <summary>共有アセット参照とレンダラー固有の上書きを読み書きする。</summary>
+public sealed class GameMaterial
+{
+    private readonly GameComponent renderer;
+
+    internal GameMaterial(GameComponent component)
+    {
+        renderer = component;
+    }
+
+    public DynamicMaterialInstance CreateDynamicInstance() => CreateDynamicInstance(string.Empty);
+
+    /// <summary>インポート元の材質スロット名に対して独立したインスタンスを作成する。</summary>
+    public DynamicMaterialInstance CreateDynamicInstance(string importedSlotName)
+    {
+        var entity = renderer.Entity;
+        ArgumentNullException.ThrowIfNull(importedSlotName);
+        var result = entity.World.ComponentCall(12, entity.Handle, renderer.TypeId, importedSlotName);
+        if(result.Length != sizeof(ulong)) throw new InvalidOperationException("Invalid dynamic material handle.");
+        return new DynamicMaterialInstance(renderer, BitConverter.ToUInt64(result, 0));
+    }
+
+    public string Asset
+    {
+        get => renderer.Get<string>("materialAsset");
+        set => renderer.Set("materialAsset", value);
+    }
+
+    /// <summary>再インポート後の共有材質の割り当て先。空文字はSlot 0。</summary>
+    public string ImportedSlotName
+    {
+        get => renderer.Get<string>("materialSlotName");
+        set => renderer.Set("materialSlotName", value);
+    }
+
+    public string BaseColorTexture
+    {
+        get => renderer.Get<string>("baseColorTexture");
+        set => renderer.Set("baseColorTexture", value);
+    }
+
+    public bool OverrideEnabled
+    {
+        get => renderer.Get<bool>("materialEnabled");
+        set => renderer.Set("materialEnabled", value);
+    }
+
+    public int OverrideSlot
+    {
+        get => renderer.Get<int>("materialSlot");
+        set => renderer.Set("materialSlot", value);
+    }
+
+    public Vector4 BaseColor
+    {
+        get => renderer.Get<Vector4>("materialBaseColor");
+        set => renderer.Set("materialBaseColor", value);
+    }
+
+    public float Metallic
+    {
+        get => renderer.Get<float>("materialMetallic");
+        set => renderer.Set("materialMetallic", value);
+    }
+
+    public float Roughness
+    {
+        get => renderer.Get<float>("materialRoughness");
+        set => renderer.Set("materialRoughness", value);
+    }
+
+    public Vector3 Emissive
+    {
+        get => renderer.Get<Vector3>("materialEmissive");
+        set => renderer.Set("materialEmissive", value);
+    }
+
+    public float WorldTileSize
+    {
+        get => renderer.Get<float>("worldTileSize");
+        set => renderer.Set("worldTileSize", value);
+    }
+}
+
 /*-----------------------------------------------------------------------------------------
  * GameWorld (components)
  * - 既存GameServicesの固定protocolを型付きManaged APIへ包む
  * - 呼出側はP/Invoke・function pointer・GCHandleを扱わず、同じsession / Thread検証を使う
  *---------------------------------------------------------------------------------------*/
+public enum MaterialParameterHandle
+{
+    BaseColor = 1, Emissive = 2, Metallic = 3, Roughness = 4, NormalScale = 5, OcclusionStrength = 6
+}
+
+public sealed class DynamicMaterialInstance : IDisposable
+{
+    private readonly GameComponent renderer;
+    private ulong token;
+
+    internal DynamicMaterialInstance(GameComponent component, ulong handle)
+    {
+        renderer = component;
+        token = handle;
+    }
+
+    /// <summary>組み込みパラメータの安定 ID を取得する。取得した ID は繰り返し利用できる。</summary>
+    public static bool TryGetParameterHandle(string name, out MaterialParameterHandle parameter)
+    {
+        parameter = name switch
+        {
+            "baseColor" => MaterialParameterHandle.BaseColor,
+            "emissive" => MaterialParameterHandle.Emissive,
+            "metallic" => MaterialParameterHandle.Metallic,
+            "roughness" => MaterialParameterHandle.Roughness,
+            "normalScale" => MaterialParameterHandle.NormalScale,
+            "occlusionStrength" => MaterialParameterHandle.OcclusionStrength,
+            _ => 0
+        };
+        return parameter != 0;
+    }
+
+    public static Type? GetParameterType(MaterialParameterHandle parameter) => parameter switch
+    {
+        MaterialParameterHandle.BaseColor => typeof(Vector4),
+        MaterialParameterHandle.Emissive => typeof(Vector3),
+        MaterialParameterHandle.Metallic or MaterialParameterHandle.Roughness or MaterialParameterHandle.NormalScale
+            or MaterialParameterHandle.OcclusionStrength => typeof(float),
+        _ => null
+    };
+
+    public void SetBaseColor(Vector4 value) => SetColor(MaterialParameterHandle.BaseColor, value);
+    public void SetEmissive(Vector3 value) => SetVector3(MaterialParameterHandle.Emissive, value);
+    public void SetMetallic(float value) => SetFloat(MaterialParameterHandle.Metallic, value);
+    public void SetRoughness(float value) => SetFloat(MaterialParameterHandle.Roughness, value);
+    public void SetNormalScale(float value) => SetFloat(MaterialParameterHandle.NormalScale, value);
+    public void SetOcclusionStrength(float value) => SetFloat(MaterialParameterHandle.OcclusionStrength, value);
+
+    public void SetFloat(MaterialParameterHandle parameter, float value) =>
+        Set(parameter, new ComponentValue { Kind = 3, X = value });
+    public void SetVector3(MaterialParameterHandle parameter, Vector3 value) =>
+        Set(parameter, new ComponentValue { Kind = 6, X = value.X, Y = value.Y, Z = value.Z });
+    public void SetColor(MaterialParameterHandle parameter, Vector4 value) =>
+        Set(parameter, new ComponentValue { Kind = 7, X = value.X, Y = value.Y, Z = value.Z, W = value.W });
+
+    /// <summary>現在のSlotで指定値だけを継承元へ戻す。</summary>
+    public void ResetParameter(MaterialParameterHandle parameter) =>
+        _ = Call(16, new ComponentValue { Kind = 2, Integer = (int)parameter });
+
+    /// <summary>このインスタンスが明示的に設定した値を取得する。</summary>
+    public unsafe bool TryGetOverride<T>(MaterialParameterHandle parameter, out T output)
+    {
+        var bytes = Call(15, new ComponentValue { Kind = 2, Integer = (int)parameter });
+        if(bytes.Length != sizeof(ComponentValue)) throw new InvalidOperationException("Invalid material parameter response.");
+        ComponentValue value;
+        fixed(byte* data = bytes) value = *(ComponentValue*)data;
+        object? result = value.Kind switch
+        {
+            3 when typeof(T) == typeof(float) => value.X,
+            6 when typeof(T) == typeof(Vector3) => new Vector3(value.X, value.Y, value.Z),
+            7 when typeof(T) == typeof(Vector4) => new Vector4(value.X, value.Y, value.Z, value.W),
+            _ => null
+        };
+        if(result is T typed) { output = typed; return true; }
+        output = default!;
+        return false;
+    }
+
+    public void Dispose()
+    {
+        if(token == 0) return;
+        var entity = renderer.Entity;
+        try
+        {
+            _ = entity.World.ComponentCall(14, entity.Handle, renderer.TypeId, offset: (uint)token, limit: (uint)(token >> 32));
+        }
+        finally
+        {
+            token = 0;
+        }
+    }
+
+    private void Set(MaterialParameterHandle parameter, ComponentValue value)
+    {
+        value.Integer = (int)parameter;
+        _ = Call(17, value);
+    }
+
+    /// <summary>公開 Graph パラメータの実効値を取得する。</summary>
+    public unsafe T GetGraphParameter<T>(string id)
+    {
+        var bytes = Call(18, default, id);
+        if (bytes.Length < sizeof(ComponentValue))
+            throw new InvalidOperationException("Invalid graph parameter response.");
+        ComponentValue value;
+        fixed (byte* source = bytes) value = *(ComponentValue*)source;
+        if (value.StringLength != (uint)(bytes.Length - sizeof(ComponentValue)))
+            throw new InvalidOperationException("Invalid graph parameter response size.");
+        object result = value.Kind switch
+        {
+            1 => value.Integer != 0,
+            3 => value.X,
+            4 => GameWorld.ComponentEncoding.GetString(bytes, sizeof(ComponentValue), checked((int)value.StringLength)),
+            5 => new Vector2(value.X, value.Y),
+            6 => new Vector3(value.X, value.Y, value.Z),
+            7 => new Vector4(value.X, value.Y, value.Z, value.W),
+            _ => throw new InvalidOperationException("Unknown graph parameter type.")
+        };
+        return result is T typed ? typed : throw new InvalidOperationException("Graph parameter type mismatch.");
+    }
+
+    public void SetGraphParameter(string id, float value) =>
+        _ = Call(19, new ComponentValue { Kind = 3, X = value }, id);
+
+    public void SetGraphParameter(string id, bool value) =>
+        _ = Call(19, new ComponentValue { Kind = 1, Integer = value ? 1 : 0 }, id);
+
+    public void SetGraphParameter(string id, Vector2 value) =>
+        _ = Call(19, new ComponentValue { Kind = 5, X = value.X, Y = value.Y }, id);
+
+    public void SetGraphParameter(string id, Vector3 value) =>
+        _ = Call(19, new ComponentValue { Kind = 6, X = value.X, Y = value.Y, Z = value.Z }, id);
+
+    public void SetGraphParameter(string id, Vector4 value) =>
+        _ = Call(19, new ComponentValue { Kind = 7, X = value.X, Y = value.Y, Z = value.Z, W = value.W }, id);
+
+    public void ResetGraphParameter(string id) => _ = Call(20, default, id);
+
+    /// <summary>Texture2D の Content 参照または Sampler のプリセット名を設定する。</summary>
+    public void SetGraphParameter(string id, string value) =>
+        _ = Call(19, new ComponentValue { Kind = 4 }, id, value);
+
+    private byte[] Call(uint operation, ComponentValue value, string propertyId = "", string text = "")
+    {
+        if(token == 0) throw new ObjectDisposedException(nameof(DynamicMaterialInstance));
+        var entity = renderer.Entity;
+        return entity.World.ComponentCall(operation, entity.Handle, renderer.TypeId, propertyId, value: value, text: text,
+            offset: (uint)token, limit: (uint)(token >> 32));
+    }
+}
+
 public sealed unsafe partial class GameWorld
 {
     internal static readonly UTF8Encoding ComponentEncoding = new(false, true); //< 不正なUTF-16を暗黙置換しない
     internal byte[] ComponentCall(uint operation, EntityHandle target, string typeId, string propertyId = "",
         ComponentValue value = default, string text = "", uint offset = 0, uint limit = 0)
     {
-        if(operation is 2 or 3 or 5 or 10) WriteAccess(); else Access();
+        var mutates = operation is 2 or 3 or 5 or 10 or 12 or 13 or 14 or 16 or 17 or 19 or 20;
+        if(mutates) WriteAccess(); else Access();
         if(target.World != 0) Access(target);
         if(servicesClient == 0) throw new InvalidOperationException("Component API requires Game services.");
         if(string.IsNullOrEmpty(typeId)) throw new ArgumentException("A stable Component Type ID is required.", nameof(typeId));
@@ -105,8 +341,8 @@ public sealed unsafe partial class GameWorld
         Buffer.BlockCopy(property, 0, request, sizeof(ComponentRequest) + type.Length, property.Length);
         Buffer.BlockCopy(content, 0, request, sizeof(ComponentRequest) + type.Length + property.Length, content.Length);
         fixed(byte* input = request) *(ComponentRequest*)input = header;
-        var result = InvokeWorldCommand("nexus.engine.components", target, request, operation is 2 or 3 or 5 or 10);
-        if((operation is 2 or 3 or 5 or 10) && result.Length != 0) throw new InvalidOperationException("Unexpected Component mutation response.");
+        var result = InvokeWorldCommand("nexus.engine.components", target, request, mutates);
+        if(mutates && operation != 12 && result.Length != 0) throw new InvalidOperationException("Unexpected Component mutation response.");
         return result;
     }
     /// <summary>共通のsession / Thread / Reload検査後に固定Engine protocolを呼び出す。</summary>

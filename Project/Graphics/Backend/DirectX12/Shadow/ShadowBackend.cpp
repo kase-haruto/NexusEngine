@@ -1,4 +1,5 @@
 #include "ShadowBackend.h"
+#include "Graphics/Material/PrimitiveDrawData.h"
 #include "Graphics/Model/ModelAnimation.h"
 
 #include <algorithm>
@@ -65,7 +66,7 @@ namespace NexusEngine {
 
 	Result<std::vector<uint8_t>> ShadowBackend::Compile(const wchar_t* relativePath, const wchar_t* entry, const wchar_t* profile) {
 		const auto stage = profile[0] == L'l' ? ShaderStage::RayTracingLibrary :
-			(profile[0] == L'c' ? ShaderStage::Compute : ShaderStage::Vertex);
+			(profile[0] == L'c' ? ShaderStage::Compute : (profile[0] == L'p' ? ShaderStage::Pixel : ShaderStage::Vertex));
 		Shader shader;
 		auto result = shader.Initialize({ shaderDirectory_ / relativePath, entry, profile }, stage);
 		if(!result) return std::unexpected(std::move(result.error()));
@@ -110,7 +111,8 @@ namespace NexusEngine {
 		signature.Desc_1_1.NumParameters = 2;
 		signature.Desc_1_1.pParameters = parameters;
 		signature.Desc_1_1.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT |
-			D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
+			D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED |
+            D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED;
 		Microsoft::WRL::ComPtr<ID3DBlob> serialized, errors;
 		HRESULT nativeResult = D3D12SerializeVersionedRootSignature(&signature, &serialized, &errors);
 		if(FAILED(nativeResult)) return std::unexpected(MakeDirectXError(kShadowFailure, nativeResult, "Shadow root signature serialization failed."));
@@ -118,15 +120,22 @@ namespace NexusEngine {
 		if(FAILED(nativeResult)) return std::unexpected(MakeDirectXError(kShadowFailure, nativeResult, "Shadow root signature creation failed."));
 		auto shader = Compile(L"Shadow/Depth.VS.hlsl", L"main", L"vs_6_6");
 		if(!shader) return std::unexpected(std::move(shader.error()));
-		// The same immutable layout as Forward ModelVertex. Depth does not need material attributes.
+        auto alphaShader = Compile(L"Shadow/DepthMask.PS.hlsl", L"main", L"ps_6_6");
+        if (!alphaShader) {
+            return std::unexpected(alphaShader.error());
+        }
+		// 共有頂点レイアウトからAlpha Clipに必要な属性も渡す。
 		const D3D12_INPUT_ELEMENT_DESC layout[] = {
 			{ "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(ModelVertex, position), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
 			{ "BLENDINDICES", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(ModelVertex, jointIndices), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
-			{ "BLENDWEIGHT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(ModelVertex, jointWeights), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 }
+			{ "BLENDWEIGHT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(ModelVertex, jointWeights), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+            { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(ModelVertex, normal), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+            { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(ModelVertex, texcoord), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+            { "COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(ModelVertex, color), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 }
 		};
 		D3D12_GRAPHICS_PIPELINE_STATE_DESC desc {};
 		desc.pRootSignature = root.Get(); desc.VS = { shader->data(), shader->size() };
-		desc.InputLayout = { layout, 3 }; desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+		desc.InputLayout = { layout, static_cast<UINT>(std::size(layout)) }; desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
 		desc.SampleMask = UINT_MAX; desc.SampleDesc.Count = 1; desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
 		desc.RasterizerState = { D3D12_FILL_MODE_SOLID, D3D12_CULL_MODE_BACK, FALSE, 0, 0, 0, TRUE, FALSE, FALSE, 0, D3D12_CONSERVATIVE_RASTERIZATION_MODE_OFF };
 		for(auto& blend : desc.BlendState.RenderTarget) {
@@ -138,6 +147,11 @@ namespace NexusEngine {
 		desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
 		nativeResult = device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&depthPipeline_));
 		if(FAILED(nativeResult)) return std::unexpected(MakeDirectXError(kShadowFailure, nativeResult, "Shadow depth PSO creation failed."));
+        desc.PS = {alphaShader->data(), alphaShader->size()};
+        nativeResult = device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&maskedDepthPipeline_));
+        if (FAILED(nativeResult)) {
+            return std::unexpected(MakeDirectXError(kShadowFailure, nativeResult, "Masked shadow depth PSO creation failed."));
+        }
 		map_ = std::make_unique<ShadowMapTechnique>();
 		return map_->Initialize(*this);
 	}
@@ -258,7 +272,73 @@ namespace NexusEngine {
 			commands->SetGraphicsRootConstantBufferView(0, *address);
 			context.SetMesh(*draw.mesh);
 			for(const auto& submesh : draw.mesh->GetSubmeshes()) {
-				context.DrawIndexed(submesh.indexCount, 1, submesh.firstIndex, submesh.vertexOffset);
+                const bool materialSlot = submesh.materialSlot == draw.materialSlot;
+                if (materialSlot && draw.alphaBlend) {
+                    continue;
+                }
+                if (materialSlot && draw.alphaCutoff >= 0) {
+                    if (draw.graphPipeline && draw.graphConstants) {
+                        const auto inverse = TryInverse(draw.world);
+                        if (!inverse) {
+                            continue;
+                        }
+                        auto data = *draw.graphConstants;
+                        data.world = draw.world;
+                        data.worldViewProjection = constants.worldViewProjection;
+                        data.worldInverseTranspose = Transpose(*inverse);
+                        data.deformation = constants.deformation;
+                        data.skinningEnabled = constants.dimensions[2];
+                        if (graphConstantCursor_ == graphConstants_.size()) {
+                            auto buffer = std::make_unique<ConstantBuffer>();
+                            const auto created = resources->CreateConstantBuffer(*buffer, sizeof(PrimitiveDrawData));
+                            if (!created) {
+                                return std::unexpected(created.error());
+                            }
+                            graphConstants_.push_back(std::move(buffer));
+                        }
+                        auto& buffer = *graphConstants_[graphConstantCursor_++];
+                        auto written = buffer.Write(context.GetFrameIndex(),
+                            {reinterpret_cast<const uint8_t*>(&data), sizeof(data)});
+                        if (!written) {
+                            return std::unexpected(written.error());
+                        }
+                        context.SetGraphicsPipeline(*draw.graphPipeline);
+                        auto bound = context.SetGraphicsConstantBufferTable(*draw.graphPipeline, buffer);
+                        if (!bound) {
+                            return std::unexpected(bound.error());
+                        }
+                        context.DrawIndexed(submesh.indexCount, 1, submesh.firstIndex, submesh.vertexOffset);
+                        commands->SetGraphicsRootSignature(root.Get());
+                        commands->SetPipelineState(depthPipeline_.Get());
+                        commands->SetGraphicsRootConstantBufferView(0, *address);
+                        continue;
+                    }
+                    // Depth専用の定数コピーで未使用の行列をWorld/法線変換へ再利用する。
+                    auto masked = constants;
+                    masked.inverseViewProjection = draw.world;
+                    const auto inverse = TryInverse(draw.world);
+                    if (!inverse) {
+                        continue;
+                    }
+                    masked.lightViewProjection = Transpose(*inverse);
+                    masked.alphaTexture = draw.alphaTexture;
+                    masked.alphaSampler = draw.alphaSampler;
+                    masked.alphaCutoff = draw.alphaCutoff;
+                    masked.alphaFactor = draw.alphaFactor;
+                    masked.materialUV = draw.uvTransform;
+                    masked.materialProjection = draw.projection;
+                    const auto alphaAddress = WriteConstants(context.GetFrameIndex(), masked);
+                    if (!alphaAddress) {
+                        return std::unexpected(alphaAddress.error());
+                    }
+                    commands->SetPipelineState(maskedDepthPipeline_.Get());
+                    commands->SetGraphicsRootConstantBufferView(0, *alphaAddress);
+                    context.DrawIndexed(submesh.indexCount, 1, submesh.firstIndex, submesh.vertexOffset);
+                    commands->SetPipelineState(depthPipeline_.Get());
+                    commands->SetGraphicsRootConstantBufferView(0, *address);
+                } else {
+                    context.DrawIndexed(submesh.indexCount, 1, submesh.firstIndex, submesh.vertexOffset);
+                }
 			}
 		}
 		// Depth Write must complete before Compute/Raygen reads camera surface/light map.
@@ -271,6 +351,7 @@ namespace NexusEngine {
 		const ShadowSettings& settings) {
 		auto* commands = static_cast<ID3D12GraphicsCommandList*>(nativeCommands);
 		constantCursor_ = 0;
+        graphConstantCursor_ = 0;
 		if(!settings.enabled || draws.empty()) {
 			selected_ = ShadowTechnique::Disabled; current_ = nullptr; fallback_ = false;
 			return ShaderResourceRef {};
@@ -295,7 +376,10 @@ namespace NexusEngine {
 		}
 		const bool wasFallback = fallback_;
 		const bool wantRt = settings.mode != ShadowMode::ShadowMap;
-		fallback_ = wantRt && (!capabilities.SupportsRayTracing() || rtFailed_);
+        const bool needsMaterialMask = std::ranges::any_of(draws, [](const auto& draw) {
+            return draw.alphaBlend || draw.alphaCutoff >= 0;
+        });
+		fallback_ = wantRt && (!capabilities.SupportsRayTracing() || rtFailed_ || needsMaterialMask);
 		if(wantRt && !fallback_ && !rayTracing_) {
 			rayTracing_ = std::make_unique<RayTracedShadowTechnique>();
 			auto result = rayTracing_->Initialize(*this);
@@ -306,7 +390,8 @@ namespace NexusEngine {
 		}
 		current_ = wantRt && !fallback_ ? static_cast<IShadowTechnique*>(rayTracing_.get()) : map_.get();
 		if(fallback_ && (!wasFallback || previousMode_ != settings.mode || selected_ != current_->GetTechnique())) {
-			NEXUS_LOG_WARNING("Shadow", "Ray Tracing unavailable. Falling back to Shadow Map.");
+            NEXUS_LOG_WARNING("Shadow", needsMaterialMask ? "Alpha materials use the masked Shadow Map pass." :
+                "Ray Tracing unavailable. Falling back to Shadow Map.");
 		}
 		previousMode_ = settings.mode;
 		if(selected_ != current_->GetTechnique()) {
@@ -366,7 +451,9 @@ namespace NexusEngine {
 		if(map_) map_->Shutdown(*this);
 		rayTracing_.reset(); map_.reset(); current_ = nullptr;
 		ReleaseTexture(surface); ReleaseTexture(mask); constants_.clear();
+        graphConstants_.clear();
         paletteBuffers_.clear();
+        maskedDepthPipeline_.Reset();
 		depthPipeline_.Reset(); root.Reset(); device.Reset();
 		resources = nullptr; queue = nullptr; descriptors = nullptr; bindless = nullptr;
 	}

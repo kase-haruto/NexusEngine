@@ -1,3 +1,5 @@
+#include "Editor/Gui/ContentBrowser/ContentAssetInspector.h"
+#include "Editor/Services/ContentBrowserServices.h"
 #include "Editor/Services/EditorDocumentService.h"
 #include "Editor/Services/SceneEditService.h"
 #include "Editor/Services/SourceFileActions.h"
@@ -959,6 +961,87 @@ void SourceAttachmentTransactions() {
     assert(SourceFileActions::TypesFor(source, file, types).size() == 2);
     std::cout << "PASS: source metadata matching, same-name isolation, source scope, ImGui drop and attachment undo/redo/rollback\n";
 }
+void MaterialEditorLayoutAndDraftTests() {
+    Fixture f;
+    LocalizationService text;
+    assert(text.Load("Project/Resources/Editor/Localization"));
+    PropertyDrawerRegistry drawers;
+    EditorCommandRegistry commands;
+    const auto id = CreateUuid();
+    assert(id);
+    const auto root = std::filesystem::absolute("Generated/EditorTests/MaterialEditor") / *id;
+    std::filesystem::create_directories(root);
+    AssetCatalog catalog(root);
+    ContentBrowserServices browser;
+    browser.AddRoot("Content", "Content", "content", catalog);
+    const auto base = browser.CreateMaterial(root, "Base", "StandardPBR");
+    assert(base);
+    const auto reference = browser.Reference(*base);
+    assert(reference);
+    const auto instance = browser.CreateMaterial(root, "Instance", {}, reference->reference);
+    assert(instance);
+    const std::string graph = R"({"version":1,"template":"StandardPBR","graph":{"nodes":[{"id":1,"type":"Scalar","value":0.25}],"outputs":{"roughness":1}}})";
+    std::ifstream initial(*base, std::ios::binary);
+    const std::string original(std::istreambuf_iterator<char>(initial), {});
+    initial.close();
+    assert(SaveMaterialAsset(root, {}, *base, graph, &original));
+
+    EditorContext context{f.session, f.session.Selection(), f.properties, f.types, drawers, text, commands, f.edits};
+    context.browser = &browser;
+    UI::MaterialEditorPanel panel;
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.DisplaySize = {1280, 960};
+    io.IniFilename = nullptr;
+    unsigned char* pixels;
+    int width, height;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    io.Fonts->SetTexID(2);
+    const auto frame = [&](const char* focus, const char* expected) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize({1100, 800}, ImGuiCond_Always);
+        assert(ImGui::Begin("Material Editor Test"));
+        ImGui::PushID("MaterialDocument");
+        const auto tableId = ImGui::GetID("MaterialLayout");
+        ImGui::PopID();
+        panel.Draw(context);
+        const auto* table = ImGui::TableFindByID(tableId);
+        assert(table && table->ColumnsCount == 2 && (table->Flags & ImGuiTableFlags_Resizable));
+        assert(GImGui->TabBars.GetMapSize() == 1);
+        auto* tabs = GImGui->TabBars.GetByIndex(0);
+        if (focus) {
+            const auto tab = std::ranges::find_if(tabs->Tabs, [&](auto& item) {
+                return std::string_view(ImGui::TabBarGetTabName(tabs, &item)) == focus;
+            });
+            assert(tab != tabs->Tabs.end());
+            ImGui::TabBarQueueFocus(tabs, tab);
+        }
+        if (expected) {
+            auto* selected = ImGui::TabBarFindTabByID(tabs, tabs->SelectedTabId);
+            const char* name = selected ? ImGui::TabBarGetTabName(tabs, selected) : "(none)";
+            if (std::string_view(name) != expected) {
+                std::cerr << "Expected material tab " << expected << ", selected " << name << '\n';
+            }
+            assert(std::string_view(name) == expected);
+        }
+        ImGui::End();
+        ImGui::Render();
+    };
+    // 実際のImGuiフレームでGraphとInstanceを開き、無操作でアセットを書き換えないことを確認する。
+    browser.materialEditorFile = *base;
+    frame(nullptr, nullptr);
+    frame("Graph", nullptr);
+    frame(nullptr, "Graph");
+    assert(browser.materialPreviewDraft && browser.materialPreviewDraft->surface.roughness == .25f);
+    browser.materialEditorFile = *instance;
+    frame(nullptr, nullptr);
+    frame(nullptr, nullptr);
+    frame(nullptr, "Instance");
+    assert(browser.materialPreviewDraft && browser.materialPreviewDraft->surface.roughness == .25f);
+    ImGui::DestroyContext();
+    std::ifstream saved(*base);
+    assert(std::string(std::istreambuf_iterator<char>(saved), {}) == graph);
+}
 void CacheAndWorkspaceIntegration() {
     BufferedLogBuffer buffer; uint64_t version = 0;
     assert(buffer.SnapshotIfChanged(version)); assert(!buffer.SnapshotIfChanged(version));
@@ -1055,7 +1138,7 @@ void CacheAndWorkspaceIntegration() {
         assert(rowsWindow);
         auto* entityTable = ImGui::TableFindByID(rowsWindow->GetID("Entities"));
         assert(entityTable && (entityTable->Flags & ImGuiTableFlags_RowBg));
-        bool alternateBackground = false;
+        std::optional<ImVec2> rowPoint;
         // Panel側の配色調整にも対応し、固定色でなく実際の行幅を持つ背景Quadを確認する。
         const auto& rowVertices = rowsWindow->DrawList->VtxBuffer;
         for(int i = 0; i+3 < rowVertices.Size; ++i) {
@@ -1065,16 +1148,15 @@ void CacheAndWorkspaceIntegration() {
             if(a.col == b.col && a.col == c.col && a.col == d.col && (a.col & IM_COL32_A_MASK) &&
                a.pos.y == b.pos.y && c.pos.y == d.pos.y && a.pos.x == d.pos.x && b.pos.x == c.pos.x &&
                b.pos.x-a.pos.x > rowsWindow->Size.x*.8f && rowHeight > 0 && rowHeight <= ImGui::GetFrameHeightWithSpacing()*2)
-                alternateBackground = true;
+                rowPoint = ImVec2{a.pos.x + 60, (a.pos.y + c.pos.y) * .5f};
         }
-        assert(alternateBackground);
+        assert(rowPoint);
         // ツールバーの作成ボタンは除き、Hierarchyの行の右クリックから作成・Undoできる。
         assert(!workspace.Toolbar().Unregister("scene.entity"));
         LocalizationService menuText; assert(menuText.Load("Project/Resources/Editor/Localization"));
         menuText.SetLanguage(legacySettings.user.language);
-        // 列ヘッダーが追加されたため、先頭付近のエンティティ行へ入力する。
-        io.AddMousePosEvent(rowsWindow->WorkRect.Min.x + 60,
-                            rowsWindow->WorkRect.Min.y + ImGui::GetFrameHeightWithSpacing() * 1.5f);
+        // DPIや表のヘッダー高さに依存しないよう、描画された行の中央へ入力する。
+        io.AddMousePosEvent(rowPoint->x, rowPoint->y);
         frame();
         io.AddMouseButtonEvent(ImGuiMouseButton_Right, true); frame();
         io.AddMouseButtonEvent(ImGuiMouseButton_Right, false); frame(); frame();
@@ -1129,6 +1211,45 @@ void CacheAndWorkspaceIntegration() {
         assert(workspace.Commands().Execute("play.pause")); assert(f.session.IsPaused());
         frame(); assertViewportOpaque();
         assert(workspace.Commands().Execute("play.stop")); frame(); assert(!f.session.IsPlaying());
+        auto materialEntity = f.session.GetLevel()->CreateEntity("Runtime material");
+        const auto materialId = Id(materialEntity);
+        materialEntity.AddComponent<PrimitiveRenderComponent>()->material.enabled = true;
+        auto namedEntity = f.session.GetLevel()->CreateEntity("Named material");
+        const auto namedId = Id(namedEntity);
+        namedEntity.AddComponent<PrimitiveRenderComponent>()->materialSlotName = "Body";
+        assert(workspace.Commands().Execute("play.start"));
+        auto playEntity = f.session.GetPlayLevel()->FindEntity(materialId);
+        auto* playMaterial = playEntity.GetComponent<PrimitiveRenderComponent>();
+        DynamicMaterialValues transient;
+        transient.roughness = .25f;
+        assert(playMaterial->SetDynamicMaterial(playMaterial->CreateDynamicMaterial(), transient));
+        auto* namedDuringPlay = f.session.GetPlayLevel()->FindEntity(namedId).GetComponent<PrimitiveRenderComponent>();
+        assert(namedDuringPlay->SetDynamicMaterial(namedDuringPlay->CreateDynamicMaterial(), transient));
+        DynamicMaterialValues otherSlot;
+        otherSlot.metallic = .8f;
+        assert(namedDuringPlay->SetDynamicMaterial(namedDuringPlay->CreateDynamicMaterial("Trim"), otherSlot));
+        assert(workspace.Commands().Execute("play.stop"));
+        frame();
+        auto* keepDialog = ImGui::FindWindowByName("###ApplyRuntimeChanges");
+        assert(keepDialog && keepDialog->Active && f.session.IsPlaying());
+        ImGui::FocusWindow(keepDialog);
+        ImGui::ActivateItemByID(keepDialog->GetID(menuText.Text("runtimeEdit.selectAll").c_str()));
+        frame(); frame();
+        ImGui::FocusWindow(keepDialog);
+        ImGui::ActivateItemByID(keepDialog->GetID(menuText.Text("runtimeEdit.applyAll").c_str()));
+        frame(); frame();
+        assert(!f.session.IsPlaying());
+        assert(f.session.GetLevel()->FindEntity(materialId).GetComponent<PrimitiveRenderComponent>()->material.roughness == .25f);
+        const auto* kept = f.session.GetLevel()->FindEntity(namedId).GetComponent<PrimitiveRenderComponent>();
+        assert(!kept->material.enabled && kept->materialSlotOverrides.size() == 2);
+        const auto& [slot, overrideValues] = kept->materialSlotOverrides.front();
+        assert(slot == "Body" && overrideValues.roughness == .25f && !overrideValues.baseColor);
+        const auto roundTrip = ParseMaterialSlots(SerializeMaterialSlots(kept->materialSlotOverrides));
+        assert(roundTrip && roundTrip->size() == 2 && roundTrip->front().first == slot);
+        assert(roundTrip->front().second.roughness == .25f);
+        assert(roundTrip->back().first == "Trim" && roundTrip->back().second.metallic == .8f);
+        assert(workspace.Commands().Execute("edit.undo"));
+        assert(f.session.GetLevel()->FindEntity(materialId).GetComponent<PrimitiveRenderComponent>()->material.roughness == 1.f);
         const auto basePadding = ImGui::GetStyle().FramePadding;
         UI::ApplyEditorStyle({true,18,2}); const auto scaled = ImGui::GetStyle().FramePadding;
         UI::ApplyEditorStyle({true,18,2}); assert(ImGui::GetStyle().FramePadding.x == scaled.x);
@@ -1266,13 +1387,13 @@ void CollisionSettingsEditingTests() {
     // Root設定後も、開いているv13の表を初回のProject設定へ引き継ぐ。
     std::ifstream beforeDelete(levelFile, std::ios::binary);
     std::string legacyText{std::istreambuf_iterator<char>(beforeDelete), std::istreambuf_iterator<char>()};
-    legacyText.replace(0, std::string("NEXUS_LEVEL 15").size(), "NEXUS_LEVEL 13");
-    // v15の末尾UVを除き、実際の旧形式レコードへ戻して移行を検証する。
+    legacyText.replace(0, std::string("NEXUS_LEVEL 18").size(), "NEXUS_LEVEL 13");
+    // UV、投影と材質参照を除き、実際のv13レコードへ戻して移行を検証する。
     for(size_t position = legacyText.find("PRIMITIVE 1 "); position != std::string::npos;
         position = legacyText.find("PRIMITIVE 1 ", position + 1)) {
         const auto end = legacyText.find('\n', position);
         auto begin = end;
-        for(int field = 0; field < 4; ++field) {
+        for(int field = 0; field < 9; ++field) {
             begin = legacyText.rfind(' ', begin - 1);
         }
         legacyText.erase(begin, end - begin);
@@ -1549,6 +1670,13 @@ int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    if (argc == 2 && std::string_view(argv[1]) == "--material-projection") {
+        PrimitiveShapeTests();
+        MaterialEditorLayoutAndDraftTests();
+        NexusEngine::Tests::RunContentBrowserExtendedTests();
+        std::cout << "PASS: Material projection and Content Browser.\n";
+        return 0;
+    }
     if(argc == 2 && std::string_view(argv[1]) == "--prefab") {
         PrefabEditorTransactions();
         PrefabThumbnailComposition();

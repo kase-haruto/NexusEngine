@@ -10,6 +10,7 @@ Result<void> GameApplication::Load(const std::filesystem::path& path, const std:
     auto level = std::make_unique<Level>("Level", reflection_);
     auto resourceRoot=level->SetResourceRoot(paths_.projectRoot.empty() ? std::filesystem::absolute(root) : paths_.projectRoot);
     if(!resourceRoot) return resourceRoot;
+    level->SetMaterialContentRoots(std::filesystem::absolute(root), paths_.engineRoot / "EngineContent");
     level->Animations().SetRoot(std::filesystem::absolute(root));
     auto result = level->Load(path);
     if(!result) return result;
@@ -25,7 +26,8 @@ Result<void> GameApplication::Load(const std::filesystem::path& path, const std:
     }
     // Script OnCreateのMesh queryより先に同じCPU asset cacheを用意し、描画側も再利用する。
     try {
-        library_=std::make_unique<ModelAssetLibrary>(std::make_shared<ModelAssetData>(),root,loadStartup);
+        library_=std::make_unique<ModelAssetLibrary>(std::make_shared<ModelAssetData>(), root, loadStartup,
+            paths_.engineRoot / "EngineContent");
         library_->Retain({});
     } catch(const std::exception& exception) { return std::unexpected(Error(ErrorCategory::Resource,50,exception.what())); }
     if(!level->SetPhysicsModelSource([this](std::string_view reference) { return library_->Model(std::string(reference)); })) {
@@ -106,6 +108,7 @@ Result<void> GameApplication::PrepareRender(uint32_t width, uint32_t height) {
         renderScene_.environment.imagePath=*image;
     }
     auto result = extractor_.ExtractInto(*level->GetScene(), static_cast<float>(width) / static_cast<float>(height), renderScene_);
+    renderScene_.materialTime = static_cast<float>(level->GetScene()->Time().elapsed);
     renderScene_.screenEffects = level->ScreenEffects();
     for(auto& effect : renderScene_.screenEffects)
         if(effect.shaderPath.is_relative() && !paths_.projectRoot.empty()) effect.shaderPath = paths_.projectRoot / effect.shaderPath;
@@ -151,7 +154,8 @@ Result<void> GameApplication::PrepareRequestedAssets() {
 Result<void> GameApplication::ResolveDrawRanges() {
     for(auto& item : renderScene_.primitives) {
         if(item.shape == PrimitiveShape::Asset && item.meshAsset.empty()) { item.nodeEnd = 0; continue; }
-        const auto range = library_->FindRange(item.shape, item.meshAsset, item.baseColorTexture);
+        const auto applied = library_->ApplyMaterial(item);
+        const auto range = applied ? library_->FindRange(item) : std::nullopt;
         if(!range)
             return std::unexpected(Error(ErrorCategory::Resource, 48,
                 "Game requested an asset not prepared at startup: " + item.meshAsset + " / " + item.baseColorTexture));

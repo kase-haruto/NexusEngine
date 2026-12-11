@@ -52,6 +52,8 @@ void MaterialPage::Draw(const EditorContext& context) {
     ImGui::TextWrapped("%s", context.text.Text("material.instanceHelp").c_str());
     if(context.selection.All().size() > 1) ImGui::TextWrapped("%s", context.text.Text("material.primaryOnly").c_str());
     if(ImGui::CollapsingHeader(context.text.Label("material.slots", "Slots").c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+        DrawReflectedProperty(context, "PrimitiveRender", "materialAsset", true);
+        DrawReflectedProperty(context, "PrimitiveRender", "materialSlotName", true);
         const auto current = validSlot ? source->materials[slot].name + " [" + std::to_string(slot) + "]" : context.text.Text("asset.missing");
         ImGui::SetNextItemWidth(-1);
         if(ImGui::BeginCombo("##MaterialSlot", current.c_str())) {
@@ -85,6 +87,8 @@ void MaterialPage::Draw(const EditorContext& context) {
         DrawReflectedProperty(context, "PrimitiveRender", "tint", true);
         DrawReflectedProperty(context, "PrimitiveRender", "uvScale", true);
         DrawReflectedProperty(context, "PrimitiveRender", "uvOffset", true);
+        DrawReflectedProperty(context, "PrimitiveRender", "worldTileSize", true);
+        DrawReflectedProperty(context, "PrimitiveRender", "projectionSharpness", true);
         ImGui::TextWrapped("%s", context.text.Text("material.uvHelp").c_str());
     }
 }

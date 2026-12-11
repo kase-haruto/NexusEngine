@@ -24,6 +24,7 @@ struct KeyframeAnimationComponent {
     std::string activeController;
     bool directPlayback = false; //< スクリプトの直接再生中は Controller の時計を評価しない
     bool paused = false; //< 一時停止と初期停止を区別する実行時フラグ
+    bool explicitlyStopped = false; //< Stop後は姿勢を適用しない。Seekは停止中の編集プレビューを再開する。
     bool runtimeDriven = false;
     bool timelineDriven = false; //< frame内のTimeline所有権。controller時計は借用中に進めない
     std::vector<ControllerEventRange> timelineRanges;

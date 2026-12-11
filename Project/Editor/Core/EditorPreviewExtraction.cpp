@@ -1,4 +1,5 @@
 #include "EditorApplicationParts.h"
+#include "Editor/Services/ContentBrowserServices.h"
 #include "Graphics/Renderer/GraphicsSystem.h"
 #include "Graphics/Shadow/ShadowSystem.h"
 #include "Graphics/RayTracing/OpticalSystem.h"
@@ -12,6 +13,7 @@ namespace NexusEngine {
             // Studioの視点は専用カメラで作るため、プレビュー対象の主カメラは抽出しない。
             auto result = app.extractor_.ExtractInto(*studioLevel->GetScene(), 16.0f / 9, app.cameraPreviewScene_, false);
             if(result) {
+                app.cameraPreviewScene_.materialTime = app.workspace_->AnimationStudio().time;
                 app.workspace_->AnimationStudio().PreparePreviewCamera(*studioLevel, app.cameraPreviewScene_);
                 studioExtracted = app.cameraPreviewScene_.camera.has_value();
             } else {
@@ -38,11 +40,22 @@ namespace NexusEngine {
         const bool studioReady = studioExtracted && app.graphicsSystem_ && app.cameraPreviewRenderer_ &&
             !app.previewInitializationFailed_ && app.previewAssetRevision_ == app.uploadedAssetRevision_ &&
             app.resolvedAssetRequestRevision_ == app.assetRequestRevision_;
+        const auto content = app.workspace_ ? app.workspace_->ContentServices() : nullptr;
+        const bool materialPreview = content && !content->materialPreviewRequest.empty() && !app.session_.IsPlaying();
+        if (app.graphicsSystem_) {
+            app.graphicsSystem_->SetCameraPreviewExposure(studioReady && materialPreview ?
+                std::optional{content->materialPreviewExposure} : std::nullopt);
+        }
+        if (content) {
+            const bool drawable = studioReady && materialPreview && !app.cameraPreviewScene_.primitives.empty() &&
+                app.cameraPreviewScene_.primitives.front().nodeEnd != 0;
+            content->materialPreviewRendered = drawable ? content->materialPreviewRequest : std::string{};
+        }
         if(app.cameraPreviewRenderer_) {
-            app.cameraPreviewRenderer_->SetSkeletonPreview(studioReady && app.workspace_->AnimationStudio().previewBones);
+            app.cameraPreviewRenderer_->SetSkeletonPreview(studioReady && !materialPreview && app.workspace_->AnimationStudio().previewBones);
         }
         if(studioReady) {
-            app.workspace_->Viewport().SetStudioPreviewRendering(true);
+            app.workspace_->Viewport().SetStudioPreviewRendering(!materialPreview);
             app.graphicsSystem_->SetCameraPreviewActive(true);
         } else if(extracted && app.graphicsSystem_ && app.workspace_ && app.session_.GetCameraPreview().IsValid()) {
             auto camera = app.session_.ResolveCameraPreview(16.0f / 9.0f);

@@ -86,6 +86,16 @@ public sealed class ComponentProbe : ScriptBehaviour
         var original = Entity.Transform.Translation.X;
         copy.Translation.X += 100;
         if (Entity.Transform.Translation.X != original) throw new InvalidOperationException("Transform copy unexpectedly aliases native storage.");
+        var material = Entity.AddComponent("PrimitiveRender").Entity.Material;
+        material.Asset = "Materials/Fixture.nxmat";
+        material.ImportedSlotName = "Trim";
+        material.OverrideEnabled = true;
+        material.BaseColor = new System.Numerics.Vector4(.25f, .5f, .75f, 1);
+        material.Roughness = .125f;
+        if (material.Asset != "Materials/Fixture.nxmat" || material.ImportedSlotName != "Trim" ||
+            material.BaseColor.Z != .75f || material.Roughness != .125f)
+            throw new InvalidOperationException("Material values did not survive the managed bridge.");
+        World.Log("Material.Managed");
         World.Log("Component.Copy");
     }
     protected override void OnUpdate(float dt)

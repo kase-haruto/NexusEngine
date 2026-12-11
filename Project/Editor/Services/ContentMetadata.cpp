@@ -147,7 +147,8 @@ std::string SourceCode(std::string text, bool hideStrings) {
     return text;
 }
 bool ReferenceCandidate(const std::string &text) {
-    if (IsAssetIdentity(text)) {
+    if (IsAssetIdentity(text) || text.starts_with("engine://") || text.starts_with("project://") ||
+        text.starts_with("editor://")) {
         return true;
     }
     if (text.empty() || text.size() > 32768 || text.find_first_of("\r\n") != std::string::npos ||
@@ -160,8 +161,8 @@ bool ReferenceCandidate(const std::string &text) {
     });
     static const std::set<std::string> extensions{
         ".png",        ".jpg",        ".jpeg",    ".tga",      ".bmp",   ".dds",    ".hdr",
-        ".gltf",       ".glb",        ".obj",     ".mtl",      ".bin",   ".mat",    ".nxmat",
-        ".level",      ".json",       ".prefab",  ".nxprefab", ".inputaction", ".inputcontext", ".curve", ".nxanim", ".nxcontroller",
+        ".gltf",       ".glb",        ".obj",     ".mtl",      ".bin",   ".mat",    ".nxmat", ".nxmatinstance", ".nxpbrset", ".nxmatfunc", ".nxmattemplate",
+        ".level",      ".nxlevel",    ".json",       ".prefab",  ".nxprefab", ".inputaction", ".inputcontext", ".curve", ".nxanim", ".nxcontroller",
         ".nxtimeline", ".nxretarget", ".nxlayer", ".wav",      ".ogg",   ".mp3",    ".hlsl",
         ".hlsli",      ".h",          ".hpp",     ".cpp",      ".cs"};
     return extensions.contains(extension);
@@ -224,7 +225,7 @@ Result<ContentMetadata> ContentMetadataProvider::Read(const std::filesystem::pat
         ".glb",      ".gltf",  ".obj",      ".mtl",          ".json",       ".level",      ".prefab",
         ".nxprefab", ".inputaction", ".inputcontext", ".curve", ".nxanim",   ".nxcontroller", ".nxtimeline", ".nxretarget", ".nxlayer",
         ".hlsl",     ".hlsli", ".cpp",      ".cc",           ".cxx",        ".h",          ".hpp",
-        ".hxx",      ".cs",    ".settings", ".mat",          ".nxmat"};
+        ".hxx",      ".cs",    ".settings", ".mat",          ".nxmat", ".nxmatinstance", ".nxpbrset", ".nxmatfunc", ".nxmattemplate"};
     if (!textExtensions.contains(extension)) {
         return metadata;
     }

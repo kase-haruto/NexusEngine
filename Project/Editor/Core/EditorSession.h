@@ -32,6 +32,7 @@ namespace NexusEngine {
         /** Project独自のConfigパスも新規・読込・Playへ引き継ぐ。 */
         Result<void> SetCollisionConfiguration(const std::filesystem::path& file);
         Result<void> SetInputConfiguration(const std::filesystem::path& file, const std::filesystem::path& assets = {});
+        void SetMaterialContentRoots(std::filesystem::path project, std::filesystem::path engine);
         /** \brief document再読込後も同じProjectの資源Rootを引き継ぐ。再生中の変更は禁止する */
         [[nodiscard]] Result<void> SetResourceRoot(std::filesystem::path root) {
             if(IsPlaying() || !root.is_absolute()) return std::unexpected(Error(ErrorCategory::Resource,270,"Editor resource Root requires a stopped session and absolute path."));
@@ -125,6 +126,7 @@ namespace NexusEngine {
 	private:
 		ReflectionRegistration reflection_; //< 編集・Play・復元で同じ登録関数を使う
         std::filesystem::path resourceRoot_; //< Editor hostが指定したProject Root。documentを交換しても保持する
+        std::filesystem::path materialContentRoot_, engineMaterialContentRoot_;
         std::filesystem::path inputAssetRoot_;
         std::filesystem::path inputConfiguration_; //< 入力設定はLevel本文へ保存せずProjectから再読込する
         std::filesystem::path collisionConfiguration_; //< Project共通Physics設定の絶対パス

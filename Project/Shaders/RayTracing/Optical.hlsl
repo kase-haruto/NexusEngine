@@ -37,7 +37,9 @@ struct Surface
     float metallic; float roughness;
     float3 emissive; float ao;
     float3 geometricNormal;
-}; // BackendのShaderConfigと一致する100byteの交差ペイロード。
+    float alpha;
+    uint unlit;
+}; // BackendのShaderConfigと一致する108byteの交差ペイロード。
 
 uint ReadIndex(ByteAddressBuffer buffer, uint index, uint wide)
 {
@@ -46,19 +48,51 @@ uint ReadIndex(ByteAddressBuffer buffer, uint index, uint wide)
     return (buffer.Load(offset & ~3u) >> ((offset & 2u) * 8)) & 65535u;
 }
 
-[shader("closesthit")]
-void OpticalHit(inout Surface payload, BuiltInTriangleIntersectionAttributes attr)
+float4 SampleRayMaterial(Texture2D<float4> map, SamplerState state, float2 uv,
+    MaterialProjection projection, bool projected)
+{
+    // 二次レイには画面微分がないため、既存と同じ明示的なLODを使用する。
+    if (!projected) {
+        return map.SampleLevel(state, uv, 0);
+    }
+    return map.SampleLevel(state, projection.x, 0) * projection.weights.x +
+        map.SampleLevel(state, projection.y, 0) * projection.weights.y +
+        map.SampleLevel(state, projection.z, 0) * projection.weights.z;
+}
+
+#ifdef NEXUS_GRAPH_RAY
+#define NEXUS_RAY_GRAPH_ARGUMENTS outputId, baseColor, metallic, roughness, emissive, uv, normal, view, time, graphDataIndex, graphDataOffset, graphWorldPosition, graphLocalPosition, graphObjectPosition, graphVertexColor, graphCameraPosition, graphTextures, graphSamplers, graphOcclusion
+float4 EvaluateOpticalGraph(uint graph, uint outputId, float4 baseColor, float metallic, float roughness,
+    float3 emissive, float2 uv, float3 normal, float3 view, float time, uint graphDataIndex, uint graphDataOffset,
+    float3 graphWorldPosition, float3 graphLocalPosition, float3 graphObjectPosition, float4 graphVertexColor,
+    float3 graphCameraPosition, uint4 graphTextures, uint4 graphSamplers, uint2 graphOcclusion)
+{
+    switch (graph) {
+        NEXUS_RAY_GRAPH_CASES
+        default: return 0;
+    }
+}
+#undef NEXUS_RAY_GRAPH_ARGUMENTS
+#endif
+
+void EvaluateOpticalHit(inout Surface payload, BuiltInTriangleIntersectionAttributes attr, bool alphaOnly)
 {
     const uint instance = InstanceID() * 80;
-    const uint geometry = geometryByteOffset + geometryRecordIndex * 160;
+    const uint geometry = geometryByteOffset + geometryRecordIndex * 272;
+    const uint4 graphData = surfaceData.Load4(geometry + 176);
+    payload.unlit = (graphData.w & 8) != 0;
+    const float4 projectionSettings = asfloat(surfaceData.Load4(geometry + 160));
+    const bool objectAligned = projectionSettings.z > 0;
+    const bool projected = projectionSettings.x > 0;
     // A primary visibility ray needs no full material evaluation on an ordinary non-metal.
     // Secondary reflections and GI probes still collect all shading attributes.
-    if(payload.padding == 0xffffffffu) {
+    if(payload.padding == 0xffffffffu && graphData.z == 0) {
         float2 optics = asfloat(surfaceData.Load2(geometry+48));
         if(all(optics == 0)) {
-            float2 mr = asfloat(surfaceData.Load2(geometry+80));
+            const float4 pbr = asfloat(surfaceData.Load4(geometry+80));
+            float2 mr = pbr.xy;
             bool reject = mr.x == 0 || rayParameters.w == 0 || reflectionTargets.z == 0;
-            if(!reject) {
+            if(!reject && !projected) {
                 uint4 streams=surfaceData.Load4(geometry), range=surfaceData.Load4(geometry+16);
                 ByteAddressBuffer ib=ResourceDescriptorHeap[NonUniformResourceIndex(streams.y)];
                 uint start=range.x+PrimitiveIndex()*3;
@@ -75,7 +109,7 @@ void OpticalHit(inout Surface payload, BuiltInTriangleIntersectionAttributes att
                     SamplerState state=SamplerDescriptorHeap[NonUniformResourceIndex(maps.w)];
                     texel=map.SampleLevel(state,uv,0);
                 }
-                mr=MaterialMetallicRoughness(mr,texel);
+                mr=MaterialMetallicRoughness(mr,texel,(uint)pbr.w);
                 reject=mr.x==0 || mr.y>=.5;
             }
             if(reject) {payload=(Surface)0;payload.hit=1;payload.distance=RayTCurrent();return;}
@@ -107,44 +141,106 @@ void OpticalHit(inout Surface payload, BuiltInTriangleIntersectionAttributes att
         asfloat(hitVertices.Load2(addresses.y + 24)) * weights.y + asfloat(hitVertices.Load2(addresses.z + 24)) * weights.z;
     float4 uvTransform = asfloat(surfaceData.Load4(geometry + 144));
     uv = uv * uvTransform.xy + uvTransform.zw;
+    MaterialProjection projection = (MaterialProjection)0;
+    if (projected) {
+        const float3 hitPosition = objectAligned ? ObjectRayOrigin() + RayTCurrent() * ObjectRayDirection() :
+            WorldRayOrigin() + RayTCurrent() * WorldRayDirection();
+        const float3 projectionNormal = objectAligned ? SafeNormalize(normal, float3(0, 1, 0)) : payload.normal;
+        projection = ProjectMaterial(hitPosition, projectionNormal, uvTransform, projectionSettings.xy);
+    }
     float3 vertexColor = asfloat(hitVertices.Load3(addresses.x + 32)) * weights.x +
         asfloat(hitVertices.Load3(addresses.y + 32)) * weights.y + asfloat(hitVertices.Load3(addresses.z + 32)) * weights.z;
     payload.color = asfloat(surfaceData.Load4(geometry + 32)).rgb * vertexColor;
-    if (draw.z != 0)
+    const float vertexAlpha = asfloat(hitVertices.Load(addresses.x + 44)) * weights.x +
+        asfloat(hitVertices.Load(addresses.y + 44)) * weights.y +
+        asfloat(hitVertices.Load(addresses.z + 44)) * weights.z;
+    payload.alpha = vertexAlpha * asfloat(surfaceData.Load(geometry + 44));
+#ifdef NEXUS_GRAPH_RAY
+    const float4 graphColor = asfloat(surfaceData.Load4(geometry + 192));
+    const float4 graphPbr = asfloat(surfaceData.Load4(geometry + 208));
+    const float4 graphEmission = asfloat(surfaceData.Load4(geometry + 224));
+    const float3 graphCamera = asfloat(surfaceData.Load3(geometry + 240));
+    const float4 graphTint = asfloat(surfaceData.Load4(geometry + 256));
+    const uint mask = (uint)graphPbr.w;
+    const float3 graphWorld = WorldRayOrigin() + RayTCurrent() * WorldRayDirection();
+    const float3 graphLocal = ObjectRayOrigin() + RayTCurrent() * ObjectRayDirection();
+    const float3 graphOrigin = mul(ObjectToWorld3x4(), float4(0, 0, 0, 1));
+    const float2 graphUv = uv;
+    const float3 graphNormal = payload.normal;
+    const float3 graphView = -WorldRayDirection();
+    const uint4 graphMaps = surfaceData.Load4(geometry + 96);
+    const uint4 graphExtra = surfaceData.Load4(geometry + 128);
+#define EVAL_RAY_GRAPH(id) EvaluateOpticalGraph(graphData.z, id, graphColor, graphPbr.x, graphPbr.y, graphEmission.xyz, graphUv, graphNormal, graphView, graphEmission.w, graphData.x, graphData.y, graphWorld, graphLocal, graphOrigin, float4(vertexColor, vertexAlpha), graphCamera, uint4(draw.z, graphMaps.x, graphMaps.z, graphExtra.x), uint4(draw.w, graphMaps.y, graphMaps.w, graphExtra.y), graphExtra.zw)
+    if (graphData.z != 0) {
+        const float2 offset = EVAL_RAY_GRAPH(4).xy;
+        uv += offset;
+        projection.x += offset;
+        projection.y += offset;
+        projection.z += offset;
+        if (mask & 1) {
+            const float4 color = saturate(EVAL_RAY_GRAPH(0));
+            payload.color = vertexColor * color.rgb * graphTint.rgb;
+            payload.alpha = vertexAlpha * color.a * graphTint.a;
+        }
+        if (mask & 16) payload.alpha *= saturate(EVAL_RAY_GRAPH(5).x) * saturate(EVAL_RAY_GRAPH(8).x);
+    }
+    const bool sampleBase = graphData.z == 0 || (mask & 129) != 129;
+#else
+    const bool sampleBase = true;
+#endif
+    if (draw.z != 0 && sampleBase)
     {
         Texture2D<float4> texture = ResourceDescriptorHeap[NonUniformResourceIndex(draw.z)];
         SamplerState sampler = SamplerDescriptorHeap[NonUniformResourceIndex(draw.w)];
         // 二次レイには画面微分がないため、明示的なLODで材質をサンプルする。
-        payload.color *= texture.SampleLevel(sampler, uv, 0).rgb;
+        const float4 texel = SampleRayMaterial(texture, sampler, uv, projection, projected);
+        payload.color *= texel.rgb;
+        payload.alpha *= texel.a;
     }
+    if (alphaOnly) return;
     const float4 optics = asfloat(surfaceData.Load4(geometry + 48));
     payload.reflectivity = optics.x; payload.transmission = optics.y; payload.ior = optics.z;
     payload.absorption = asfloat(surfaceData.Load4(geometry + 64)).rgb;
     float4 pbr = asfloat(surfaceData.Load4(geometry + 80));
+#ifdef NEXUS_GRAPH_RAY
+    if (graphData.z != 0 && (mask & 2)) pbr.x = EVAL_RAY_GRAPH(1).x;
+    if (graphData.z != 0 && (mask & 4)) pbr.y = EVAL_RAY_GRAPH(2).x;
+#endif
     uint4 maps = surfaceData.Load4(geometry + 96);
     float4 mrTexel = 1;
     if(maps.z != 0) {
         Texture2D<float4> map = ResourceDescriptorHeap[NonUniformResourceIndex(maps.z)];
         SamplerState sampleState = SamplerDescriptorHeap[NonUniformResourceIndex(maps.w)];
-        float4 mr = map.SampleLevel(sampleState, uv, 0);
+        float4 mr = SampleRayMaterial(map, sampleState, uv, projection, projected);
         mrTexel = mr;
     }
-    float2 metallicRoughness = MaterialMetallicRoughness(pbr.xy, mrTexel);
+    float2 metallicRoughness = MaterialMetallicRoughness(pbr.xy, mrTexel, (uint)pbr.w);
     payload.metallic = metallicRoughness.x; payload.roughness = metallicRoughness.y;
     float4 emissionAO = asfloat(surfaceData.Load4(geometry + 112));
     uint4 extraMaps = surfaceData.Load4(geometry + 128);
     payload.emissive = emissionAO.rgb; payload.ao = 1;
+#ifdef NEXUS_GRAPH_RAY
+    if (graphData.z != 0 && (mask & 8)) payload.emissive = max(EVAL_RAY_GRAPH(3).rgb, 0);
+#endif
     if(extraMaps.x != 0) {
         Texture2D<float4> map = ResourceDescriptorHeap[NonUniformResourceIndex(extraMaps.x)];
         SamplerState state = SamplerDescriptorHeap[NonUniformResourceIndex(extraMaps.y)];
-        payload.emissive *= map.SampleLevel(state, uv, 0).rgb;
+        payload.emissive *= SampleRayMaterial(map, state, uv, projection, projected).rgb;
     }
     if(extraMaps.z != 0) {
         Texture2D<float4> map = ResourceDescriptorHeap[NonUniformResourceIndex(extraMaps.z)];
         SamplerState state = SamplerDescriptorHeap[NonUniformResourceIndex(extraMaps.w)];
-        payload.ao = MaterialOcclusion(map.SampleLevel(state, uv, 0).r, emissionAO.w);
+        payload.ao = MaterialOcclusion(SampleRayMaterial(map, state, uv, projection, projected)[((uint)pbr.w >> 4) & 3], emissionAO.w);
     }
-    if(maps.x != 0) {
+    if (maps.x != 0 && projected) {
+        Texture2D<float4> map = ResourceDescriptorHeap[NonUniformResourceIndex(maps.x)];
+        SamplerState state = SamplerDescriptorHeap[NonUniformResourceIndex(maps.y)];
+        const float3 basisNormal = objectAligned ? SafeNormalize(normal, float3(0, 1, 0)) : payload.normal;
+        const float3 mapped = BlendProjectedNormals(map.SampleLevel(state, projection.x, 0).xyz,
+            map.SampleLevel(state, projection.y, 0).xyz, map.SampleLevel(state, projection.z, 0).xyz,
+            basisNormal, projection.weights, pbr.z, uvTransform.xy);
+        payload.normal = objectAligned ? SafeNormalize(mul(float4(mapped, 0), transform).xyz, payload.normal) : mapped;
+    } else if (maps.x != 0) {
         float4 tangent = asfloat(hitVertices.Load4(addresses.x + 80)) * weights.x +
             asfloat(hitVertices.Load4(addresses.y + 80)) * weights.y + asfloat(hitVertices.Load4(addresses.z + 80)) * weights.z;
         float3 n = payload.normal, t, b;
@@ -172,7 +268,34 @@ void OpticalHit(inout Surface payload, BuiltInTriangleIntersectionAttributes att
             payload.normal = MaterialNormal(normalTexel, pbr.z, n, t, b);
         }
     }
+#ifdef NEXUS_GRAPH_RAY
+    if (graphData.z != 0 && (mask & 32)) payload.normal = SafeNormalize(EVAL_RAY_GRAPH(6).xyz, payload.normal);
+    if (graphData.z != 0 && (mask & 64)) payload.ao *= saturate(EVAL_RAY_GRAPH(7).x);
+#undef EVAL_RAY_GRAPH
+#endif
     payload.distance = RayTCurrent(); payload.hit = 1;
+}
+
+[shader("anyhit")]
+void OpticalAlphaHit(inout Surface payload, BuiltInTriangleIntersectionAttributes attr)
+{
+    const uint geometry = geometryByteOffset + geometryRecordIndex * 272;
+    const uint flags = surfaceData.Load(geometry + 188);
+    if (flags & 4) {
+        // 透過の合成は Raster の透明パスが担当する。
+        IgnoreHit();
+    }
+    if (flags & 2) {
+        Surface candidate = (Surface)0;
+        EvaluateOpticalHit(candidate, attr, true);
+        if (candidate.alpha < asfloat(surfaceData.Load(geometry + 60))) IgnoreHit();
+    }
+}
+
+[shader("closesthit")]
+void OpticalHit(inout Surface payload, BuiltInTriangleIntersectionAttributes attr)
+{
+    EvaluateOpticalHit(payload, attr, false);
 }
 
 [shader("miss")]
@@ -184,7 +307,8 @@ Surface Intersect(float3 origin, float3 direction, bool primaryVisibility = fals
     if(primaryVisibility && giOptions.x == 0) surface.padding=0xffffffffu;
     RayDesc ray; ray.Origin = origin; ray.Direction = direction;
     ray.TMin = rayParameters.x; ray.TMax = rayParameters.y;
-    TraceRay(opticalScene, RAY_FLAG_FORCE_OPAQUE, 255, 0, 1, 0, ray, surface);
+    const uint flags = probeTrace.w != 0 ? RAY_FLAG_FORCE_NON_OPAQUE : RAY_FLAG_FORCE_OPAQUE;
+    TraceRay(opticalScene, flags, 255, 0, 1, 0, ray, surface);
     return surface;
 }
 
@@ -228,7 +352,9 @@ float3 MetalReflectedRadiance(Surface receiver, float3 position, float3 v, uint2
         float3 origin = Offset(position,receiver.geometricNormal,l);
         Surface hit = Intersect(origin,l);
         float3 incoming = Environment(l);
-        if(hit.hit != 0) {
+        if(hit.hit != 0 && hit.unlit != 0) {
+            incoming = hit.color + hit.emissive;
+        } else if(hit.hit != 0) {
             float3 p = origin + l * hit.distance;
             float3 normal = hit.front != 0 ? hit.normal : -hit.normal;
             SurfaceData s = MakeSurface(hit.color,hit.metallic,hit.roughness,normal,hit.ao,hit.emissive);
@@ -330,6 +456,10 @@ void OpticalRaygen()
             EvaluateGI(hit, position, -path.direction, pixel + uint2(path.depth * 17, 31));
         float3 lighting = EvaluatePBRLighting(surface, -path.direction, l,
             lightColor.rgb * max(lightDirectionIntensity.w, 0), visibility, environment, ambientIrradiance.rgb, secondaryGI);
+        if (hit.unlit != 0) {
+            radiance += weight * (hit.color + hit.emissive);
+            continue;
+        }
         radiance += weight * (diffuse * lighting + hit.emissive);
         if (path.depth + 1 >= maxBounces) continue;
         const float nextMedium = hit.front != 0 ? hit.ior : 1;

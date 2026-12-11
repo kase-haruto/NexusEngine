@@ -1,8 +1,10 @@
-﻿param(
+param(
  [Parameter(Mandatory=$true)][string]$ProjectFile,
  [Parameter(Mandatory=$true)][string]$EngineManifest,
  [Parameter(Mandatory=$true)][string]$OutputDirectory,
- [string]$DotNetRoot=''
+ [string]$DotNetRoot='',
+ [string[]]$IncludeEngineAsset=@(),
+ [string]$DxcPath=''
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'File-Digest.ps1')
@@ -136,12 +138,243 @@ function Copy-Tree([string]$Source,[string]$Relative,[bool]$ManagedContent=$fals
  [IO.Directory]::CreateDirectory((Resolve-In $staging $Relative)) | Out-Null
  foreach($item in Get-ChildItem -Force -LiteralPath $Source) {
   if($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Package cannot traverse reparse points.' }
+  if(-not $item.PSIsContainer -and ($item.Name.EndsWith('.graph.ps.dxil',[StringComparison]::OrdinalIgnoreCase) -or
+   $item.Name.EndsWith('.graph.dynamic.ps.dxil',[StringComparison]::OrdinalIgnoreCase) -or
+   $item.Extension -ieq '.nxmattemplate' -or $item.Name.EndsWith('.nxmattemplate.nxmeta',[StringComparison]::OrdinalIgnoreCase))) { continue }
   if($item.PSIsContainer) { Copy-Tree $item.FullName ($Relative+'/'+$item.Name) $ManagedContent }
   elseif(((-not $ManagedContent) -or $item.Extension -notin @('.cs','.cpp','.vcxproj','.csproj','.pdb','.lib','.obj')) -and $item.Name -ne '.gitkeep') {
    # Managed依存libraryもBuild stampで検証したものだけを配布し、Build後の混入を受け入れない。
    if($ManagedContent -and -not $pinned.ContainsKey($item.FullName)) { throw "Managed file is not covered by the Build stamp: $($item.FullName)" }
    Copy-File $item.FullName ($Relative+'/'+$item.Name)
   }
+ }
+}
+function Cook-MaterialShaders {
+ $shaderRoot=Join-Path $staging 'EngineData/Shaders'
+ if(-not (Test-Path -LiteralPath (Join-Path $shaderRoot 'Primitive/Primitive.PS.hlsl') -PathType Leaf)) { return }
+ if(-not $DxcPath) {
+  $sdkBin=Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+  if(Test-Path -LiteralPath $sdkBin -PathType Container) {
+   $DxcPath=Get-ChildItem -LiteralPath $sdkBin -Directory |
+    Where-Object Name -Match '^\d+\.\d+\.\d+\.\d+$' | Sort-Object {[version]$_.Name} -Descending |
+    ForEach-Object { Join-Path $_.FullName 'x64/dxc.exe' } |
+    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+  }
+ }
+ if(-not $DxcPath -or -not (Test-Path -LiteralPath $DxcPath -PathType Leaf)) {
+  throw 'Material shader cooking needs the Windows SDK x64 dxc.exe or -DxcPath.'
+ }
+ # 複数のPSOで共有するentry/profileは一回だけCookする。カスタムShaderは従来のRuntime経路を維持する。
+ $variants=@(
+  @('Primitive/Primitive.VS.hlsl','main','vs_6_6'),
+  @('Primitive/Primitive.PS.hlsl','main','ps_6_6'),
+  @('Primitive/Selection.PS.hlsl','main','ps_6_6'),
+  @('Primitive/SelectionComposite.VS.hlsl','main','vs_6_6'),
+  @('Primitive/SelectionComposite.PS.hlsl','main','ps_6_6'),
+  @('Shadow/Depth.VS.hlsl','main','vs_6_6'),
+  @('Shadow/DepthMask.PS.hlsl','main','ps_6_6'),
+  @('Shadow/Resolve.CS.hlsl','main','cs_6_6'),
+  @('RayTracing/Shadow.hlsl','','lib_6_6'),
+  @('RayTracing/Optical.hlsl','','lib_6_6'),
+  @('Mesh/MeshletAS.hlsl','main','as_6_6'),
+  @('Mesh/MeshletMS.hlsl','main','ms_6_6'),
+  @('Mesh/MeshletPS.hlsl','main','ps_6_6')
+ )
+ $temporary=Join-Path $staging '.cooking.dxil'
+ try {
+  foreach($variant in $variants) {
+   $relative,$entry,$profile=$variant
+   $source=Resolve-In $shaderRoot $relative
+   $arguments=@('-T',$profile,'-O3','-HV','2021','-Werror','-Fo',$temporary)
+   if($entry) { $arguments+=@('-E',$entry) }
+   & $DxcPath @arguments $source
+   if($LASTEXITCODE -ne 0) { throw "Shader cooking failed: $relative ($entry/$profile)" }
+   Copy-File $temporary ('EngineData/Shaders/'+$relative+'.'+$entry+'.'+$profile+'.dxil')
+  }
+ } finally {
+  if(Test-Path -LiteralPath $temporary -PathType Leaf) { Remove-Item -LiteralPath $temporary }
+ }
+}
+function Cook-MaterialGraphs {
+ $temporary=Join-Path $staging '.material-graph.dxil'
+ $directories=@($project.paths.assets,'EngineData/EngineContent')
+ $materialFiles=@(foreach($directory in $directories) {
+  $contentRoot=Join-Path $staging $directory
+  if(Test-Path -LiteralPath $contentRoot -PathType Container) {
+   foreach($file in Get-ChildItem -LiteralPath $contentRoot -Filter '*.nxmat*' -Recurse -File) {
+    if($file.Extension -cnotin @('.nxmat','.nxmatinstance')) { continue }
+    $material=Read-PinnedJson $file.FullName
+    if($file.Extension -ceq '.nxmat' -and -not $material.PSObject.Properties['graph']) { continue }
+    [pscustomobject]@{ File=$file; Root=$contentRoot; Engine=$directory -ceq 'EngineData/EngineContent' }
+   }
+  }
+ })
+ if(-not ($materialFiles | Where-Object { $_.File.Extension -ceq '.nxmat' } | Select-Object -First 1)) { return }
+ try {
+  foreach($entry in $materialFiles) {
+    $file=$entry.File
+    if(-not $engine.paths.editor) { throw 'Graph cooking requires an Engine editor executable in the manifest.' }
+    $compiler=Resolve-In $engineRoot $engine.paths.editor
+    if(-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Graph cooking requires the installed Engine editor.' }
+    $shaders=Join-Path $staging 'EngineData/Shaders'
+    $reference=$file.FullName.Substring($entry.Root.Length+1).Replace([char]92,[char]47)
+    if($entry.Engine) { $reference='engine://'+$reference }
+    $projectAssets=(Join-Path $staging $project.paths.assets)
+    $engineContent=(Join-Path $staging 'EngineData/EngineContent')
+    $arguments=@('--cook-material-graph',('"' + $file.FullName + '"'),('"' + $temporary + '"'),('"' + $shaders + '"'),
+     ('"' + $projectAssets + '"'),('"' + $engineContent + '"'),('"' + $reference + '"'))
+    $process=Start-Process -FilePath $compiler -ArgumentList $arguments -WindowStyle Hidden -PassThru -Wait
+    if($process.ExitCode -eq 3) { continue }
+    if($process.ExitCode -ne 0) { throw "Material Graph compilation failed: $($file.FullName)" }
+    $relative=$file.FullName.Substring($staging.Length+1).Replace([char]92,[char]47)
+    Copy-File $temporary ($relative+'.graph.ps.dxil')
+    Remove-Item -LiteralPath $temporary -Force
+    if(Test-Path -LiteralPath ($temporary+'.dynamic') -PathType Leaf) {
+     Copy-File ($temporary+'.dynamic') ($relative+'.graph.dynamic.ps.dxil')
+     Remove-Item -LiteralPath ($temporary+'.dynamic') -Force
+    }
+  }
+ } finally {
+  if(Test-Path -LiteralPath $temporary -PathType Leaf) { Remove-Item -LiteralPath $temporary -Force }
+  if(Test-Path -LiteralPath ($temporary+'.dynamic') -PathType Leaf) { Remove-Item -LiteralPath ($temporary+'.dynamic') -Force }
+ }
+}
+function Copy-ReferencedEngineContent([string]$Data) {
+ # LevelとPrefabの保存済み参照を、コピー済みスナップショットから調べる。
+ $content=Join-Path $Data 'EngineContent'
+ $registryFile=Join-Path $content '.nexusassets.json'
+ $registry=if(Test-Path -LiteralPath $registryFile -PathType Leaf) { Read-PinnedJson $registryFile }
+ $byId=@{}; $byPath=@{}
+ if($registry) {
+  if($registry.version -ne 1) { throw 'Unsupported Engine Content registry version.' }
+  foreach($asset in $registry.assets.PSObject.Properties) {
+   $byId[$asset.Name]=[string]$asset.Value
+   $byPath[[string]$asset.Value]=$asset.Name
+  }
+ }
+ $references=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+ foreach($reference in $IncludeEngineAsset) {
+  if(-not $reference.StartsWith('engine://',[StringComparison]::Ordinal)) { throw 'IncludeEngineAsset requires an engine:// reference.' }
+  $null=$references.Add($reference)
+ }
+ foreach($directory in @($project.paths.assets,$project.paths.levels)) {
+  foreach($file in Get-ChildItem -LiteralPath (Resolve-In $staging $directory) -Recurse -File) {
+   if($file.Extension -notin @('.level','.nxlevel','.json','.prefab','.nxprefab')) { continue }
+   $document=[IO.File]::ReadAllText($file.FullName)
+   foreach($match in [regex]::Matches($document,'"(engine://[^"\r\n]+|project://[^"\r\n]+|editor://[^"\r\n]+|asset://[a-f0-9-]{36}|Textures(?:/|\\{1,2})Develop(?:/|\\{1,2})[^"\r\n]+)\\?"','IgnoreCase')) {
+    # Level の Slot 差分は std::quoted の JSON なので、閉じ引用符のエスケープを除く。
+    $null=$references.Add($match.Groups[1].Value.TrimEnd([char]92))
+   }
+  }
+ }
+ $selected=[ordered]@{}; $aliases=[ordered]@{}
+ $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+ $pending=[Collections.Generic.Queue[string]]::new()
+ foreach($reference in ($references | Sort-Object)) { $pending.Enqueue($reference) }
+ $assetsRoot=Resolve-In $staging $project.paths.assets
+ $required=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+ $unresolved=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+ function Queue-MaterialDependencies($Material,[bool]$EngineScope) {
+  $keys=@('textureSet','baseColorTexture','metallicRoughnessTexture','normalTexture','emissiveTexture','occlusionTexture')
+  $customSources=@(if($Material.graph -or $Material.nodes) {
+   $nodes=@($Material.graph.nodes)+@($Material.nodes)
+   if($Material.graph.functions) {
+    foreach($function in $Material.graph.functions.PSObject.Properties) { $nodes+=@($function.Value.nodes) }
+   }
+   foreach($node in $nodes) {
+    if($node.type -ceq 'CustomHlsl' -and $node.source) { $node.source }
+    if($node.type -ceq 'CustomHlsl' -and $node.raySource) { $node.raySource }
+    if($node.type -ceq 'Function' -and $node.function -and
+      (-not $Material.graph.functions -or -not $Material.graph.functions.PSObject.Properties[$node.function])) { $node.function }
+   }
+   if($Material.graph.parameters) {
+    foreach($parameter in $Material.graph.parameters.PSObject.Properties) {
+     if($parameter.Value.type -ceq 'Texture2D' -and $parameter.Value.default) { $parameter.Value.default }
+    }
+   }
+  })
+  $resourceOverrides=@(if($Material.parameters.graphValues) {
+   foreach($override in $Material.parameters.graphValues.PSObject.Properties) {
+    if($override.Value -is [string] -and $override.Value -and
+      $override.Value -cnotin @('LinearRepeat','LinearClamp','PointRepeat','PointClamp')) { $override.Value }
+   }
+  })
+  foreach($dependency in @($Material.parent)+@($keys | ForEach-Object { $Material.parameters.$_ })+$customSources+$resourceOverrides) {
+   if(-not $dependency) { continue }
+   if($dependency -isnot [string]) { throw 'Material dependency must be a content reference.' }
+   if($EngineScope) {
+    if($dependency.StartsWith('project://') -or $dependency.StartsWith('editor://')) {
+     throw "Engine material depends on non-Engine Content: $dependency"
+    }
+    if(-not $dependency.StartsWith('engine://')) { $dependency='engine://'+$dependency }
+   }
+   $null=$required.Add($dependency)
+   $pending.Enqueue($dependency)
+  }
+ }
+ # 配布に含まれるマテリアルは、スクリプトからのみ参照される場合も依存を検証する。
+ foreach($file in Get-ChildItem -LiteralPath $assetsRoot -Recurse -File | Where-Object Extension -In '.nxmat','.nxmatinstance','.nxpbrset','.nxmatfunc') {
+  Queue-MaterialDependencies (Read-PinnedJson $file.FullName) $false
+ }
+ # Texture2Dのステップキーも、材質と同じ参照規則で配布用スナップショットに含める。
+ foreach($file in Get-ChildItem -LiteralPath $assetsRoot -Filter '*.nxanim' -Recurse -File) {
+  $animation=Read-PinnedJson $file.FullName
+  foreach($track in $animation.tracks) {
+   if($track.materialType -cne 'Texture2D') { continue }
+   foreach($keyframe in $track.keys) {
+    if($keyframe.value -is [string] -and $keyframe.value) {
+     $null=$required.Add($keyframe.value)
+     $pending.Enqueue($keyframe.value)
+    }
+   }
+  }
+ }
+ $projectIndexPath=Join-Path $assetsRoot '.nexusassets.json'
+ $projectIds=@{}
+ if(Test-Path -LiteralPath $projectIndexPath -PathType Leaf) {
+  $projectIndex=Read-PinnedJson $projectIndexPath
+  foreach($asset in $projectIndex.assets.PSObject.Properties) { $projectIds[$asset.Name]=[string]$asset.Value }
+ }
+ while($pending.Count -gt 0) {
+  $reference=$pending.Dequeue()
+  if(-not $seen.Add($reference)) { continue }
+  if($reference.StartsWith('editor://',[StringComparison]::OrdinalIgnoreCase)) { throw "Game content references Editor Content: $reference" }
+  $explicit=$reference.StartsWith('engine://',[StringComparison]::OrdinalIgnoreCase)
+  $key=if($explicit) { $reference.Substring(9) } else { $reference }
+  $key=$key -replace '\\+','/'
+  $isId=$key.StartsWith('asset://',[StringComparison]::OrdinalIgnoreCase)
+  $id=if($isId) { $key.Substring(8) } else { $byPath[$key] }
+  if(-not $explicit) {
+   $projectRelative=if($isId) { $projectIds[$id] } elseif($key.StartsWith('project://')) { $key.Substring(10) } else { $key }
+   if($projectRelative) {
+    $projectFile=Resolve-In $assetsRoot $projectRelative
+    if(Test-Path -LiteralPath $projectFile -PathType Leaf) {
+     continue
+    }
+   }
+  }
+  if(-not $id -or -not $byId.ContainsKey($id)) {
+   if($explicit) { throw "Engine Content reference was not found: $reference" }
+   $null=$unresolved.Add($reference)
+   continue
+  }
+  if($selected.Contains($id)) { continue }
+  $relative=$byId[$id]
+  $file=Resolve-In $content $relative
+  Copy-File $file ('EngineData/EngineContent/'+$relative)
+  Copy-File ($file+'.nxmeta') ('EngineData/EngineContent/'+$relative+'.nxmeta')
+  $selected[$id]=$relative
+  $aliases[$relative.ToLowerInvariant()]=$id
+  if([IO.Path]::GetExtension($file) -in @('.nxmat','.nxmatinstance','.nxpbrset','.nxmatfunc')) {
+   Queue-MaterialDependencies (Read-PinnedJson $file) $true
+  }
+ }
+ foreach($reference in $required) {
+  if($unresolved.Contains($reference)) { throw "Material dependency was not found: $reference" }
+ }
+ if($selected.Count -gt 0) {
+  $index=[ordered]@{version=1;assets=$selected;aliases=$aliases} | ConvertTo-Json -Depth 4
+  [IO.File]::WriteAllText((Join-Path $staging 'EngineData/EngineContent/.nexusassets.json'),$index,[Text.UTF8Encoding]::new($false))
  }
 }
 try {
@@ -165,8 +398,12 @@ try {
  }
  foreach($dependency in $targets.runtimeDependencies) { $file=Project-Output $dependency; Copy-File $file ('Bin/'+[IO.Path]::GetFileName($file)) }
  $data=Resolve-In $engineRoot $engine.paths.data
- foreach($directory in @('Shaders','Resources')) { $source=Join-Path $data $directory; if(Test-Path -LiteralPath $source) { Copy-Tree $source ('EngineData/'+$directory) } }
+ Copy-ReferencedEngineContent $data
+ # Editorのアイコンや翻訳はRuntime用データと別に配布する。
+ foreach($directory in @('Shaders','Resources/Assets/Fonts')) { $source=Join-Path $data $directory; if(Test-Path -LiteralPath $source) { Copy-Tree $source ('EngineData/'+$directory) } }
  if(-not (Test-Path -LiteralPath (Join-Path $staging 'EngineData/Shaders'))) { throw 'Package Engine shaders missing.' }
+ Cook-MaterialShaders
+ Cook-MaterialGraphs
  $privateRoot=''
  if($targets.managedBootstrap) {
   if($managedRuntime -ceq 'Mono') {

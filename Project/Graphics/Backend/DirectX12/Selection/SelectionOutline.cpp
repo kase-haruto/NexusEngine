@@ -98,12 +98,17 @@ Result<void> SelectionOutline::Render(GraphicsContext& context, std::span<const 
     commands->ResourceBarrier(1, &barrier);
     commands->OMSetRenderTargets(1, &state.rtv.cpuHandle, FALSE, nullptr);
     const float clear[4]{}; commands->ClearRenderTargetView(state.rtv.cpuHandle, clear, 0, nullptr);
-    context.SetGraphicsPipeline(state.maskPipeline);
     context.SetPrimitiveTopology(PrimitiveTopology::TriangleList);
+    const GraphicsPipeline* active = nullptr;
     Result<void> result;
     for(const auto& draw : draws) {
+        const auto* pipeline = draw.graphMask ? draw.graphMask : &state.maskPipeline;
+        if (pipeline != active) {
+            context.SetGraphicsPipeline(*pipeline);
+            active = pipeline;
+        }
         context.SetMesh(*draw.mesh);
-        result = context.SetGraphicsConstantBufferTable(state.maskPipeline, *draw.constants);
+        result = context.SetGraphicsConstantBufferTable(*pipeline, *draw.constants);
         if(!result) break;
         context.DrawIndexed(draw.submesh.indexCount, 1, draw.submesh.firstIndex, draw.submesh.vertexOffset);
     }

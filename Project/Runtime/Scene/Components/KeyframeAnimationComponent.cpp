@@ -11,6 +11,7 @@ bool KeyframeAnimationComponent::IsPaused() const noexcept {
     return paused && !playing;
 }
 void KeyframeAnimationComponent::Play() {
+    explicitlyStopped = false;
     paused = false;
     playing = true;
 }
@@ -19,6 +20,7 @@ void KeyframeAnimationComponent::Pause() {
     playing = false;
 }
 void KeyframeAnimationComponent::Stop() {
+    explicitlyStopped = true;
     paused = false;
     playing = false;
     elapsed = 0;
@@ -74,6 +76,7 @@ Result<void> KeyframeAnimationComponent::SeekNormalized(float position, float du
 }
 void KeyframeAnimationComponent::Seek(float seconds) {
     if(std::isfinite(seconds) && seconds >= 0 && seconds <= 1e12f) {
+        explicitlyStopped = false;
         elapsed = seconds;
         controller.Seek(seconds);
     }

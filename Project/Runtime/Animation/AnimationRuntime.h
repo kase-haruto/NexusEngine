@@ -23,6 +23,8 @@ public:
         bool reverse = false; //< 逆方向通知を明示許可したplayerのevent
     };
     void SetRoot(std::filesystem::path root);
+    void SetMaterialContentRoots(const std::filesystem::path& project, const std::filesystem::path& engine);
+    void InvalidateMaterials();
     const std::filesystem::path& Root() const noexcept;
     void Invalidate();
     void SetEnabled(bool enabled);

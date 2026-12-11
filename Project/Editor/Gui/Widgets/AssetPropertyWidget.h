@@ -20,7 +20,7 @@ class AssetPropertyWidget final {
     using Model = std::function<const ModelAssetData *(const std::string &)>;
     using Preview = std::function<ImTextureRef(const std::string &, bool, int)>;
     void Configure(std::filesystem::path root, Validate validate, Model model, Preview preview,
-                   std::function<void()> refresh = {});
+                   std::function<void()> refresh = {}, std::filesystem::path engineContent = {});
     /** \brief 一回の選択をActivated/Changed/Committedとして返す */
     UI::ItemResult Draw(const UI::ItemOptions &, PropertyValue &, const PropertyDescriptor &,
                         const LocalizationService &, const std::string &mesh, int node);
@@ -38,6 +38,8 @@ class AssetPropertyWidget final {
 
   private:
     std::unique_ptr<AssetCatalog> catalog_; //< Picker専用の移動状態
+    std::unique_ptr<AssetCatalog> engineCatalog_; //< Texture選択時はBrowserの表示設定と独立して参照する
+    bool pickingEngineTexture_ = false;
     Validate validate_;
     Model model_;
     Preview preview_;

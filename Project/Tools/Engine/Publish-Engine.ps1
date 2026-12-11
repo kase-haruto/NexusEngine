@@ -174,6 +174,7 @@ try {
     }
     # 配布版に対応したAPI契約・既知の制約をSDKと一緒に保持する。利用者が別版の資料を参照するのを防ぐ。
     Copy-Tree (Join-Path $sdkSource 'Docs') (Join-Path $sdk 'Docs') { param($item) $item.Extension -ieq '.md' }
+    Copy-Tree (Join-Path $sdkSource 'EngineContent') (Join-Path $staging 'Data/EngineContent') { $true }
     Copy-Tree (Join-Path $sdkSource 'Resources/Editor') (Join-Path $staging 'Data/Resources/Editor') { $true }
     Copy-Tree (Join-Path $sdkSource 'Resources/Assets/Fonts') (Join-Path $staging 'Data/Resources/Assets/Fonts') { $true }
     Copy-Tree (Within $sourceRoot $source.paths.templates) (Join-Path $staging 'Templates') { $true }

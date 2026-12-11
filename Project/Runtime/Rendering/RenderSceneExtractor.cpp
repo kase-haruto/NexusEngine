@@ -1,4 +1,6 @@
 #include "RenderSceneExtractor.h"
+#include <algorithm>
+#include <atomic>
 
 // c++
 #include <cmath>
@@ -24,6 +26,61 @@
 #include "Runtime/Scene/Scene.h"
 
 namespace NexusEngine {
+    uint64_t PrimitiveRenderComponent::CreateDynamicMaterial(std::string_view slot) {
+        static std::atomic<uint64_t> next{1};
+        auto found = std::ranges::find_if(dynamicSlots, [&](const auto& entry) { return entry.target == slot; });
+        if (!slot.empty() && (slot.size() > 512 || (found == dynamicSlots.end() && dynamicSlots.size() >= 64))) {
+            return 0;
+        }
+        const auto* current = slot.empty() ? GetDynamicMaterial() :
+            found == dynamicSlots.end() ? nullptr : GetDynamicMaterial(found->token);
+        const auto token = next.fetch_add(1, std::memory_order_relaxed);
+        RuntimeMaterial value{token, materialAsset, meshAsset, materialSlotName, shape,
+            current ? *current : DynamicMaterialValues{}, std::string(slot)};
+        if (slot.empty()) {
+            dynamicMaterial = std::move(value);
+        } else if (found == dynamicSlots.end()) {
+            dynamicSlots.push_back(std::move(value));
+        } else {
+            *found = std::move(value);
+        }
+        return token;
+    }
+
+    const DynamicMaterialValues* PrimitiveRenderComponent::GetDynamicMaterial(uint64_t token) const {
+        auto* entry = dynamicMaterial ? &*dynamicMaterial : nullptr;
+        if (token && (!entry || entry->token != token)) {
+            const auto found = std::ranges::find(dynamicSlots, token, &RuntimeMaterial::token);
+            entry = found == dynamicSlots.end() ? nullptr : &*found;
+        }
+        if (!entry || entry->asset != materialAsset || entry->mesh != meshAsset ||
+            entry->slot != materialSlotName || entry->shape != shape) {
+            return nullptr;
+        }
+        return &entry->values;
+    }
+
+    bool PrimitiveRenderComponent::SetDynamicMaterial(uint64_t token, const DynamicMaterialValues& values) {
+        const auto* current = token ? GetDynamicMaterial(token) : nullptr;
+        if (!current || !values.IsValid()) {
+            return false;
+        }
+        const_cast<DynamicMaterialValues&>(*current) = values;
+        return true;
+    }
+
+    bool PrimitiveRenderComponent::ReleaseDynamicMaterial(uint64_t token) {
+        if (!token || !GetDynamicMaterial(token)) {
+            return false;
+        }
+        if (dynamicMaterial && dynamicMaterial->token == token) {
+            dynamicMaterial.reset();
+        } else {
+            std::erase_if(dynamicSlots, [token](const auto& entry) { return entry.token == token; });
+        }
+        return true;
+    }
+
 	namespace {
 		constexpr int32_t kInvalidViewport = 10;
 		constexpr int32_t kInvalidCameraProjection = 11;
@@ -163,7 +220,37 @@ namespace NexusEngine {
                     item.shape = primitive.shape;
                     if(primitive.shape == PrimitiveShape::Asset && primitive.meshAsset.empty()) item.nodeEnd = 0;
                     item.baseColorTexture = primitive.baseColorTexture;
+                    item.materialAsset = primitive.materialAsset;
+                    item.materialSlotName = primitive.materialSlotName;
                     item.material = primitive.material;
+                    item.namedMaterialOverrides = primitive.materialSlotOverrides;
+                    // 保存値、アニメーション、スクリプトの順に合成し、スクリプトを優先する。
+                    for (const auto& [slot, values] : primitive.animatedMaterialSlots) {
+                        const auto found = std::ranges::find(item.namedMaterialOverrides, slot, &MaterialSlotValues::value_type::first);
+                        if (found == item.namedMaterialOverrides.end()) {
+                            item.namedMaterialOverrides.emplace_back(slot, values);
+                        } else {
+                            MergeMaterialValues(found->second, values);
+                        }
+                        item.staticLighting = false;
+                    }
+                    for (const auto& slot : primitive.dynamicSlots) {
+                        if (const auto* values = primitive.GetDynamicMaterial(slot.token); values && *values != DynamicMaterialValues{}) {
+                            auto found = std::ranges::find_if(item.namedMaterialOverrides,
+                                [&](const auto& entry) { return entry.first == slot.target; });
+                            if (found == item.namedMaterialOverrides.end()) {
+                                item.namedMaterialOverrides.emplace_back(slot.target, *values);
+                            } else {
+                                MergeMaterialValues(found->second, *values);
+                            }
+                            item.staticLighting = false;
+                        }
+                    }
+                    if (const auto* values = primitive.GetDynamicMaterial()) {
+                        item.dynamicMaterial = *values;
+                        item.staticLighting = false;
+                    }
+                    item.textureProjection = {primitive.worldTileSize, primitive.projectionSharpness, 0, 0};
                     item.uvTransform = {primitive.uvScale[0], primitive.uvScale[1], primitive.uvOffset[0], primitive.uvOffset[1]};
 					if(const auto* id = entity.GetComponent<PersistentIdComponent>()) {
 						// ECSの世代番号に依存せず、Levelの永続IDから照合キーを作る。

@@ -55,6 +55,12 @@ void AnimationRuntime::SetRoot(std::filesystem::path root) {
         poses_.SetRoot(root_);
     }
 }
+void AnimationRuntime::SetMaterialContentRoots(const std::filesystem::path& project, const std::filesystem::path& engine) {
+    properties_.SetMaterialContentRoots(project.empty() ? root_ : project, engine);
+}
+void AnimationRuntime::InvalidateMaterials() {
+    properties_.InvalidateMaterials();
+}
 void AnimationRuntime::ResetScene() noexcept {
     properties_.Reset();
     previousTimes_.clear();
@@ -78,6 +84,7 @@ void AnimationRuntime::SetEnabled(bool enabled) {
 }
 void AnimationRuntime::Invalidate() {
     clips_.Invalidate();
+    properties_.InvalidateMaterials();
     curves_.Invalidate();
     layers_.Invalidate();
     poses_.Invalidate();

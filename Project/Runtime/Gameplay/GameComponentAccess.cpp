@@ -1,7 +1,10 @@
 #include "GameComponentAccess.h"
+#include "Graphics/Material/MaterialAsset.h"
+#include "Platform/FileSystem/AssetIdentity.h"
 #include "Runtime/Level/Level.h"
 #include "Runtime/Reflection/TypeRegistry.h"
 #include "Runtime/Scene/Components/GameComponentData.h"
+#include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
 #include "Runtime/Scene/Components/KeyframeAnimationComponent.h"
 #include "Runtime/Scene/Components/SkeletalAnimationComponent.h"
 #include "Runtime/Scene/Components/TimelinePlayerComponent.h"
@@ -53,6 +56,7 @@ uint32_t Kind(PropertyKind kind) {
     case PropertyKind::ComponentReference:
     case PropertyKind::InputActionReference:
     case PropertyKind::PrefabReference:
+    case PropertyKind::MaterialAsset:
     case PropertyKind::InputMappingContextReference:
     case PropertyKind::String: case PropertyKind::MeshAsset: case PropertyKind::TextureAsset: return NEXUS_COMPONENT_STRING;
         case PropertyKind::Vector2: return NEXUS_COMPONENT_VECTOR2;
@@ -428,13 +432,25 @@ NexusGameStatus InvokeGameComponent(Level& level, const TypeRegistry& types, uin
         const bool attached = header.operation == NEXUS_COMPONENT_READ_ATTACHED || header.operation == NEXUS_COMPONENT_WRITE_ATTACHED;
         const bool controlAnimation = header.operation == NEXUS_COMPONENT_ANIMATION_CONTROL;
         const bool readAnimation = header.operation == NEXUS_COMPONENT_ANIMATION_READ;
-        const bool write = controlAnimation || header.operation == NEXUS_COMPONENT_WRITE || header.operation == NEXUS_COMPONENT_WRITE_ATTACHED;
-        const bool property = readAnimation || controlAnimation || attached || header.operation == NEXUS_COMPONENT_READ || header.operation == NEXUS_COMPONENT_WRITE;
-        if(property != !propertyId.empty()) return NEXUS_GAME_INVALID_ARGUMENT;
+        const bool materialOperation = header.operation >= NEXUS_COMPONENT_MATERIAL_CREATE &&
+            header.operation <= NEXUS_COMPONENT_GRAPH_RESET;
+        const bool graphOperation = header.operation >= NEXUS_COMPONENT_GRAPH_READ && materialOperation;
+        const bool graphSet = header.operation == NEXUS_COMPONENT_GRAPH_SET;
+        const bool materialSet = header.operation == NEXUS_COMPONENT_MATERIAL_SET;
+        const bool materialCreate = header.operation == NEXUS_COMPONENT_MATERIAL_CREATE;
+        const bool materialRead = header.operation == NEXUS_COMPONENT_MATERIAL_READ;
+        const bool materialReset = header.operation == NEXUS_COMPONENT_MATERIAL_RESET;
+        const bool materialSetById = header.operation == NEXUS_COMPONENT_MATERIAL_SET_BY_ID;
+        const bool write = graphSet || materialSet || materialSetById || materialRead || materialReset || controlAnimation ||
+            header.operation == NEXUS_COMPONENT_WRITE || header.operation == NEXUS_COMPONENT_WRITE_ATTACHED;
+        const bool property = graphOperation || materialSet || readAnimation || controlAnimation || attached || header.operation == NEXUS_COMPONENT_READ || header.operation == NEXUS_COMPONENT_WRITE;
+        if(!materialCreate && property != !propertyId.empty()) return NEXUS_GAME_INVALID_ARGUMENT;
+        auto checkedValue = header.value;
+        if (materialSetById) checkedValue.integer = 0;
         if(!write) {
             const NexusComponentValueV1 empty{};
             if(std::memcmp(&header.value, &empty, sizeof(empty))) return NEXUS_GAME_INVALID_ARGUMENT;
-        } else if(!ValidValue(header.value, text, controlAnimation &&
+        } else if(!ValidValue(checkedValue, text, controlAnimation &&
             typeId == "SkeletalAnimation" && propertyId == "CrossFadeClip")) {
             return NEXUS_GAME_INVALID_ARGUMENT;
         }
@@ -455,11 +471,197 @@ NexusGameStatus InvokeGameComponent(Level& level, const TypeRegistry& types, uin
             return NEXUS_GAME_OK;
         }
         const bool readNotifies = readAnimation && typeId == "SkeletalAnimation" && propertyId == "Notifies";
-        if((!attached && (header.limit || (header.offset && !readNotifies))) || target.world != world) {
+        if((!attached && !materialOperation && (header.limit || (header.offset && !readNotifies))) || target.world != world) {
             return NEXUS_GAME_INVALID_ARGUMENT;
         }
         auto entity = level.GetScene()->GetEntity({target.index, target.generation});
         if(!entity.IsAlive()) return NEXUS_GAME_INVALID_HANDLE;
+        if (materialOperation) {
+            auto* renderer = typeId == "PrimitiveRender" ? entity.GetComponent<PrimitiveRenderComponent>() : nullptr;
+            if (!renderer) {
+                return NEXUS_GAME_INVALID_HANDLE;
+            }
+            const uint64_t token = static_cast<uint64_t>(header.offset) | (static_cast<uint64_t>(header.limit) << 32);
+            if (header.operation == NEXUS_COMPONENT_MATERIAL_CREATE) {
+                if (token) {
+                    return NEXUS_GAME_INVALID_ARGUMENT;
+                }
+                if (capacity < sizeof(token)) {
+                    *length = sizeof(token);
+                    return NEXUS_GAME_BUFFER_TOO_SMALL;
+                }
+                const auto created = renderer->CreateDynamicMaterial(propertyId);
+                if (!created) {
+                    return NEXUS_GAME_INVALID_ARGUMENT;
+                }
+                return Copy(&created, sizeof(created), response, capacity, length);
+            }
+            if (!token) {
+                return NEXUS_GAME_INVALID_HANDLE;
+            }
+            if (header.operation == NEXUS_COMPONENT_MATERIAL_RELEASE) {
+                renderer->ReleaseDynamicMaterial(token);
+                return NEXUS_GAME_OK;
+            }
+            const auto* current = renderer->GetDynamicMaterial(token);
+            if (!current) {
+                return NEXUS_GAME_INVALID_HANDLE;
+            }
+            auto values = *current;
+            const auto& value = header.value;
+            if (graphOperation) {
+                // Graph は共有材質が割り当てられた Slot でのみ評価される。
+                const auto named = std::ranges::find(renderer->dynamicSlots, token, &PrimitiveRenderComponent::RuntimeMaterial::token);
+                if (renderer->materialAsset.empty() || (named != renderer->dynamicSlots.end() &&
+                    named->target != renderer->materialSlotName)) {
+                    return NEXUS_GAME_INVALID_ARGUMENT;
+                }
+                const auto& project = level.MaterialContentRoot().empty() ? level.InputAssetRoot() : level.MaterialContentRoot();
+                const auto material = LoadMaterialAsset(project, level.EngineMaterialContentRoot(), renderer->materialAsset);
+                if (!material) {
+                    return NEXUS_GAME_INVALID_HANDLE;
+                }
+                const auto definition = std::ranges::find_if(material->publicValues, [&](const auto& item) {
+                    return item.referenceName == propertyId || item.id == propertyId;
+                });
+                if (definition == material->publicValues.end() || !definition->accessibleFromScript) {
+                    return NEXUS_GAME_INVALID_ARGUMENT;
+                }
+                const auto& parameterId = definition->id;
+                auto overridden = std::ranges::find_if(values.graphValues, [&](const auto& entry) { return entry.first == parameterId; });
+                if (header.operation == NEXUS_COMPONENT_GRAPH_READ) {
+                    auto effective = definition->value;
+                    const auto apply = [&](const DynamicGraphValue& input) {
+                        if (input.index() == effective.index()) {
+                            std::visit([&](const auto& typed) { effective = typed; }, input);
+                        }
+                    };
+                    const auto stored = std::ranges::find(renderer->materialSlotOverrides, renderer->materialSlotName,
+                        &MaterialSlotValues::value_type::first);
+                    if (stored != renderer->materialSlotOverrides.end()) {
+                        for (const auto& [id, input] : stored->second.graphValues) {
+                            if (id == parameterId) {
+                                apply(input);
+                            }
+                        }
+                    }
+                    const auto animated = std::ranges::find(renderer->animatedMaterialSlots, renderer->materialSlotName,
+                        &MaterialSlotValues::value_type::first);
+                    if (animated != renderer->animatedMaterialSlots.end()) {
+                        for (const auto& [id, input] : animated->second.graphValues) {
+                            if (id == parameterId) {
+                                apply(input);
+                            }
+                        }
+                    }
+                    if (overridden != values.graphValues.end()) {
+                        apply(overridden->second);
+                    }
+                    NexusComponentValueV1 result{};
+                    if (const auto* scalar = std::get_if<float>(&effective)) {
+                        result.kind = NEXUS_COMPONENT_FLOAT;
+                        result.number[0] = *scalar;
+                    } else if (const auto* color = std::get_if<std::array<float, 4>>(&effective)) {
+                        result.kind = NEXUS_COMPONENT_VECTOR4;
+                        std::ranges::copy(*color, result.number);
+                    } else if (const auto* pair = std::get_if<std::array<float, 2>>(&effective)) {
+                        result.kind = NEXUS_COMPONENT_VECTOR2;
+                        std::ranges::copy(*pair, result.number);
+                    } else if (const auto* triple = std::get_if<std::array<float, 3>>(&effective)) {
+                        result.kind = NEXUS_COMPONENT_VECTOR3;
+                        std::ranges::copy(*triple, result.number);
+                    } else if (const auto* reference = std::get_if<std::string>(&effective)) {
+                        result.kind = NEXUS_COMPONENT_STRING;
+                        result.stringLength = static_cast<uint32_t>(reference->size());
+                        *length = sizeof(result) + result.stringLength;
+                        if (capacity < *length) {
+                            return NEXUS_GAME_BUFFER_TOO_SMALL;
+                        }
+                        std::memcpy(response, &result, sizeof(result));
+                        std::memcpy(response + sizeof(result), reference->data(), reference->size());
+                        return NEXUS_GAME_OK;
+                    } else {
+                        result.kind = NEXUS_COMPONENT_BOOL;
+                        result.integer = std::get<bool>(effective);
+                    }
+                    return Copy(&result, sizeof(result), response, capacity, length);
+                }
+                if (graphSet) {
+                    DynamicGraphValue updated{};
+                    if (definition->value.index() == 0 && value.kind == NEXUS_COMPONENT_FLOAT) {
+                        updated = value.number[0];
+                    } else if (definition->value.index() == 1 && value.kind == NEXUS_COMPONENT_VECTOR4) {
+                        updated = std::array{value.number[0], value.number[1], value.number[2], value.number[3]};
+                    } else if (definition->value.index() == 2 && value.kind == NEXUS_COMPONENT_BOOL) {
+                        updated = value.integer != 0;
+                    } else if (definition->value.index() == 3 && value.kind == NEXUS_COMPONENT_VECTOR2) {
+                        updated = std::array{value.number[0], value.number[1]};
+                    } else if (definition->value.index() == 4 && value.kind == NEXUS_COMPONENT_VECTOR3) {
+                        updated = std::array{value.number[0], value.number[1], value.number[2]};
+                    } else if (definition->resourceKind != GraphResourceKind::None && value.kind == NEXUS_COMPONENT_STRING) {
+                        if (!ValidText(text) ||
+                            (definition->resourceKind == GraphResourceKind::Sampler && !IsGraphSamplerPreset(text))) {
+                            return NEXUS_GAME_INVALID_ARGUMENT;
+                        }
+                        if (definition->resourceKind == GraphResourceKind::Texture && !text.empty() &&
+                            !ResolveRuntimeAssetReference(project, level.EngineMaterialContentRoot(), std::string(text))) {
+                            return NEXUS_GAME_INVALID_ARGUMENT;
+                        }
+                        updated = std::string(text);
+                    } else {
+                        return NEXUS_GAME_INVALID_ARGUMENT;
+                    }
+                    if (overridden == values.graphValues.end()) {
+                        values.graphValues.emplace_back(parameterId, updated);
+                    } else {
+                        overridden->second = updated;
+                    }
+                } else if (overridden != values.graphValues.end()) {
+                    values.graphValues.erase(overridden);
+                }
+                return renderer->SetDynamicMaterial(token, values) ? NEXUS_GAME_OK : NEXUS_GAME_INVALID_ARGUMENT;
+            }
+            int32_t parameterId = value.integer;
+            if (materialSet) {
+                constexpr std::string_view names[]{"", "baseColor", "emissive", "metallic", "roughness", "normalScale", "occlusionStrength"};
+                const auto found = std::ranges::find(names, propertyId);
+                if (found == std::end(names)) return NEXUS_GAME_INVALID_ARGUMENT;
+                parameterId = static_cast<int32_t>(found - std::begin(names));
+            }
+            if ((materialRead || materialReset) && value.kind != NEXUS_COMPONENT_INT) return NEXUS_GAME_INVALID_ARGUMENT;
+            const auto handle = [&](auto& field, uint32_t kind) {
+                using Value = typename std::remove_reference_t<decltype(field)>::value_type;
+                if (materialRead) {
+                    NexusComponentValueV1 result{};
+                    if (field) {
+                        result.kind = kind;
+                        if constexpr (std::is_same_v<Value, float>) result.number[0] = *field;
+                        else std::ranges::copy(*field, result.number);
+                    }
+                    return Copy(&result, sizeof(result), response, capacity, length);
+                }
+                if (materialReset) field.reset();
+                else if (value.kind == kind) {
+                    if constexpr (std::is_same_v<Value, float>) {
+                        field = value.number[0];
+                    } else {
+                        Value updated{};
+                        std::copy_n(value.number, updated.size(), updated.begin());
+                        field = updated;
+                    }
+                } else return static_cast<NexusGameStatus>(NEXUS_GAME_INVALID_ARGUMENT);
+                return static_cast<NexusGameStatus>(renderer->SetDynamicMaterial(token, values) ? NEXUS_GAME_OK : NEXUS_GAME_INVALID_ARGUMENT);
+            };
+            switch (parameterId) {
+            case NEXUS_MATERIAL_BASE_COLOR: return handle(values.baseColor, NEXUS_COMPONENT_VECTOR4);
+            case NEXUS_MATERIAL_EMISSIVE: return handle(values.emissive, NEXUS_COMPONENT_VECTOR3);
+            case NEXUS_MATERIAL_METALLIC: return handle(values.metallic, NEXUS_COMPONENT_FLOAT);
+            case NEXUS_MATERIAL_ROUGHNESS: return handle(values.roughness, NEXUS_COMPONENT_FLOAT);
+            case NEXUS_MATERIAL_NORMAL_SCALE: return handle(values.normalScale, NEXUS_COMPONENT_FLOAT);
+            case NEXUS_MATERIAL_OCCLUSION_STRENGTH: return handle(values.occlusionStrength, NEXUS_COMPONENT_FLOAT);
+            default: return NEXUS_GAME_INVALID_ARGUMENT;
+            }
+        }
         if(readNotifies) {
             return ReadAnimationNotifies(level.Animations(), entity, header.offset, response, capacity, length);
         }

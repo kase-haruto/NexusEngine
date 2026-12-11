@@ -9,8 +9,12 @@
 
 namespace NexusEngine {
 void AssetPropertyWidget::Configure(std::filesystem::path root, Validate validate, Model model, Preview preview,
-                                    std::function<void()> refresh) {
+                                    std::function<void()> refresh, std::filesystem::path engineContent) {
     catalog_ = std::make_unique<AssetCatalog>(std::move(root));
+    std::error_code error;
+    engineCatalog_ = std::filesystem::is_directory(engineContent, error) ?
+        std::make_unique<AssetCatalog>(std::move(engineContent), true) : nullptr;
+    pickingEngineTexture_ = false;
     validate_ = std::move(validate);
     model_ = std::move(model);
     preview_ = std::move(preview);
@@ -80,15 +84,26 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
         const bool action = property.kind == PropertyKind::InputActionReference;
         const bool inputAsset = action || property.kind == PropertyKind::InputMappingContextReference;
         const bool prefab = property.kind == PropertyKind::PrefabReference;
-        const bool stableAsset = inputAsset || prefab;
+        const bool material = property.kind == PropertyKind::MaterialAsset;
+        const bool stableAsset = inputAsset || prefab || material;
         const auto extension = prefab ? ".nxprefab" : (action ? ".inputaction" : ".inputcontext");
-        const auto icon = prefab ? "asset_prefab" : inputAsset ? (action ? "asset_input_action" : "asset_input_context") : (texture ? "asset_texture" : "asset_model");
+        const auto icon = prefab ? "asset_prefab" : inputAsset ? (action ? "asset_input_action" : "asset_input_context") : (material ? "asset_material" : (texture ? "asset_texture" : "asset_model"));
+        const auto supported = [&](const std::filesystem::path& file) {
+            return material ? file.extension() == ".nxmat" || file.extension() == ".nxmatinstance" :
+                file.extension() == extension;
+        };
         const auto assign = [&](const std::filesystem::path& dropped) {
-            if(stableAsset && dropped.extension() != extension) {
+            if(stableAsset && !supported(dropped)) {
                 error_ = text.Text("asset.missing");
                 return;
             }
-            auto result = stableAsset ? EnsureAssetIdentity(catalog_->Root(), dropped) : validate_(dropped, texture);
+            auto result = stableAsset ? catalog_->StableReference(dropped) : validate_(dropped, texture);
+            if (!result && material && engineCatalog_) {
+                result = engineCatalog_->StableReference(dropped);
+                if (result) {
+                    result->insert(0, "engine://");
+                }
+            }
             if(!result) { error_ = result.error().GetMessageText(); return; }
             changed = *path != *result; *path = std::move(*result); error_.clear();
         };
@@ -96,8 +111,11 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
             (!texture && *path == kStartupModelAssetReference ? text.Text("asset.startup") : *path);
         std::filesystem::path inputPath;
         if(stableAsset && !path->empty()) {
-            const auto resolved = ResolveAssetReference(catalog_->Root(), *path);
-            if(resolved && resolved->extension() == extension) {
+            const auto resolved = material ? ResolveRuntimeAssetReference(catalog_->Root(),
+                engineCatalog_ ? engineCatalog_->Root() : std::filesystem::path{}, *path) :
+                ResolveAssetReference(catalog_->Root(), *path);
+            std::error_code error;
+            if (resolved && supported(*resolved) && std::filesystem::is_regular_file(*resolved, error)) {
                 inputPath = *resolved;
             }
             label = !inputPath.empty() ? AssetCatalog::Utf8(inputPath.stem()) : text.Text("asset.missing") + ": " + *path;
@@ -163,8 +181,21 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
         }
         if(ImGui::BeginPopup("asset-picker")) {
             ImGui::TextUnformatted(text.Text(prefab ? "asset.prefab" : inputAsset ? (action ? "input.createAction" : "input.createContext") : (texture ? "asset.chooseTexture" : "asset.chooseMesh")).c_str());
-            if(ImGui::Button(text.Text("asset.up").c_str())) catalog_->Navigate(catalog_->Current().parent_path());
-            ImGui::SameLine(); ImGui::TextUnformatted(AssetCatalog::Utf8(catalog_->Current().filename()).c_str());
+            if ((texture || material) && engineCatalog_) {
+                if (ImGui::RadioButton(text.Text("browser.assets").c_str(), !pickingEngineTexture_)) {
+                    pickingEngineTexture_ = false;
+                }
+                ImGui::SameLine();
+                if (ImGui::RadioButton(text.Text("cb.engineContentRoot").c_str(), pickingEngineTexture_)) {
+                    pickingEngineTexture_ = true;
+                }
+            }
+            auto& picker = (texture || material) && pickingEngineTexture_ && engineCatalog_ ? *engineCatalog_ : *catalog_;
+            if (ImGui::Button(text.Text("asset.up").c_str())) {
+                picker.Navigate(picker.Current().parent_path());
+            }
+            ImGui::SameLine();
+            ImGui::TextUnformatted(AssetCatalog::Utf8(picker.Current().filename()).c_str());
             UI::SearchBar("filter", search_, text.Text("search").c_str());
             ImGui::SameLine();
             if(UI::IconButton("refresh", text.Label("asset.refresh", "AssetPickerRefresh").c_str())) {
@@ -172,8 +203,8 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
             }
             ImGui::BeginChild("choices", {350, 280});
             std::optional<std::filesystem::path> navigate;
-            for(const auto& entry : *catalog_->Snapshot(catalog_->Current())) {
-                if(!entry.directory && (stableAsset ? entry.path.extension() != extension :
+            for(const auto& entry : *picker.Snapshot(picker.Current())) {
+                if(!entry.directory && (stableAsset ? !supported(entry.path) :
                     entry.typeKey != (texture ? "asset.texture" : "asset.model"))) {
                     continue;
                 }
@@ -185,7 +216,9 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
                     else { assign(entry.path); if(error_.empty()) ImGui::CloseCurrentPopup(); }
                 }
             }
-            if(navigate) catalog_->Navigate(*navigate);
+            if (navigate) {
+                picker.Navigate(*navigate);
+            }
             ImGui::EndChild(); ImGui::EndPopup();
         }
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));

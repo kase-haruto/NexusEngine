@@ -4,10 +4,12 @@
 // c++
 #include <filesystem>
 #include <future>
+#include <deque>
 #include <memory>
 #include <vector>
 #include <unordered_map>
 #include <stop_token>
+#include <tuple>
 
 // engine
 #include "Foundation/Error/Result.h"
@@ -154,6 +156,19 @@ namespace NexusEngine {
 		};
 
 		GraphicsResourceFactory* resources_ = nullptr; //< GraphicsSystem所有Factoryへの非所有参照
+        struct GraphPipelines {
+            GraphicsPipeline opaque, blend, selection, shadow;
+        };
+        std::map<std::pair<bool, std::string>, std::unique_ptr<GraphPipelines>> materialGraphPipelines_;
+        std::map<std::string, GraphPipelines*, std::less<>> lastMaterialGraphPipeline_;
+        FrameDataBuffer graphParameterBuffer_;
+        std::map<std::tuple<std::filesystem::path, std::filesystem::path, std::string>, std::shared_ptr<SharedTexture>> graphTextures_;
+        Result<uint32_t> GetGraphResource(const MaterialGraphProgram& program, GraphResourceKind kind, const std::string& reference);
+        std::map<std::string, std::future<Result<std::vector<uint8_t>>>, std::less<>> graphCompileJobs_;
+        Shader graphVertexShader_;
+        GraphicsPipelineDesc graphPipelineDesc_;
+        GraphPipelines* FindMaterialGraphPipeline(const MaterialGraphProgram& program, bool dynamicSwitches);
+        GraphicsPipeline transparentPipeline_; //< Forwardと同じShaderで深度書込みなしの合成を行う
 		GraphicsPipeline pipeline_; //< Primitive ShaderとPSOの所有者
         GridRenderer grid_;
         DebugDrawRenderer debugDraw_;
@@ -172,6 +187,7 @@ namespace NexusEngine {
 		std::vector<OpticalDrawItem> opticalDraws_;
 		std::vector<OpticalSurfaceMaterial> opticalMaterials_;
 		std::vector<ShadowDrawItem> shadowDraws_; //< capacityを維持する描画Geometry snapshot
+        std::deque<PrimitiveDrawData> shadowGraphConstants_; //< Shadow記録中のGraph定数の参照を安定させる
 		ModelResource model_; //< Scene指定モデルのGPU Resource
 		const ModelAssetData* modelAsset_ = nullptr; //< Sceneが選択・ロードしたCPU Asset（非所有）
 		const ModelInstance* modelPose_ = nullptr; //< Sceneが更新するCPU姿勢（非所有）

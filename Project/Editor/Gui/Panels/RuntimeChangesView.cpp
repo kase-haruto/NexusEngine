@@ -158,6 +158,9 @@ void EditorWorkspace::DrawRuntimeChanges(const EditorContext& context) {
         selected += changes[i].selected && !blocked[i];
     }
     if(button("runtimeEdit.cancel")) {
+        std::erase_if(changes, [](const auto& change) {
+            return change.capturedDynamicMaterial;
+        });
         confirmPlayStop_ = false;
         exitAfterPlay_ = false;
         if(resumePlayOnCancel_) {

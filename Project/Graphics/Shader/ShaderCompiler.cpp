@@ -32,6 +32,31 @@ namespace NexusEngine {
 		constexpr size_t kDiskShaderLimit = 4 * 1024 * 1024;
 		constexpr size_t kSha256Length = 64;
 
+        // パッケージに含まれる同一entry/profileのDXILを読む。開発ツリーでは通常のDXC経路を使う。
+        std::vector<uint8_t> ReadCookedShader(const ShaderCompileDesc& desc) {
+            const auto token = [](std::wstring_view value) {
+                return value.find_first_not_of(L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") ==
+                    std::wstring_view::npos;
+            };
+            if (!desc.optimize || !desc.includeDirectories.empty() || !token(desc.entryPoint) || !token(desc.targetProfile)) {
+                return {};
+            }
+            auto file = desc.sourcePath;
+            file += L"." + desc.entryPoint + L"." + desc.targetProfile + L".dxil";
+            std::ifstream input(NativeFilePath(file), std::ios::binary | std::ios::ate);
+            const auto size = input ? input.tellg() : std::streampos(-1);
+            if (size < std::streampos(4) || size > std::streampos(kDiskShaderLimit)) {
+                return {};
+            }
+            std::vector<uint8_t> result(static_cast<size_t>(size));
+            input.seekg(0);
+            if (!input.read(reinterpret_cast<char*>(result.data()), result.size()) ||
+                result[0] != 'D' || result[1] != 'X' || result[2] != 'B' || result[3] != 'C') {
+                return {};
+            }
+            return result;
+        }
+
 		std::filesystem::path StartupShaderCacheFile() {
 			wchar_t* local = nullptr;
 			size_t length = 0;
@@ -151,16 +176,22 @@ namespace NexusEngine {
 	/////////////////////////////////////////////////////////////////////////////////////////
 	Result<std::vector<uint8_t>> ShaderCompiler::Compile(const ShaderCompileDesc& desc) const {
 		using Microsoft::WRL::ComPtr;
+        const bool generated = !desc.sourceText.empty();
+        if (!generated) {
+            if (auto cooked = ReadCookedShader(desc); !cooked.empty()) {
+                return cooked;
+            }
+        }
 		// Renderer replacement and camera previews reuse the same device-independent DXIL.
 		// Failed compiles are never cached; source/include edits invalidate successful ones.
-        using CacheKey = std::tuple<std::filesystem::path, std::wstring, std::wstring, bool, std::vector<std::filesystem::path>>;
+        using CacheKey = std::tuple<std::filesystem::path, std::wstring, std::wstring, bool, std::vector<std::filesystem::path>, std::string>;
 		static std::mutex cacheMutex;
 		static std::map<CacheKey, CachedShader> cache;
 		static size_t cachedBytes = 0;
 		constexpr size_t kCacheByteBudget = 64 * 1024 * 1024;
 		std::unique_lock lock(cacheMutex);
 		SourceStamp sourceStamp;
-		const bool cacheable = Stamp(desc.sourcePath, sourceStamp);
+		const bool cacheable = generated || Stamp(desc.sourcePath, sourceStamp);
         std::vector<std::filesystem::path> includes;
         for(const auto& directory : desc.includeDirectories) {
             std::error_code error;
@@ -168,27 +199,30 @@ namespace NexusEngine {
             if(error) return std::unexpected(Error(ErrorCategory::Graphics, kSourceLoadFailed, "Invalid shader include directory."));
             includes.push_back(absolute.lexically_normal());
         }
-        const CacheKey key{cacheable ? sourceStamp.path : desc.sourcePath, desc.entryPoint, desc.targetProfile, desc.optimize, includes};
+        const CacheKey key{cacheable && !generated ? sourceStamp.path : desc.sourcePath, desc.entryPoint,
+            desc.targetProfile, desc.optimize, includes, desc.sourceText};
 		if(auto found = cache.find(key); found != cache.end()) {
 			if(found->second.IsCurrent()) return found->second.bytecode;
-			cachedBytes -= found->second.bytecode.size();
+			cachedBytes -= found->second.bytecode.size() + std::get<5>(found->first).size();
 			cache.erase(found);
 		}
 
 		lock.unlock(); // 初回コンパイル中も、描画スレッドによるキャッシュ参照を妨げない。
 		const auto remember = [&](const std::vector<uint8_t>& bytecode, TrackingIncludes& tracked) {
-			if(!cacheable || !tracked.cacheable || bytecode.size() > kCacheByteBudget) {
+			if(!cacheable || !tracked.cacheable || bytecode.size() + desc.sourceText.size() > kCacheByteBudget) {
 				return;
 			}
 			std::lock_guard guard(cacheMutex);
-			tracked.sources.push_back(sourceStamp);
+			if (!generated) {
+                tracked.sources.push_back(sourceStamp);
+            }
 			// プレビュー用の再初期化も、同じプロセスではメモリ内のDXILを再利用する。
-			if(cache.size() >= 256 || cachedBytes + bytecode.size() > kCacheByteBudget) {
+			if(cache.size() >= 256 || cachedBytes + bytecode.size() + desc.sourceText.size() > kCacheByteBudget) {
 				cache.clear();
 				cachedBytes = 0;
 			}
 			if(cache.emplace(key, CachedShader{bytecode, std::move(tracked.sources)}).second) {
-				cachedBytes += bytecode.size();
+				cachedBytes += bytecode.size() + desc.sourceText.size();
 			}
 		};
 		// Compilerとファイル読込UtilityはCompile処理だけで使用し、Shaderへ所有権を持ち越さない。
@@ -204,12 +238,14 @@ namespace NexusEngine {
 		}
 
 		ComPtr<IDxcBlobEncoding> source;
-		result = utils->LoadFile(desc.sourcePath.c_str(), nullptr, &source);
-		if(FAILED(result)) {
-			return std::unexpected(MakeDirectXError(kSourceLoadFailed, result, "Failed to load HLSL source: " + desc.sourcePath.string()));
-		}
-
-		const DxcBuffer sourceBuffer { source->GetBufferPointer(), source->GetBufferSize(), DXC_CP_UTF8 };
+        if (!generated) {
+            result = utils->LoadFile(desc.sourcePath.c_str(), nullptr, &source);
+            if (FAILED(result)) {
+                return std::unexpected(MakeDirectXError(kSourceLoadFailed, result, "Failed to load HLSL source: " + desc.sourcePath.string()));
+            }
+        }
+        const DxcBuffer sourceBuffer{generated ? static_cast<const void*>(desc.sourceText.data()) : source->GetBufferPointer(),
+            generated ? desc.sourceText.size() : source->GetBufferSize(), DXC_CP_UTF8};
 		std::vector<LPCWSTR> arguments = {
 			desc.sourcePath.c_str(), L"-T", desc.targetProfile.c_str(),
 			L"-HV", L"2021", L"-Werror"

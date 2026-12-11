@@ -79,6 +79,14 @@ NexusEngine::Result<void> NexusEngine::EditorSession::SetCollisionConfiguration(
     collisionConfiguration_ = file;
     return {};
 }
+void NexusEngine::EditorSession::SetMaterialContentRoots(std::filesystem::path project, std::filesystem::path engine) {
+    materialContentRoot_ = std::move(project);
+    engineMaterialContentRoot_ = std::move(engine);
+    if (GetLevel()) {
+        GetLevel()->SetMaterialContentRoots(materialContentRoot_, engineMaterialContentRoot_);
+    }
+}
+
 NexusEngine::Result<void> NexusEngine::EditorSession::SetInputConfiguration(const std::filesystem::path& file, const std::filesystem::path& assets) {
     if(IsPlaying()) {
         return std::unexpected(Error(ErrorCategory::Resource, 280, "Stop Play before changing Input configuration."));
@@ -113,6 +121,7 @@ NexusEngine::Result<void> NexusEngine::EditorSession::Create() {
     }
 	Close();
 	levelDocument_ = std::move(document);
+    GetLevel()->SetMaterialContentRoots(materialContentRoot_, engineMaterialContentRoot_);
 	return {};
 }
 
@@ -142,6 +151,7 @@ bool NexusEngine::EditorSession::StartPlay() {
 	auto scene = GetLevel()->GetScene()->Clone();
 	if(!scene) return false;
 	auto level = std::make_unique<Level>(GetLevel()->GetName(), reflection_);
+    level->SetMaterialContentRoots(materialContentRoot_, engineMaterialContentRoot_);
     if(!level->SetPhysicsModelSource(GetLevel()->PhysicsModels())) return false;
     if(!GetLevel()->ResourceRoot().empty()) {
         auto resources=level->SetResourceRoot(GetLevel()->ResourceRoot());
@@ -193,6 +203,7 @@ NexusEngine::Result<void> NexusEngine::EditorSession::BeginAnimationPreview() {
         return root;
     }
     preview->Animations().SetRoot(GetLevel()->Animations().Root());
+    preview->SetMaterialContentRoots(materialContentRoot_, engineMaterialContentRoot_);
     preview->ExchangeScene(std::move(scene));
     animationPreview_ = std::move(preview);
     return {};
@@ -204,6 +215,7 @@ NexusEngine::Result<std::unique_ptr<NexusEngine::Level>> NexusEngine::EditorSess
         return std::unexpected(loaded.error());
     }
     level->Animations().SetRoot(assets);
+    level->SetMaterialContentRoots(assets, engineMaterialContentRoot_);
     return level;
 }
 void NexusEngine::EditorSession::EndAnimationPreview() noexcept {
@@ -267,6 +279,7 @@ NexusEngine::Result<void> NexusEngine::EditorSession::Open(const std::filesystem
     }
 	Close();
 	levelDocument_ = std::move(document);
+    GetLevel()->SetMaterialContentRoots(materialContentRoot_, engineMaterialContentRoot_);
     dirty_ = prefabUpdated;
 	return {};
 }

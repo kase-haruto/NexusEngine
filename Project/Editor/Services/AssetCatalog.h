@@ -28,7 +28,7 @@ struct AssetEntry {
  *---------------------------------------------------------------------------------------*/
 class AssetCatalog final {
   public:
-    explicit AssetCatalog(std::filesystem::path root);
+    explicit AssetCatalog(std::filesystem::path root, bool readOnly = false);
     /** \brief Assetルート内のフォルダへ移動する。外部symlinkは拒否する */
     bool Navigate(const std::filesystem::path &path);
     /** \brief 一つのフォルダを上限付きで列挙する */
@@ -42,6 +42,7 @@ class AssetCatalog final {
     size_t Revision() const noexcept;
     const std::string &WatchStatus() const noexcept;
 
+    bool ReadOnly() const noexcept;
     size_t ScanCount() const noexcept;
     ContentItemRegistry &Types();
     const ContentItemRegistry &Types() const;
@@ -60,6 +61,7 @@ class AssetCatalog final {
   private:
     bool Contains(const std::filesystem::path &path) const;
     std::filesystem::path root_, current_; //< 正規化した範囲
+    bool readOnly_; //< 配布ルートは参照時もsidecarを書き換えない
     ContentItemRegistry types_;
     mutable DirectoryChangeWatcher watcher_;
     mutable std::set<std::filesystem::path> changedFolders_, autoInvalidated_;

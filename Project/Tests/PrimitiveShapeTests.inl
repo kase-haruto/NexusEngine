@@ -63,6 +63,9 @@ void PrimitiveShapeTests() {
     assert(f.properties.Preview(handle, EnumValue{static_cast<int>(PrimitiveShape::Sphere)}));
     f.properties.Commit();
     assert(entity.GetComponent<PrimitiveRenderComponent>()->shape == PrimitiveShape::Sphere);
+    auto* projected = entity.GetComponent<PrimitiveRenderComponent>();
+    projected->worldTileSize = 2;
+    projected->projectionSharpness = 8;
     const auto file = std::filesystem::path("Generated/EditorTests/primitive-shapes.nxlevel");
     assert(f.session.GetLevel()->Save(file));
     Level restored; assert(restored.Load(file));
@@ -72,6 +75,11 @@ void PrimitiveShapeTests() {
     assert(RenderSceneExtractor{}.ExtractInto(*restored.GetScene(), 1.0f, snapshot));
     assert(snapshot.primitives.size() == 1 && snapshot.primitives[0].shape == PrimitiveShape::Sphere);
     assert(snapshot.primitives[0].nodeEnd != 0);
+    assert(snapshot.primitives[0].textureProjection[0] == 2 && snapshot.primitives[0].textureProjection[1] == 8);
+    auto invalid = restored.FindEntity(id).GetComponent<PrimitiveRenderComponent>();
+    invalid->worldTileSize = -1;
+    assert(!restored.Save(file));
+    invalid->worldTileSize = 2;
     // Clearing a mesh and saving/reloading keeps it unassigned in the new format.
     auto* primitive = restored.FindEntity(id).GetComponent<PrimitiveRenderComponent>();
     primitive->shape = PrimitiveShape::Asset;
@@ -81,5 +89,40 @@ void PrimitiveShapeTests() {
     assert(cleared.FindEntity(id).GetComponent<PrimitiveRenderComponent>()->meshAsset.empty());
     assert(RenderSceneExtractor{}.ExtractInto(*cleared.GetScene(), 1, snapshot));
     assert(snapshot.primitives.size() == 1 && snapshot.primitives[0].nodeEnd == 0);
+    assert(f.edits.PlaceActor("Floor", {}, {}));
+    auto floor = f.session.GetLevel()->FindEntity(f.session.Selection().Primary());
+    const auto* blockout = floor.GetComponent<PrimitiveRenderComponent>();
+    assert(blockout && blockout->materialAsset.starts_with("engine://"));
+    ModelAssetLibrary engineTextures(std::make_shared<ModelAssetData>(), "Generated", {}, "Project/EngineContent");
+    PrimitiveRenderItem item;
+    item.shape = blockout->shape;
+    item.materialAsset = blockout->materialAsset;
+    assert(engineTextures.Resolve(ModelAssetLibrary::Request::FromItem(item)));
+    assert(engineTextures.ApplyMaterial(item));
+    assert(item.assetProjection[0] == 1 && item.baseColorTexture.starts_with("engine://"));
+
+    // 同名スロットが再インポートで順序を変えても、テクスチャと共有材質は同じ場所へ適用する。
+    auto imported = *PrimitiveMeshBuilder::Build(PrimitiveShape::Cube);
+    imported.materials.resize(2);
+    imported.materials[0].name = "Trim";
+    imported.materials[1].name = "Glass";
+    ModelAssetLibrary reimported(std::make_shared<ModelAssetData>(imported), "Generated",
+        [&] {
+            return Result<ModelAssetData>(imported);
+        }, "Project/EngineContent");
+    const auto verifySlot = [&](int expected) {
+        PrimitiveRenderItem importedItem;
+        importedItem.meshAsset = kStartupModelAssetReference;
+        importedItem.materialAsset = blockout->materialAsset;
+        importedItem.materialSlotName = "Glass";
+        const auto request = ModelAssetLibrary::Request::FromItem(importedItem);
+        assert(reimported.Resolve(request));
+        assert(reimported.ApplyMaterial(importedItem) && importedItem.assetSurface.slot == expected);
+        assert(importedItem.assetTextureSlot == static_cast<uint32_t>(expected));
+    };
+    verifySlot(1);
+    std::swap(imported.materials[0], imported.materials[1]);
+    reimported.InvalidateContent();
+    verifySlot(0);
     std::filesystem::remove(file);
 }

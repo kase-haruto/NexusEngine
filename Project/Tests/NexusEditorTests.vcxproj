@@ -10,7 +10,7 @@
   <PropertyGroup><OutDir>$(ProjectDir)..\..\Generated\Outputs\EditorTests\</OutDir><IntDir>$(ProjectDir)..\..\Generated\obj\EditorTests\</IntDir></PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><LanguageStandard>stdcpp23</LanguageStandard><PreprocessorDefinitions>%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalIncludeDirectories>$(ProjectDir)..;$(ProjectDir)..\ThirdParty\imgui</AdditionalIncludeDirectories><AdditionalOptions>/bigobj /utf-8 %(AdditionalOptions)</AdditionalOptions></ClCompile>
-    <Link><SubSystem>Console</SubSystem><AdditionalDependencies>bcrypt.lib;imm32.lib;windowscodecs.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
+    <Link><SubSystem>Console</SubSystem><AdditionalDependencies>bcrypt.lib;imm32.lib;windowscodecs.lib;ole32.lib;dxcompiler.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="..\Editor\Gui\Widgets\SourceAttachment.cpp" />
@@ -25,6 +25,7 @@
     <ClCompile Include="..\Editor\Services\ContentBrowserServices.cpp" />
     <ClCompile Include="..\Editor\Services\ContentDependencyGraph.cpp" />
     <ClCompile Include="..\Editor\Services\SelectionService.cpp" />
+    <ClCompile Include="..\Graphics\Shader\ShaderCompiler.cpp" />
     <ClCompile Include="ContentBrowserExtendedTests.cpp" />
     <ClCompile Include="EditorServicesTests.cpp" />
     <ClCompile Include="AnimationStudioTests.cpp" />
@@ -164,6 +165,7 @@
 <ItemGroup><ClCompile Include="..\Editor\Gui\Widgets\AssetPropertyWidget.cpp" /></ItemGroup>
 <ItemGroup>
 <ClCompile Include="..\Graphics\Model\ModelAssetLibrary.cpp" />
+    <ClCompile Include="..\Graphics\Material\MaterialAsset.cpp" />
 <ClCompile Include="..\Graphics\Model\PrimitiveMeshBuilder.cpp" />
 <ClCompile Include="..\Graphics\Model\ModelThumbnail.cpp" />
 <ClCompile Include="..\Graphics\Model\ModelLoader.cpp" />
@@ -255,4 +257,7 @@
 <ItemGroup><ClCompile Include="..\Runtime\Curves\CurvePreviewBridge.cpp" /></ItemGroup>
 <ItemGroup><ClCompile Include="..\Runtime\Scene\Components\CameraEffectComponent.cpp" /></ItemGroup>
 <ItemGroup><ClCompile Include="..\Runtime\Animation\TimelineEvaluation.cpp" /></ItemGroup>
+<Target Name="CopyDxcRuntime" AfterTargets="Build">
+  <Copy SourceFiles="$(WindowsSdkDir)Redist\D3D\x64\dxcompiler.dll;$(WindowsSdkDir)Redist\D3D\x64\dxil.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+</Target>
 </Project>

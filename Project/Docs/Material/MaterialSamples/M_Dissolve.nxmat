@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "template": "Unlit",
+  "parameters": {
+    "baseColor": [
+      0.85,
+      0.24,
+      0.05,
+      1
+    ],
+    "alphaMode": "Mask",
+    "alphaCutoff": 0.5
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": 1,
+        "type": "CustomHlsl",
+        "expression": "step(0.5 + 0.35 * sin(time), frac(sin(dot(floor(uv * 64), float2(12.9898, 78.233))) * 43758.5453))",
+        "fallback": 1
+      }
+    ],
+    "outputs": {
+      "opacity": 1
+    }
+  }
+}

@@ -33,6 +33,7 @@ namespace NexusEngine {
 			uint32_t				   material = 0;
 			std::array<float, 4>	   tint{1, 1, 1, 1};
             std::array<float, 4> uvTransform {1, 1, 0, 0}; //< Rasterと同じ材質UVをベイクする
+            std::array<float, 4> textureProjection {};
             MaterialOverride materialOverride; //< この三角形のSlotに適用するInstance値
 		};
 		struct Node {
@@ -241,16 +242,35 @@ namespace NexusEngine {
 					}
                     u = u * tri.uvTransform[0] + tri.uvTransform[2];
                     v = v * tri.uvTransform[1] + tri.uvTransform[3];
+                    const V position = origin + direction * hit.t;
+                    // ベイクの拡散・発光も描画と同じ位相と軸重みで評価する。
+                    const auto sampleMap = [&](const auto& image, const auto& sampler, bool srgb) {
+                        if (tri.textureProjection[0] <= 0) {
+                            return Sample(image, u, v, sampler, srgb);
+                        }
+                        const float tile = std::max(tri.textureProjection[0], 1e-4f);
+                        const float sharpness = std::clamp(tri.textureProjection[1], 1.0f, 32.0f);
+                        const V n = normal.Normalized();
+                        const float peak = std::max({std::abs(n.x), std::abs(n.y), std::abs(n.z), 1e-6f});
+                        const V w {std::pow(std::abs(n.x) / peak, sharpness),
+                            std::pow(std::abs(n.y) / peak, sharpness), std::pow(std::abs(n.z) / peak, sharpness)};
+                        const auto projected = [&](float a, float b) {
+                            return Sample(image, a / tile * tri.uvTransform[0] + tri.uvTransform[2],
+                                b / tile * tri.uvTransform[1] + tri.uvTransform[3], sampler, srgb);
+                        };
+                        return (projected(position.z, position.y) * w.x + projected(position.x, position.z) * w.y +
+                            projected(position.x, position.y) * w.z) / std::max(w.x + w.y + w.z, 1e-6f);
+                    };
                     const auto& override = tri.materialOverride;
                     const auto& base = override.enabled ? override.baseColor : source.baseColorFactor;
                     const auto& emissive = override.enabled ? override.emissive : source.emissiveFactor;
                     const float metallic = override.enabled ? override.metallic : source.metallicFactor;
                     const float occlusion = override.enabled ? override.occlusionStrength : source.occlusionStrength;
-					color		   = Product(Product(Product(color, From(base.data())), From(tri.tint.data())), Sample(material.base, u, v, source.sampler, true));
+					color		   = Product(Product(Product(color, From(base.data())), From(tri.tint.data())), sampleMap(material.base, source.sampler, true));
 					color		   = {std::clamp(color.x, 0.0f, 1.0f), std::clamp(color.y, 0.0f, 1.0f), std::clamp(color.z, 0.0f, 1.0f)};
-					float metal	   = std::clamp(metallic * Sample(material.mr, u, v, source.metallicRoughnessSampler, false).z, 0.0f, 1.0f);
-					float ao	   = 1 - occlusion * (1 - Sample(material.ao, u, v, source.occlusionSampler, false).x);
-					V	  emission = Product(From(emissive.data()), Sample(material.emission, u, v, source.emissiveSampler, true));
+					float metal	   = std::clamp(metallic * sampleMap(material.mr, source.metallicRoughnessSampler, false).z, 0.0f, 1.0f);
+					float ao	   = 1 - occlusion * (1 - sampleMap(material.ao, source.occlusionSampler, false).x);
+					V	  emission = Product(From(emissive.data()), sampleMap(material.emission, source.emissiveSampler, true));
 					normal		   = normal.Normalized();
 					V ng		   = tri.geometricNormal;
 					if(V::Dot(ng, direction) > 0) {
@@ -335,10 +355,26 @@ namespace NexusEngine {
 				add(item.tint);
                 // paddingをhashせず、描画と同じ有効材質値をBakeの照合に含める。
                 // 恒等変換は旧キャッシュの署名を維持し、UV変更時だけ再ベイクを要求する。
+                if (item.textureProjection[0] > 0) {
+                    const uint32_t projectionMarker = 0x50524f4a;
+                    add(projectionMarker);
+                    add(item.textureProjection);
+                }
                 if(item.uvTransform != std::array<float, 4>{1, 1, 0, 0}) {
                     const uint32_t uvTag = 0x55565452;
                     add(uvTag);
                     add(item.uvTransform);
+                }
+                if (item.assetSurface.enabled) {
+                    const uint32_t assetSurfaceMarker = 0x4d41544c;
+                    add(assetSurfaceMarker);
+                    add(item.assetProjection);
+                    add(item.assetSurface.baseColor);
+                    add(item.assetSurface.metallic);
+                    add(item.assetSurface.roughness);
+                    add(item.assetSurface.normalScale);
+                    add(item.assetSurface.emissive);
+                    add(item.assetSurface.occlusionStrength);
                 }
                 if(item.material.enabled) {
                     const uint32_t materialTag = 0x4d41544f; add(materialTag);
@@ -439,6 +475,13 @@ namespace NexusEngine {
 								tri.material = sub.materialSlot;
 								tri.tint	 = item.tint;
                                 tri.uvTransform = item.uvTransform;
+                                tri.textureProjection = item.textureProjection;
+                                if (item.assetSurface.AppliesTo(sub.materialSlot, item.materialBegin)) {
+                                    tri.materialOverride = item.assetSurface;
+                                    if (item.assetProjection[0] > 0) {
+                                        tri.textureProjection = item.assetProjection;
+                                    }
+                                }
                                 if(item.material.AppliesTo(sub.materialSlot, item.materialBegin)) tri.materialOverride = item.material;
 								for(uint32_t k = 0; k < 3; ++k) {
 									uint32_t index	 = 0;

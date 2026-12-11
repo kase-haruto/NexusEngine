@@ -7,7 +7,8 @@ void DDGIProbeRaygen() {
     // 格子点が面上にある場合も交差を検出し、分類と再配置へ渡す。TMinのbiasで面を飛び越さない。
     RayDesc ray;ray.Origin=origin;ray.Direction=direction;ray.TMin=0;ray.TMax=ddgi.sampling.z;
     Surface hit=(Surface)0;
-    TraceRay(opticalScene,RAY_FLAG_FORCE_OPAQUE,255,0,1,0,ray,hit);
+    const uint flags = probeTrace.w != 0 ? RAY_FLAG_FORCE_NON_OPAQUE : RAY_FLAG_FORCE_OPAQUE;
+    TraceRay(opticalScene,flags,255,0,1,0,ray,hit);
     RWTexture2D<float4> rays=ResourceDescriptorHeap[probeTrace.x];
     if(hit.hit==0) {
         float3 sky=environment.options.y!=0?SampleEnvironment(direction,environment):ambientIrradiance.rgb/NexusPi;

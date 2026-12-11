@@ -1,5 +1,6 @@
 #pragma once
 #include "AnimationDocument.h"
+#include "Graphics/Material/MaterialAsset.h"
 #include "Runtime/Reflection/TypeRegistry.h"
 #include "Runtime/Reflection/ReflectionRegistration.h"
 #include <functional>
@@ -11,6 +12,8 @@ public:
     using ClipResolver = std::function<Result<const AnimationClipDocument*>(const std::string&)>;
     void Initialize(const ReflectionRegistration& reflection);
     void Restore();
+    void SetMaterialContentRoots(std::filesystem::path project, std::filesystem::path engine);
+    void InvalidateMaterials();
     void Reset();
     Entity Target(Entity root, const std::string& path) const;
     /** \brief 不正trackは診断してskipする。strictは明示animatable metadataを要求する。 */
@@ -26,6 +29,10 @@ private:
         std::string component, property; //< 安定ID
         PropertyValue value; //< アニメーション前の値
     };
+    void ClearMaterialValues();
+    std::filesystem::path materialProject_, materialEngine_;
+    std::map<std::string, std::vector<PublicMaterialValue>> materials_;
+    std::vector<Entity> animatedMaterials_;
     TypeRegistry types_; //< UI非依存reflection
     bool typesReady_ = false; //< 登録はscene交換時に破棄する
     std::vector<SavedProperty> saved_; //< frame開始時に復元する値

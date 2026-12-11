@@ -63,7 +63,9 @@ namespace NexusEngine {
         app.modelAsset_ = startupAsset;
         auto poseResult = app.modelPose_.Initialize(*app.modelAsset_);
         app.modelLibrary_ =
-            std::make_unique<ModelAssetLibrary>(std::move(startupAsset), assetDirectory, app.startupLoader_);
+            std::make_unique<ModelAssetLibrary>(std::move(startupAsset), assetDirectory, app.startupLoader_,
+                app.paths_.engineRoot / "EngineContent");
+        app.session_.SetMaterialContentRoots(assetDirectory, app.paths_.engineRoot / "EngineContent");
         if (!app.session_.SetPhysicsModelSource([&app](std::string_view reference) {
                 return app.modelLibrary_->Model(std::string(reference));
             })) {
@@ -140,7 +142,7 @@ namespace NexusEngine {
         app.workspace_->AssetEditor().Configure(
             app.modelLibrary_->Root(),
             [&app](const std::filesystem::path &path, bool texture) -> Result<std::string> {
-                auto reference = app.modelLibrary_->Reference(path);
+                auto reference = texture ? app.modelLibrary_->TextureReference(path) : app.modelLibrary_->Reference(path);
                 if (!reference)
                     return std::unexpected(reference.error());
                 // 選択確定ではパスと形式だけを検証し、重いデコードは準備スレッドで行う。
@@ -172,8 +174,9 @@ namespace NexusEngine {
                     if (path == kStartupModelAssetReference && !texture) {
                         reference = path;
                     } else if (!path.empty()) {
-                        const auto resolved = app.modelLibrary_->Reference(
-                            std::filesystem::path(reinterpret_cast<const char8_t *>(path.c_str())));
+                        const auto input = std::filesystem::path(reinterpret_cast<const char8_t *>(path.c_str()));
+                        const auto resolved = texture ? app.modelLibrary_->TextureReference(input) :
+                            app.modelLibrary_->Reference(input);
                         if (resolved) {
                             reference = *resolved;
                         }
@@ -199,7 +202,7 @@ namespace NexusEngine {
                 ++app.assetRequestRevision_;
                 app.resolvedAssetRequestRevision_ = 0;
                 app.failedAssetRequestRevision_ = 0;
-            });
+            }, app.paths_.engineRoot / "EngineContent");
 
         app.workspace_->AssetEditor().ConfigureExternalRefresh([&app, previewPaths, previewGeneration] {
             previewPaths->clear();
@@ -208,7 +211,7 @@ namespace NexusEngine {
             // 通知だけではSceneのGPU資源を作り直さない。表示されたthumbnailを一つずつ準備する。
             if (app.modelLibrary_) {
                 app.previewLibrary_ = std::make_unique<ModelAssetLibrary>(std::make_shared<ModelAssetData>(),
-                                                                      app.modelLibrary_->Root());
+                    app.modelLibrary_->Root(), ModelAssetLibrary::ReloadStartup{}, app.paths_.engineRoot / "EngineContent");
             }
         });
 

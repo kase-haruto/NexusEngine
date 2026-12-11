@@ -14,12 +14,15 @@ struct AnimationKey {
     float time = 0;
     std::vector<float> value{0};
     std::vector<float> inTangent, outTangent;
+    std::optional<std::string> texture = std::nullopt; //< Texture2Dトラック専用。空文字は割り当て解除。
 };
 struct AnimationTrack {
     std::string target; //< 空は所有Entity、子は名前の相対階層パス
     std::string component = "Transform", property = "translation";
     AnimationInterpolation interpolation = AnimationInterpolation::Linear;
     std::vector<AnimationKey> keys;
+    std::optional<std::string> materialSlot = std::nullopt;
+    std::string materialType{};
 };
 struct AnimationEvent {
     float time = 0;
@@ -100,6 +103,7 @@ Result<void> ValidateAnimationDocument(const AnimationClipDocument& document);
 Result<void> ValidateAnimationDocument(const AnimatorDocument& document);
 Result<void> ValidateAnimationDocument(const TimelineDocument& document);
 std::vector<float> SampleAnimationTrack(const AnimationTrack& track, float time);
+const AnimationKey* SampleSteppedAnimationKey(const AnimationTrack& track, float time);
 float AnimationClipTime(float time, float duration, bool loop);
 Result<std::filesystem::path> ResolveAnimationPath(const std::filesystem::path& root, const std::string& reference);
 }

@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "template": "StandardPBR",
+  "graph": {
+    "functions": {
+      "BlendWeight": {
+        "nodes": [
+          {
+            "id": 1,
+            "type": "Scalar",
+            "value": 0.35
+          }
+        ],
+        "result": 1
+      }
+    },
+    "nodes": [
+      {
+        "id": 1,
+        "type": "Color",
+        "value": [
+          0.12,
+          0.11,
+          0.09,
+          1
+        ]
+      },
+      {
+        "id": 2,
+        "type": "Color",
+        "value": [
+          0.08,
+          0.45,
+          0.17,
+          1
+        ]
+      },
+      {
+        "id": 3,
+        "type": "Function",
+        "function": "BlendWeight"
+      },
+      {
+        "id": 4,
+        "type": "MakeAttributes",
+        "fields": {
+          "baseColor": 1
+        }
+      },
+      {
+        "id": 5,
+        "type": "MakeAttributes",
+        "fields": {
+          "baseColor": 2
+        }
+      },
+      {
+        "id": 6,
+        "type": "BlendAttributes",
+        "a": 4,
+        "b": 5,
+        "weight": 3
+      }
+    ],
+    "outputs": {
+      "attributes": 6
+    }
+  }
+}

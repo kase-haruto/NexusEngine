@@ -280,6 +280,16 @@ namespace NexusEngine {
                     commandItem("delete", "edit.delete", "edit.delete");
                 };
                 ImGui::BeginChild("rows", {0, -ImGui::GetFrameHeightWithSpacing()});
+                const auto openRowMenu = [&](const Row& row) {
+                    if (!context.session.IsPlaying() && ImGui::IsMouseReleased(ImGuiMouseButton_Right) &&
+                        ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup)) {
+                        contextMenuTarget_ = row.id;
+                        // 行がスクロールや検索で非表示になっても、Popupはrows WindowのIDで描画する。
+                        return true;
+                    }
+                    return false;
+                };
+                bool openEntityMenu = false;
                 ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, {ImGui::GetStyle().CellPadding.x, 0});
                 ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt, IM_COL32(45, 45, 45, 255));
                 if (ImGui::BeginTable("Entities", 2,
@@ -338,6 +348,7 @@ namespace NexusEngine {
                             }
                             draw->AddText(position, ImGui::GetColorU32(ImGuiCol_Text), row.name.c_str());
                             draw->PopClipRect();
+                            openEntityMenu |= openRowMenu(row);
                             if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
                                 ImGui::BeginTooltip();
                                 ImGui::TextUnformatted(row.name.c_str());
@@ -392,7 +403,6 @@ namespace NexusEngine {
                             if (auto type = UI::AcceptSourceAttachment(context)) {
                                 attach = std::make_pair(row.id, std::move(*type));
                             }
-                            ImGui::OpenPopupOnItemClick("EntityContext");
                             if (indent > 0) {
                                 ImGui::Unindent(indent);
                             }
@@ -416,11 +426,7 @@ namespace NexusEngine {
                             if(row.prefab) {
                                 ImGui::PopStyleColor();
                             }
-                            ImGui::OpenPopupOnItemClick("EntityContext");
-                            if (!context.session.IsPlaying() && ImGui::BeginPopup("EntityContext")) {
-                                rowMenu(row);
-                                ImGui::EndPopup();
-                            }
+                            openEntityMenu |= openRowMenu(row);
                             ImGui::PopID();
                         }
                     }
@@ -428,7 +434,19 @@ namespace NexusEngine {
                 }
                 ImGui::PopStyleColor();
                 ImGui::PopStyleVar();
-                if (ImGui::BeginPopupContextWindow("CreateEntity", ImGuiPopupFlags_MouseButtonRight |
+                if (openEntityMenu) {
+                    ImGui::OpenPopup("EntityContext");
+                }
+                if (ImGui::BeginPopup("EntityContext")) {
+                    const auto row = std::ranges::find(rows_, contextMenuTarget_, &Row::id);
+                    if (row != rows_.end() && !context.session.IsPlaying()) {
+                        rowMenu(*row);
+                    } else {
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::EndPopup();
+                }
+                if (!openEntityMenu && ImGui::BeginPopupContextWindow("CreateEntity", ImGuiPopupFlags_MouseButtonRight |
                                                                        ImGuiPopupFlags_NoOpenOverItems)) {
                     createMenu();
                     ImGui::Separator();

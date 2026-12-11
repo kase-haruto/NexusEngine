@@ -3,6 +3,8 @@
 #include "../Common/PBR.hlsli"
 #include "../Common/Fog.hlsli"
 
+#include "PrimitiveMaterialSampling.hlsli"
+
 struct PSInput
 {
     float4 position : SV_POSITION;
@@ -14,11 +16,19 @@ struct PSInput
     float2 lightmapUV : TEXCOORD4;
 };
 
-float3 SurfaceNormal(PSInput input) {
+float3 SurfaceNormal(PSInput input, MaterialProjection projection) {
     float3 n = SafeNormalize(input.worldNormal, float3(0, 1, 0));
     if(normalTextureIndex == 0) return n;
     Texture2D<float4> map = NexusGetTexture2D(normalTextureIndex);
     SamplerState sampleState = NexusGetSampler(normalSamplerIndex);
+    if (textureProjection.x > 0) {
+        const bool objectAligned = textureProjection.z > 0;
+        const float3 basisNormal = objectAligned ? ObjectProjectionNormal(n) : n;
+        const float3 mapped = BlendProjectedNormals(map.Sample(sampleState, projection.x).xyz,
+            map.Sample(sampleState, projection.y).xyz, map.Sample(sampleState, projection.z).xyz,
+            basisNormal, projection.weights, pbrParameters.z, uvTransform.xy);
+        return objectAligned ? SafeNormalize(mul(mapped, (float3x3)worldInverseTranspose), n) : mapped;
+    }
     float3 normalTexel = map.Sample(sampleState, input.texcoord).xyz;
     float3 t, b;
     if(abs(input.worldTangent.w) > 0.5 && dot(input.worldTangent.xyz, input.worldTangent.xyz) > 1e-12) {
@@ -42,9 +52,47 @@ float4 main(PSInput input) : SV_TARGET
 {
     // 共通PSで適用し、通常描画とMesh Shaderの全材質Mapを揃える。
     input.texcoord = input.texcoord * uvTransform.xy + uvTransform.zw;
-    Texture2D<float4> materialTexture = NexusGetTexture2D(textureIndex);
-    SamplerState materialSampler = NexusGetSampler(samplerIndex);
+#ifdef NEXUS_GRAPH_PIXEL
+    const float2 graphUv = input.texcoord;
+    const float3 graphNormal = SafeNormalize(input.worldNormal, float3(0, 1, 0));
+    const float3 graphView = SafeNormalize(cameraPosition.xyz - input.worldPosition, graphNormal);
+    const float3 graphObjectPosition = world[3].xyz;
+    const float3 graphLocalPosition = mul(input.worldPosition - graphObjectPosition,
+        transpose((float3x3)worldInverseTranspose));
+#define EVAL_GRAPH(id) NexusEvaluateMaterial(id, graphBaseColor, graphPbr.x, graphPbr.y, graphEmissive.rgb, graphUv, graphNormal, graphView, graphEmissive.w, graphParameters.x, graphParameters.y, input.worldPosition, graphLocalPosition, graphObjectPosition, input.color, cameraPosition.xyz, uint4(textureIndex, normalTextureIndex, metallicRoughnessTextureIndex, extraMaps.x), uint4(samplerIndex, normalSamplerIndex, metallicRoughnessSamplerIndex, extraMaps.y), extraMaps.zw)
+    const float2 graphOffset = EVAL_GRAPH(4).xy;
+    input.texcoord += graphOffset;
+#endif
+    MaterialProjection projection = ResolvePrimitiveProjection(input.worldPosition, input.worldNormal);
+#ifdef NEXUS_GRAPH_PIXEL
+    projection.x += graphOffset;
+    projection.y += graphOffset;
+    projection.z += graphOffset;
+#endif
+    float4 albedo = SamplePrimitiveAlbedo(input.color, input.texcoord, projection);
+#ifdef NEXUS_GRAPH_PIXEL
+    const uint graphMask = (uint)graphPbr.w;
+    if (graphMask & 1) {
+        const float4 color = EVAL_GRAPH(0);
+        const Texture2D<float4> map = NexusGetTexture2D(textureIndex);
+        const SamplerState state = NexusGetSampler(samplerIndex);
+        albedo = input.color * saturate(color) * graphTint;
+        if (!(graphMask & 128)) albedo *= SampleMaterial(map, state, input.texcoord, projection);
+    }
+#endif
+#ifdef NEXUS_GRAPH_PIXEL
+    if (graphMask & 16) albedo.a *= saturate(EVAL_GRAPH(5).x) * saturate(EVAL_GRAPH(8).x);
+#endif
+    ApplyPrimitiveAlphaClip(albedo.a);
+#ifdef NEXUS_GRAPH_PIXEL
+    if (graphPbr.z > 0) return 1;
+#endif
     const float3 lightDirection = SafeNormalize(lightDirectionIntensity.xyz, float3(0, 1, 0));
+    if (environment.options.z == 12) {
+        const int2 tiles = int2(floor(input.texcoord * 8.0));
+        const float checker = ((tiles.x + tiles.y) & 1) ? .18 : .82;
+        return float4(checker.xxx, albedo.a);
+    }
     float visibility = 1.0f;
     if (shadowMaskIndex != 0)
     {
@@ -52,27 +100,55 @@ float4 main(PSInput input) : SV_TARGET
         Texture2D<float> shadowMask = ResourceDescriptorHeap[shadowMaskIndex];
         visibility = shadowMask.Load(int3(uint2(input.position.xy), 0));
     }
-    const float4 albedo = input.color * materialTexture.Sample(materialSampler, input.texcoord) * materialTint;
     float4 mr = 1;
     if(metallicRoughnessTextureIndex != 0) {
         Texture2D<float4> map = NexusGetTexture2D(metallicRoughnessTextureIndex);
         SamplerState sampleState = NexusGetSampler(metallicRoughnessSamplerIndex);
-        mr = map.Sample(sampleState, input.texcoord);
+        mr = SampleMaterial(map, sampleState, input.texcoord, projection);
     }
-    float2 metallicRoughness = MaterialMetallicRoughness(pbrParameters.xy, mr);
-    float3 n = SurfaceNormal(input);
+    float2 factors = pbrParameters.xy;
+#ifdef NEXUS_GRAPH_PIXEL
+    if (graphMask & 2) factors.x = EVAL_GRAPH(1).x;
+    if (graphMask & 4) factors.y = EVAL_GRAPH(2).x;
+#endif
+    float2 metallicRoughness = MaterialMetallicRoughness(factors, mr, (uint)pbrParameters.w);
+    float3 n = SurfaceNormal(input, projection);
+#ifdef NEXUS_GRAPH_PIXEL
+    if (graphMask & 32) n = SafeNormalize(EVAL_GRAPH(6).xyz, n);
+#endif
     float3 v = SafeNormalize(cameraPosition.xyz - input.worldPosition, n);
     float3 emission = emissiveOcclusion.rgb;
+#ifdef NEXUS_GRAPH_PIXEL
+    if (graphMask & 8) emission = max(0, EVAL_GRAPH(3).rgb);
+#endif
     float ao = 1;
     if(extraMaps.x != 0) {
         Texture2D<float4> map = NexusGetTexture2D(extraMaps.x);
         SamplerState state = NexusGetSampler(extraMaps.y);
-        emission *= map.Sample(state, input.texcoord).rgb;
+        emission *= SampleMaterial(map, state, input.texcoord, projection).rgb;
     }
     if(extraMaps.z != 0) {
         Texture2D<float4> map = NexusGetTexture2D(extraMaps.z);
         SamplerState state = NexusGetSampler(extraMaps.w);
-        ao = MaterialOcclusion(map.Sample(state, input.texcoord).r, emissiveOcclusion.w);
+        ao = MaterialOcclusion(SampleMaterial(map, state, input.texcoord, projection)[((uint)pbrParameters.w >> 4) & 3], emissiveOcclusion.w);
+    }
+#ifdef NEXUS_GRAPH_PIXEL
+    if (graphMask & 64) ao *= saturate(EVAL_GRAPH(7).x);
+#endif
+    // Unlitでも材質チャンネルを調べる際は照明方式に依存しない値を返す。
+    if (opticalPadding.x != 0 && environment.options.z >= 5 && environment.options.z <= 10) {
+        switch (environment.options.z) {
+        case 5: return float4(albedo.rgb, albedo.a);
+        case 6: return float4(metallicRoughness.xxx, albedo.a);
+        case 7: return float4(metallicRoughness.yyy, albedo.a);
+        case 8: return float4(n * .5 + .5, albedo.a);
+        case 9: return float4(ao.xxx, albedo.a);
+        case 10: return float4(emission, albedo.a);
+        }
+    }
+    if (opticalPadding.x != 0) {
+        const float3 unlit = albedo.rgb + emission;
+        return float4(clamp(ApplyDistanceFog(unlit, input.worldPosition), 0, 65504), albedo.a);
     }
     SurfaceData surface = MakeSurface(albedo.rgb, metallicRoughness.x, metallicRoughness.y, n, ao, emission);
     // Evaluate derivatives before the per-pixel optical return diverges the quad.
@@ -81,7 +157,7 @@ float4 main(PSInput input) : SV_TARGET
     float3 halfVector = SafeNormalize(v + lightDirection, n);
     float3 lobeOffset = n - halfVector;
     float directRoughness = FilterDirectSpecularRoughness(surface.roughness, ddx(lobeOffset), ddy(lobeOffset));
-    if (opticalRadianceIndex != 0 && (environment.options.z == 0 || environment.options.z == 2))
+    if (opticalPadding.y == 0 && opticalRadianceIndex != 0 && (environment.options.z == 0 || environment.options.z == 2))
     {
         Texture2D<float4> opticalTexture = ResourceDescriptorHeap[opticalRadianceIndex];
         const float4 optical = opticalTexture.Load(int3(uint2(input.position.xy), 0));

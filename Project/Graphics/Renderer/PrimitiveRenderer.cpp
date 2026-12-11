@@ -13,6 +13,8 @@
 #include <utility>
 #include <chrono>
 #include <cstring>
+#include <fstream>
+#include <bit>
 
 // engine
 #include "Graphics/Model/ModelAssetData.h"
@@ -21,6 +23,8 @@
 #include "GraphicsResourceFactory.h"
 
 #include "Foundation/Logging/Logger.h"
+#include "Platform/FileSystem/AssetIdentity.h"
+#include "Platform/FileSystem/AtomicFile.h"
 
 namespace NexusEngine {
     void PrimitiveRenderer::SetSkeletonPreview(bool visible) noexcept {
@@ -94,6 +98,56 @@ namespace NexusEngine {
 		modelTextures_.emplace(id, texture); ++initializationProfile_.texturesCreated;
 		return texture;
 	}
+    Result<uint32_t> PrimitiveRenderer::GetGraphResource(const MaterialGraphProgram& program, GraphResourceKind kind,
+        const std::string& reference) {
+        if (kind == GraphResourceKind::Sampler) {
+            if (!IsGraphSamplerPreset(reference)) {
+                return std::unexpected(Error(ErrorCategory::Resource, 397, "Invalid Graph sampler preset."));
+            }
+            SamplerDesc sampler;
+            if (reference.starts_with("Point")) {
+                sampler.filter = TextureFilter::Nearest;
+                sampler.maxAnisotropy = 1;
+            }
+            if (reference.ends_with("Clamp")) {
+                sampler.addressU = sampler.addressV = sampler.addressW = TextureAddressMode::Clamp;
+            }
+            const auto resource = GetMaterialSampler(sampler, nullptr);
+            if (!resource) {
+                return std::unexpected(resource.error());
+            }
+            return resource->index;
+        }
+        if (reference.empty()) {
+            return 0;
+        }
+        const auto key = std::tuple{program.projectContent, program.engineContent, reference};
+        if (const auto existing = graphTextures_.find(key); existing != graphTextures_.end()) {
+            return existing->second->reference.index;
+        }
+        // Descriptor はこの Renderer が保持し、描画中の参照を材質交換で破棄しない。
+        const auto path = ResolveRuntimeAssetReference(program.projectContent, program.engineContent, reference);
+        if (!path) {
+            return std::unexpected(path.error());
+        }
+        std::ifstream input(NativeFilePath(*path), std::ios::binary | std::ios::ate);
+        const auto length = input.tellg();
+        if (length <= 0 || length > 128 * 1024 * 1024) {
+            return std::unexpected(Error(ErrorCategory::Resource, 397, "Invalid Graph texture size."));
+        }
+        std::vector<uint8_t> bytes(static_cast<size_t>(length));
+        input.seekg(0);
+        if (!input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) {
+            return std::unexpected(Error(ErrorCategory::Resource, 397, "Cannot read Graph texture."));
+        }
+        auto texture = GetMaterialTexture(NextModelResourceIdentity(), bytes, TextureColorSpace::Srgb, nullptr);
+        if (!texture) {
+            return std::unexpected(texture.error());
+        }
+        graphTextures_.emplace(key, *texture);
+        return (*texture)->reference.index;
+    }
+
 	Result<void> PrimitiveRenderer::BuildModelResources(const GraphicsRendererInitializationContext& context,
 		const RendererModelResources* reuse, std::stop_token cancellation) {
 		if(!modelAsset_ || !modelPose_ || modelPose_->GetAsset() != modelAsset_)
@@ -153,7 +207,7 @@ namespace NexusEngine {
 		for(size_t i = 0; i < model_.GetMaterials().size() && i < materialResources_.size(); ++i) {
 			const auto& material = model_.GetMaterials()[i]; const auto& gpu = materialResources_[i];
 			opticalMaterials_.push_back({material.baseColorFactor, material.optics, gpu.textureRef, gpu.samplerRef,
-				{material.metallicFactor, material.roughnessFactor, material.normalScale,0}, gpu.normalRef, gpu.normalSamplerRef,
+				{material.metallicFactor, material.roughnessFactor, material.normalScale, static_cast<float>(material.textureChannels)}, gpu.normalRef, gpu.normalSamplerRef,
 				gpu.metallicRoughnessRef, gpu.metallicRoughnessSamplerRef,
 				{material.emissiveFactor[0],material.emissiveFactor[1],material.emissiveFactor[2],material.occlusionStrength},
 				gpu.emissiveRef,gpu.emissiveSamplerRef,gpu.occlusionRef,gpu.occlusionSamplerRef});
@@ -248,7 +302,95 @@ namespace NexusEngine {
 		return shaders;
 	}
 
-	void PrimitiveRenderer::QueueStartupShaders(const std::filesystem::path& shaderDirectory) {
+    PrimitiveRenderer::GraphPipelines* PrimitiveRenderer::FindMaterialGraphPipeline(const MaterialGraphProgram& program, bool dynamicSwitches) {
+        const auto& source = dynamicSwitches ? program.dynamicSwitchSource : program.pixelSource;
+        const auto& cookedBytes = dynamicSwitches ? program.cookedDynamicSwitch : program.cookedPixel;
+        const bool cooked = !cookedBytes.empty();
+        const auto key = std::pair{cooked, source};
+        const auto lastUsable = [&]() -> GraphPipelines* {
+            const auto previous = lastMaterialGraphPipeline_.find(program.assetReference);
+            return previous == lastMaterialGraphPipeline_.end() ? nullptr : previous->second;
+        };
+        if (const auto existing = materialGraphPipelines_.find(key); existing != materialGraphPipelines_.end()) {
+            if (existing->second) {
+                lastMaterialGraphPipeline_[program.assetReference] = existing->second.get();
+                return existing->second.get();
+            }
+            return lastUsable();
+        }
+        std::vector<uint8_t> bytecode;
+        if (!cooked) {
+            auto job = graphCompileJobs_.find(source);
+            if (job == graphCompileJobs_.end()) {
+                if (graphCompileJobs_.size() >= 4) {
+                    std::erase_if(graphCompileJobs_, [](const auto& pending) {
+                        return pending.second.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+                    });
+                }
+                if (graphCompileJobs_.size() < 4) {
+                    // バックグラウンドでDXILを生成し、PSOは描画スレッドで作る。
+                    graphCompileJobs_.try_emplace(source, std::async(std::launch::async,
+                        [directory = shaderDirectory_, source] {
+                            return ShaderCompiler{}.Compile({.sourcePath = directory / L"Primitive/MaterialGraph.PS.hlsl",
+                                .entryPoint = L"main", .targetProfile = L"ps_6_6",
+                                .includeDirectories = {directory / L"Primitive"}, .cacheAcrossLaunches = true,
+                                .sourceText = source});
+                        }));
+                }
+                return lastUsable();
+            }
+            if (job->second.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                return lastUsable();
+            }
+            auto compiled = job->second.get();
+            graphCompileJobs_.erase(job);
+            if (!compiled) {
+                materialGraphPipelines_.try_emplace(key);
+                NEXUS_LOG_ERROR("MaterialGraph", compiled.error().GetMessageText());
+                return lastUsable();
+            }
+            bytecode = std::move(*compiled);
+        }
+        auto entry = materialGraphPipelines_.try_emplace(key).first;
+        Shader pixel;
+        auto loaded = pixel.InitializeBytecode(cooked ? cookedBytes : bytecode, ShaderStage::Pixel);
+        auto pipelines = std::make_unique<GraphPipelines>();
+        if (loaded) {
+            loaded = resources_->CreateGraphicsPipeline(pipelines->opaque, graphVertexShader_, pixel, graphPipelineDesc_);
+        }
+        if (loaded) {
+            auto blend = graphPipelineDesc_;
+            blend.depthStencil.depthWriteEnabled = false;
+            blend.alphaBlending = true;
+            loaded = resources_->CreateGraphicsPipeline(pipelines->blend, graphVertexShader_, pixel, blend);
+        }
+        if (loaded) {
+            auto selection = graphPipelineDesc_;
+            selection.doubleSided = true;
+            selection.depthStencilFormat = DepthStencilFormat::None;
+            selection.depthStencil = {};
+            selection.hdrRenderTarget = false;
+            loaded = resources_->CreateGraphicsPipeline(pipelines->selection, graphVertexShader_, pixel, selection);
+        }
+        if (loaded) {
+            auto shadow = graphPipelineDesc_;
+            shadow.depthOnly = true;
+            shadow.hdrRenderTarget = false;
+            loaded = resources_->CreateGraphicsPipeline(pipelines->shadow, graphVertexShader_, std::move(pixel), shadow);
+        }
+        if (!loaded) {
+            NEXUS_LOG_ERROR("MaterialGraph", loaded.error().GetMessageText());
+            return lastUsable();
+        }
+        if (cooked) {
+            NEXUS_LOG_INFO("MaterialGraph", "Cooked material pixel shader installed in graphics pipelines.");
+        }
+        entry->second = std::move(pipelines);
+        lastMaterialGraphPipeline_[program.assetReference] = entry->second.get();
+        return entry->second.get();
+    }
+
+    void PrimitiveRenderer::QueueStartupShaders(const std::filesystem::path& shaderDirectory) {
 		// DXILとReflectionはDeviceを必要としないため、Window・Graphics初期化と並行して準備できる。
 		startupShaders_ = std::async(std::launch::async, [shaderDirectory] {
 			return CompileStartupShaders(shaderDirectory);
@@ -295,10 +437,20 @@ namespace NexusEngine {
 		pipelineDesc.depthStencil.depthWriteEnabled = true;
 		pipelineDesc.depthStencil.compareOperation	= CompareOperation::Less;
 		auto result = context.resources.CreateGraphicsPipeline(
-			pipeline_, std::move(shaders->vertex), std::move(shaders->pixel), pipelineDesc);
+			pipeline_, shaders->vertex, shaders->pixel, pipelineDesc);
 		if(!result) {
 			return std::unexpected(std::move(result.error()));
 		}
+
+        graphVertexShader_ = shaders->vertex;
+        graphPipelineDesc_ = pipelineDesc;
+        pipelineDesc.depthStencil.depthWriteEnabled = false;
+        pipelineDesc.alphaBlending = true;
+        result = context.resources.CreateGraphicsPipeline(transparentPipeline_,
+            std::move(shaders->vertex), std::move(shaders->pixel), pipelineDesc);
+        if (!result) {
+            return result;
+        }
 
 		mark(initializationProfile_.pipelineMs);
 		initializationProfile_.pipelineCreationMs = initializationProfile_.pipelineMs - initializationProfile_.shadersMs;
@@ -382,6 +534,12 @@ namespace NexusEngine {
 		// PipelineとBufferはいずれもDevice依存なので、GraphicsSystemがDeviceより先に呼び出す。
 
 		model_.Shutdown();
+        graphCompileJobs_.clear();
+        graphParameterBuffer_.Shutdown();
+        graphTextures_.clear();
+        lastMaterialGraphPipeline_.clear();
+        materialGraphPipelines_.clear();
+        transparentPipeline_.Shutdown();
 		pipeline_.Shutdown();
 		resources_ = nullptr;
 	}
@@ -510,6 +668,123 @@ namespace NexusEngine {
 		// Extract Geometry from the already available draw snapshot, never walk Scene/ECS
 		// again. Static meshes are shared by all Instances, while transforms remain per-instance.
 		shadowDraws_.clear();
+        shadowGraphConstants_.clear();
+        static const auto graphStart = std::chrono::steady_clock::now();
+        const float graphTime = renderScene_->materialTime.value_or(
+            std::chrono::duration<float>(std::chrono::steady_clock::now() - graphStart).count());
+        std::map<const MaterialGraphProgram*, uint32_t> graphParameterOffsets;
+        std::map<const PrimitiveRenderItem*, std::pair<uint32_t, bool>> instanceGraphOffsets;
+        std::vector<std::array<float, 4>> packedGraphParameters;
+        const auto appendParameters = [&](const MaterialGraphProgram& program) {
+            const auto first = packedGraphParameters.size();
+            packedGraphParameters.insert(packedGraphParameters.end(), program.parameters.begin(), program.parameters.end());
+            for (const auto& binding : program.resourceParameters) {
+                const auto resource = GetGraphResource(program, binding.kind, binding.reference);
+                if (resource) {
+                    packedGraphParameters[first + binding.index][0] = std::bit_cast<float>(*resource);
+                } else {
+                    NEXUS_LOG_ERROR("MaterialGraph", resource.error().GetMessageText());
+                }
+            }
+        };
+        // Scalar/Colorの値はVariantを増やさず、Frame別のBufferから全パスへ渡す。
+        for (const auto& object : renderScene_->primitives) {
+            const auto* program = object.graphProgram.get();
+            if (!program || program->parameters.empty()) continue;
+            const auto saved = object.slotMaterialOverrides.find(static_cast<uint32_t>(object.assetSurface.slot));
+            const auto* authored = saved == object.slotMaterialOverrides.end() ? nullptr : &saved->second;
+            const auto* runtime = object.dynamicMaterial ? &*object.dynamicMaterial : nullptr;
+            if ((authored && !authored->graphValues.empty()) || (runtime && !runtime->graphValues.empty())) {
+                // 値だけを差し替え、同じ Graph PSO を他のインスタンスと共有する。
+                const auto first = packedGraphParameters.size();
+                bool dynamicSwitches = false;
+                appendParameters(*program);
+                for (const auto* layer : {authored, runtime}) {
+                    if (!layer) {
+                        continue;
+                    }
+                    for (const auto& [id, value] : layer->graphValues) {
+                        const auto parameter = std::ranges::find(program->parameterIds, id);
+                        if (parameter == program->parameterIds.end()) {
+                            continue;
+                        }
+                        const auto index = static_cast<size_t>(parameter - program->parameterIds.begin());
+                        if (program->parameterTypes[index] != value.index()) {
+                            continue;
+                        }
+                        auto& row = packedGraphParameters[first + index];
+                        std::visit([&](const auto& typed) {
+                            using Value = std::decay_t<decltype(typed)>;
+                            if constexpr (std::is_same_v<Value, float>) {
+                                row.fill(typed);
+                            } else if constexpr (std::is_same_v<Value, bool>) {
+                                row.fill(typed ? 1.f : 0.f);
+                                dynamicSwitches = true;
+                            } else if constexpr (std::is_same_v<Value, std::string>) {
+                                const auto binding = std::ranges::find(program->resourceParameters, index,
+                                    &MaterialGraphProgram::ResourceParameter::index);
+                                if (binding != program->resourceParameters.end()) {
+                                    const auto resource = GetGraphResource(*program, binding->kind, typed);
+                                    if (resource) {
+                                        row[0] = std::bit_cast<float>(*resource);
+                                    } else {
+                                        NEXUS_LOG_ERROR("MaterialGraph", resource.error().GetMessageText());
+                                    }
+                                }
+                            } else {
+                                std::ranges::copy(typed, row.begin());
+                            }
+                        }, value);
+                    }
+                }
+                instanceGraphOffsets.emplace(&object, std::pair{
+                    static_cast<uint32_t>(first * sizeof(std::array<float, 4>)), dynamicSwitches});
+                continue;
+            }
+            const auto [entry, inserted] = graphParameterOffsets.try_emplace(program,
+                static_cast<uint32_t>(packedGraphParameters.size() * sizeof(std::array<float, 4>)));
+            if (inserted) {
+                appendParameters(*program);
+            }
+        }
+        uint32_t graphParameterIndex = 0;
+        if (!packedGraphParameters.empty()) {
+            const auto bytes = std::as_bytes(std::span(packedGraphParameters));
+            const auto uploaded = graphParameterBuffer_.Write(*resources_, frameIndex,
+                {reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()});
+            if (uploaded) graphParameterIndex = *uploaded;
+            else NEXUS_LOG_ERROR("MaterialGraph", uploaded.error().GetMessageText());
+        }
+        const auto setGraphInputs = [&](PrimitiveDrawData& data, const PrimitiveRenderItem& object, uint32_t slot) {
+            const auto& program = *object.graphProgram;
+            const auto& inputs = program.inputs;
+            unsigned mask = program.outputMask;
+            const auto maskOverrides = [&](const DynamicMaterialValues& values) {
+                if (values.baseColor) mask &= ~1u;
+                if (values.metallic) mask &= ~2u;
+                if (values.roughness) mask &= ~4u;
+                if (values.emissive) mask &= ~8u;
+            };
+            if (object.material.AppliesTo(slot, object.materialBegin)) {
+                mask &= ~15u;
+            }
+            const auto saved = object.slotMaterialOverrides.find(slot - object.materialBegin);
+            if (saved != object.slotMaterialOverrides.end()) {
+                maskOverrides(saved->second);
+            }
+            if (object.dynamicMaterial) {
+                maskOverrides(*object.dynamicMaterial);
+            }
+            data.graphBaseColor = inputs.baseColor;
+            data.graphPbr = {inputs.metallic, inputs.roughness, 0, static_cast<float>(mask)};
+            data.graphEmissive = {inputs.emissive[0], inputs.emissive[1], inputs.emissive[2], graphTime};
+            data.graphTint = object.tint;
+            const auto instance = instanceGraphOffsets.find(&object);
+            const auto offset = instance != instanceGraphOffsets.end() ? instance->second.first :
+                program.parameters.empty() ? 0 : graphParameterOffsets.at(&program);
+            const bool dynamicSwitches = instance != instanceGraphOffsets.end() && instance->second.second;
+            data.graphParameters = {graphParameterIndex, offset, 0, dynamicSwitches ? 1u : 0u};
+        };
 		opticalDraws_.clear();
 		for(size_t objectIndex = 0; objectIndex < objectCount; ++objectIndex) {
             const auto& object = renderScene_->primitives[objectIndex];
@@ -545,8 +820,62 @@ namespace NexusEngine {
                         draw.deformationSource = &modelAsset_->meshes[meshIndex];
                         draw.morphWeights = objectPose->GetMorphWeights(static_cast<uint32_t>(nodeIndex));
                     }
+                    if ((object.assetAlphaBlend || object.assetAlphaCutoff >= 0) &&
+                        object.materialBegin + static_cast<uint32_t>(object.assetSurface.slot) < materialResources_.size()) {
+                        draw.materialSlot = object.materialBegin + static_cast<uint32_t>(object.assetSurface.slot);
+                        const auto& gpu = materialResources_[draw.materialSlot];
+                        draw.alphaTexture = gpu.textureRef.index;
+                        draw.alphaSampler = gpu.samplerRef.index;
+                        draw.alphaBlend = object.assetAlphaBlend;
+                        draw.alphaCutoff = object.assetAlphaCutoff;
+                        float alpha = object.material.AppliesTo(draw.materialSlot, object.materialBegin) ?
+                            object.material.baseColor[3] : object.assetSurface.baseColor[3];
+                        const auto saved = object.slotMaterialOverrides.find(static_cast<uint32_t>(object.assetSurface.slot));
+                        if (saved != object.slotMaterialOverrides.end() && saved->second.baseColor) {
+                            alpha = (*saved->second.baseColor)[3];
+                        }
+                        if (object.dynamicMaterial && object.dynamicMaterial->baseColor) {
+                            alpha = (*object.dynamicMaterial->baseColor)[3];
+                        }
+                        draw.alphaFactor = alpha * object.tint[3];
+                        draw.uvTransform = object.uvTransform;
+                        draw.projection = object.assetProjection[0] > 0 ? object.assetProjection : object.textureProjection;
+                        if (!draw.alphaBlend && draw.alphaCutoff >= 0 && object.graphProgram &&
+                            (object.graphProgram->parameters.empty() || graphParameterIndex != 0)) {
+                            auto& data = shadowGraphConstants_.emplace_back();
+                            setGraphInputs(data, object, draw.materialSlot);
+                            if (auto* graph = FindMaterialGraphPipeline(*object.graphProgram, data.graphParameters[3] != 0)) {
+                                data.graphPbr[2] = 1;
+                                data.tint[3] = draw.alphaFactor;
+                                data.cameraPosition = drawData_.cameraPosition;
+                                data.uvTransform = draw.uvTransform;
+                                data.textureProjection = draw.projection;
+                                data.textureIndex = draw.alphaTexture;
+                                data.samplerIndex = draw.alphaSampler;
+                                data.normalTextureIndex = gpu.normalRef.index;
+                                data.normalSamplerIndex = gpu.normalSamplerRef.index;
+                                data.metallicRoughnessTextureIndex = gpu.metallicRoughnessRef.index;
+                                data.metallicRoughnessSamplerIndex = gpu.metallicRoughnessSamplerRef.index;
+                                data.extraMaps = {gpu.emissiveRef.index, gpu.emissiveSamplerRef.index,
+                                    gpu.occlusionRef.index, gpu.occlusionSamplerRef.index};
+                                data.padding = draw.alphaCutoff;
+                                draw.graphPipeline = &graph->shadow;
+                                draw.graphConstants = &data;
+                            } else {
+                                shadowGraphConstants_.pop_back();
+                            }
+                        }
+                    }
                     shadowDraws_.push_back(draw);
-                    opticalDraws_.push_back({draw, object.tint, object.material, object.materialBegin, object.uvTransform});
+                    opticalDraws_.push_back({draw, object.tint, object.material, object.materialBegin,
+                                             object.uvTransform, object.assetSurface, object.assetProjection, object.textureProjection, &object.slotMaterialOverrides, object.dynamicMaterial});
+                    opticalDraws_.back().assetUnlit = object.assetUnlit;
+                    if (object.graphProgram && (object.graphProgram->parameters.empty() || graphParameterIndex)) {
+                        PrimitiveDrawData inputs;
+                        setGraphInputs(inputs, object, object.materialBegin + static_cast<uint32_t>(object.assetSurface.slot));
+                        opticalDraws_.back().graph = {object.graphProgram.get(), inputs.graphBaseColor, inputs.graphPbr,
+                            inputs.graphEmissive, drawData_.cameraPosition, inputs.graphParameters};
+                    }
 				}
 			}
 		}
@@ -571,8 +900,17 @@ namespace NexusEngine {
 		drawData_.lightColor			  = {light.color[0], light.color[1], light.color[2], 0};
         // Entity / Node / Mesh / Submeshの各Drawに独立したCBを割り当てる。
         size_t drawIndex = 0;
+        struct TransparentDraw {
+            const MeshResource* mesh;
+            ConstantBuffer* buffer;
+            SubmeshRange submesh;
+            float depth;
+            GraphicsPipeline* pipeline;
+        };
+        std::vector<TransparentDraw> transparentDraws;
 		// Rendererは描画意図だけを記述し、Native Command List操作はGraphicsContextへ委譲する。
 		context.SetGraphicsPipeline(pipeline_);
+		GraphicsPipeline* activePipeline = &pipeline_;
 		bool meshPipelineBound = false; //< Mesh -> Traditional の切替時だけ PSO を復元する
         selectionDraws_.clear();
 		context.SetPrimitiveTopology(PrimitiveTopology::TriangleList);
@@ -620,25 +958,47 @@ namespace NexusEngine {
 						const MaterialGpuResource& gpuMaterial = materialResources_[submesh.materialSlot];
 						const ModelMaterial&	   material	   = model_.GetMaterials()[submesh.materialSlot];
 						drawData_.textureIndex				   = gpuMaterial.textureRef.index;
-                        drawData_.padding = 0;
+                        const bool assetSlot = object.assetSurface.AppliesTo(submesh.materialSlot, object.materialBegin);
+                        const bool blended = assetSlot && object.assetAlphaBlend;
+                        drawData_.padding = assetSlot ? object.assetAlphaCutoff : -1;
+                        drawData_.opticalPadding = {assetSlot && object.assetUnlit ? 1U : 0U, blended ? 1U : 0U};
 						drawData_.samplerIndex				   = gpuMaterial.samplerRef.index;
 						drawData_.normalTextureIndex = gpuMaterial.normalRef.index;
 						drawData_.normalSamplerIndex = gpuMaterial.normalSamplerRef.index;
 						drawData_.metallicRoughnessTextureIndex = gpuMaterial.metallicRoughnessRef.index;
 						drawData_.metallicRoughnessSamplerIndex = gpuMaterial.metallicRoughnessSamplerRef.index;
 						drawData_.uvTransform = object.uvTransform;
+                        drawData_.textureProjection = assetSlot && object.assetProjection[0] > 0 ?
+                            object.assetProjection : object.textureProjection;
                         drawData_.pbrParameters = {material.metallicFactor, material.roughnessFactor, material.normalScale, 0};
 						drawData_.emissiveOcclusion = {material.emissiveFactor[0], material.emissiveFactor[1], material.emissiveFactor[2], material.occlusionStrength};
 						drawData_.extraMaps = {gpuMaterial.emissiveRef.index, gpuMaterial.emissiveSamplerRef.index, gpuMaterial.occlusionRef.index, gpuMaterial.occlusionSamplerRef.index};
 						drawData_.tint						   = material.baseColorFactor;
                         // 値だけを既存Frame CBへ渡す。Slider操作でモデル再UploadやDescriptor再生成を行わない。
+                        if (object.assetSurface.AppliesTo(submesh.materialSlot, object.materialBegin)) {
+                            object.assetSurface.Apply(drawData_.tint, drawData_.pbrParameters, drawData_.emissiveOcclusion);
+                        }
                         if(object.material.AppliesTo(submesh.materialSlot, object.materialBegin))
                             object.material.Apply(drawData_.tint, drawData_.pbrParameters, drawData_.emissiveOcclusion);
+                        const auto slotOverride = object.slotMaterialOverrides.find(submesh.materialSlot - object.materialBegin);
+                        if (slotOverride != object.slotMaterialOverrides.end()) {
+                            slotOverride->second.Apply(drawData_.tint, drawData_.pbrParameters, drawData_.emissiveOcclusion);
+                        }
+                        if (object.dynamicMaterial && submesh.materialSlot == object.materialBegin + static_cast<uint32_t>(object.assetSurface.slot)) {
+                            object.dynamicMaterial->Apply(drawData_.tint, drawData_.pbrParameters, drawData_.emissiveOcclusion);
+                        }
+                        drawData_.pbrParameters[3] = static_cast<float>(material.textureChannels);
 						if(renderScene_ != nullptr) {
 							for(size_t channel = 0; channel < 4; ++channel) drawData_.tint[channel] *= renderScene_->primitives[objectIndex].tint[channel];
 						}
 
-						const auto		drawDataBytes = std::as_bytes(std::span(&drawData_, 1));
+                        GraphPipelines* graph = nullptr;
+                        if (assetSlot && object.graphProgram && (object.graphProgram->parameters.empty() || graphParameterIndex != 0)) {
+                            setGraphInputs(drawData_, object, submesh.materialSlot);
+                            graph = FindMaterialGraphPipeline(*object.graphProgram, drawData_.graphParameters[3] != 0);
+                        }
+
+                        const auto        drawDataBytes = std::as_bytes(std::span(&drawData_, 1));
 						if(drawIndex == drawBuffers_.size()) {
                             auto buffer = std::make_unique<ConstantBuffer>();
                             auto created = resources_->CreateConstantBuffer(*buffer, sizeof(PrimitiveDrawData));
@@ -652,19 +1012,52 @@ namespace NexusEngine {
 							NEXUS_LOG_ERROR("Graphics", writeResult.error().GetMessageText());
 							continue;
 						}
-                        if(object.selected) selectionDraws_.push_back({mesh, &drawBuffer, submesh});
+                        if (object.selected && graph && drawData_.padding >= 0) {
+                            // 同じGraph PSとUVで選択マスクのAlpha Clipを評価する。
+                            if (drawIndex == drawBuffers_.size()) {
+                                auto buffer = std::make_unique<ConstantBuffer>();
+                                auto created = resources_->CreateConstantBuffer(*buffer, sizeof(PrimitiveDrawData));
+                                if (!created) { NEXUS_LOG_ERROR("Graphics", created.error().GetMessageText()); return; }
+                                drawBuffers_.push_back(std::move(buffer));
+                            }
+                            auto& maskBuffer = *drawBuffers_[drawIndex++];
+                            auto maskData = drawData_;
+                            maskData.graphPbr[2] = 1;
+                            const auto bytes = std::as_bytes(std::span(&maskData, 1));
+                            const auto written = maskBuffer.Write(frameIndex,
+                                {reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()});
+                            if (written) {
+                                selectionDraws_.push_back({mesh, &maskBuffer, submesh, &graph->selection});
+                            } else {
+                                NEXUS_LOG_ERROR("Graphics", written.error().GetMessageText());
+                            }
+                        } else if (object.selected) {
+                            selectionDraws_.push_back({mesh, &drawBuffer, submesh});
+                        }
+                        if (blended) {
+                            // 深度書込みは不透明パスで完了させ、透明DrawはView空間の奥から合成する。
+                            const auto view = Multiply(world, renderScene_->camera->viewMatrix);
+                            transparentDraws.push_back({mesh, &drawBuffer, submesh, view.At(3, 2),
+                                graph ? &graph->blend : &transparentPipeline_});
+                            continue;
+                        }
 						////////////////////////////////////////////////////////////////////////////////
 						// 上位 Renderer は DispatchMesh API を知らず、描画意図だけを Context へ渡す。
 						// 同じ独立 Frame CB を Material/Camera 入力に使用し、追加の毎Frame Resource を作らない。
 						////////////////////////////////////////////////////////////////////////////////
-                        if(!hasSkin && drawData_.deformation.targetCount == 0 && meshIndex < meshletResources_.size() && meshletResources_[meshIndex] &&
+                        if(!graph && !hasSkin && drawData_.deformation.targetCount == 0 && meshIndex < meshletResources_.size() && meshletResources_[meshIndex] &&
 						   context.DispatchMeshlets(meshPipeline_, *meshletResources_[meshIndex], *mesh, drawBuffer,
 						       MeshCullingView{drawData_.worldViewProjection}, static_cast<uint32_t>(submeshIndex), meshletSettings_)) {
 							meshPipelineBound = true;
 						} else {
 						// Mesh draw の後は従来 Root Signature / PSO を復元してから Table を設定する。
-						if(meshPipelineBound) { context.SetGraphicsPipeline(pipeline_); meshPipelineBound = false; }
-						auto descriptorResult = context.SetGraphicsConstantBufferTable(pipeline_, drawBuffer);
+						auto* selectedPipeline = graph ? &graph->opaque : &pipeline_;
+                        if (meshPipelineBound || activePipeline != selectedPipeline) {
+                            context.SetGraphicsPipeline(*selectedPipeline);
+                            activePipeline = selectedPipeline;
+                            meshPipelineBound = false;
+                        }
+                        auto descriptorResult = context.SetGraphicsConstantBufferTable(*selectedPipeline, drawBuffer);
 						if(!descriptorResult) {
 							NEXUS_LOG_ERROR("Graphics", descriptorResult.error().GetMessageText());
 							continue;
@@ -681,6 +1074,21 @@ namespace NexusEngine {
             auto grid = grid_.Render(context, projection,
                 {cameraWorld->At(3, 0), cameraWorld->At(3, 1), cameraWorld->At(3, 2)}, renderScene_->grid);
             if(!grid) NEXUS_LOG_ERROR("Grid", grid.error().GetMessageText());
+        }
+        if (!transparentDraws.empty()) {
+            std::ranges::stable_sort(transparentDraws, std::greater{}, &TransparentDraw::depth);
+            context.SetGraphicsPipeline(transparentPipeline_);
+            context.SetPrimitiveTopology(PrimitiveTopology::TriangleList);
+            for (const auto& draw : transparentDraws) {
+                context.SetMesh(*draw.mesh);
+                context.SetGraphicsPipeline(*draw.pipeline);
+                const auto bound = context.SetGraphicsConstantBufferTable(*draw.pipeline, *draw.buffer);
+                if (!bound) {
+                    NEXUS_LOG_ERROR("Graphics", bound.error().GetMessageText());
+                    continue;
+                }
+                context.DrawIndexed(draw.submesh.indexCount, 1, draw.submesh.firstIndex, draw.submesh.vertexOffset, 0);
+            }
         }
         auto outlined = selectionOutline_.Render(context, selectionDraws_);
         if(!outlined) NEXUS_LOG_ERROR("Selection", outlined.error().GetMessageText());

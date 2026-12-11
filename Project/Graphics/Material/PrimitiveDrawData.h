@@ -24,7 +24,7 @@ namespace NexusEngine {
 		uint32_t textureIndex = 0; //< ResourceDescriptorHeap上のTexture index
 		uint32_t samplerIndex = 0; //< SamplerDescriptorHeap上のSampler index
 		uint32_t skinningEnabled = 0; //< Joint Paletteを適用するDrawでは1
-        float padding = 0.0f; //< HLSL 16byte境界
+        float padding = -1.0f; //< Alpha Clip閾値。負値は無効
 		std::array<float, 4> tint = { 1.0f, 1.0f, 1.0f, 1.0f }; //< Vertex colorとTextureへ乗算するRGBA
         DeformationData deformation;
 		uint32_t shadowMaskIndex = 0; //< 共通Visibility Mask、0は全可視
@@ -50,7 +50,10 @@ namespace NexusEngine {
 		BakedLightingDrawData bakedLighting;
 		DDGIDrawData ddgi;
         std::array<float, 4> uvTransform {1, 1, 0, 0}; //< Raster/DXR共通のUV変換
-	};
+        std::array<float, 4> textureProjection {}; //< x: ワールド単位のタイル寸法 (0 = Mesh UV)、y: ブレンド強度
+        std::array<float, 4> graphBaseColor{}, graphPbr{}, graphEmissive{}, graphTint{};
+        std::array<uint32_t, 4> graphParameters {}; //< Raw Buffer SRV indexとインスタンス先頭byte
+    };
 
-    static_assert(sizeof(PrimitiveDrawData) == 752);
+    static_assert(sizeof(PrimitiveDrawData) == 848);
 } // namespace NexusEngine

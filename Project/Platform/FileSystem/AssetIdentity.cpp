@@ -310,6 +310,35 @@ Result<void> RenameAssetWithIdentity(const std::filesystem::path& root, const st
     }
     return {};
 }
+Result<std::filesystem::path> ResolveRuntimeAssetReference(const std::filesystem::path& projectRoot,
+    const std::filesystem::path& engineContent, const std::string& reference) {
+    // 明示的な名前空間は指定されたルート内で完結させる。インストール先は保存しない。
+    if (reference.starts_with("engine://")) {
+        return ResolveAssetReference(engineContent, reference.substr(9));
+    }
+    if (reference.starts_with("project://")) {
+        return ResolveAssetReference(projectRoot, reference.substr(10));
+    }
+    if (reference.starts_with("editor://")) {
+        return std::unexpected(IdentityError("Editor Content is unavailable to Runtime"));
+    }
+
+    auto project = ResolveAssetReference(projectRoot, reference);
+    std::error_code error;
+    if (project && std::filesystem::is_regular_file(*project, error)) {
+        return project;
+    }
+    // 旧プロジェクトの開発用テクスチャ参照だけは移行先を解決する。
+    if (!engineContent.empty() && (PathKey(reference).starts_with("textures/develop/") ||
+        IsAssetIdentity(reference))) {
+        auto fallback = ResolveAssetReference(engineContent, reference);
+        if (fallback && PathKey(Utf8(fallback->lexically_relative(std::filesystem::weakly_canonical(engineContent, error)))).starts_with("textures/develop/") &&
+            !error && std::filesystem::is_regular_file(*fallback, error)) {
+            return fallback;
+        }
+    }
+    return project;
+}
 bool SameAssetReference(const std::filesystem::path& root, const std::string& first, const std::string& second) {
     if(first.empty() || second.empty()) {
         return false;

@@ -1,6 +1,7 @@
 #include "Editor/Gui/Panels/InputConfigurationPanel.h"
 #include "EditorWorkspace.h"
 #include "Editor/Services/ContentBrowserServices.h"
+#include "Editor/Gui/ContentBrowser/ContentAssetInspector.h"
 #include "Editor/Services/Terminal/GitService.h"
 #include "Editor/ImGui/ImGuiStyle.h"
 #include "Editor/Gui/EditorChrome.h"
@@ -18,6 +19,7 @@
 #include "Editor/Gui/Panels/AnimationRigPanel.h"
 #include "Editor/Services/AnimationCurvePreview.h"
 #include "Runtime/Scene/Components/SkeletalAnimationComponent.h"
+#include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
 #include "Platform/FileSystem/AtomicFile.h"
 #include "Runtime/Reflection/ReflectedInspector.h"
 #include "Platform/Development/LiveCodingAgent.h"
@@ -312,6 +314,9 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
         return std::make_unique<EditorIconGuidePanel>(iconGuide);
     }, false);
     InitializeContentServices(root, engineRoot, project);
+    panels_.RegisterFactory("MaterialEditor", "panel.materialEditor", [] {
+        return std::make_unique<UI::MaterialEditorPanel>();
+    }, false);
     for (int index = 1; index <= 4; ++index) {
         const auto browserId = index == 1 ? std::string("ContentBrowser") : "ContentBrowser" + std::to_string(index);
         const auto title = index == 1 ? std::string("panel.content") : "panel.content" + std::to_string(index);
@@ -327,6 +332,9 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
                         } else if (path.extension() == ".nxprefab" && ResolveFileWithinRoot(assets_->Root(),
                                    AssetCatalog::Utf8(path.lexically_relative(assets_->Root())))) {
                             pendingPrefab_ = path;
+                        } else if (path.extension() == ".nxmat" || path.extension() == ".nxmatinstance") {
+                            contentBrowser_->materialEditorFile = path;
+                            panels_.Open("MaterialEditor");
                         } else if (path.extension() == ".nxanim" || path.extension() == ".nxcontroller" ||
                                    path.extension() == ".nxtimeline") {
                             animationStudio_.pendingOpen = path;
@@ -515,7 +523,78 @@ void EditorWorkspace::RequestPlayStop() {
     if(confirmPlayStop_) {
         return;
     }
+    if (runtimeEpoch_ != session_.PlayEpoch()) {
+        runtimeProperties_.ClearRuntimeChanges();
+        runtimeEpoch_ = session_.PlayEpoch();
+    }
     runtimeProperties_.Commit();
+    if (auto* play = session_.GetPlayLevel(); play && session_.GetLevel()) {
+        auto& changes = runtimeProperties_.RuntimeChanges();
+        play->GetScene()->ForEach<PrimitiveRenderComponent, PersistentIdComponent>(
+            [&](Entity entity, const PrimitiveRenderComponent& renderer, const PersistentIdComponent& id) {
+                const auto* values = renderer.GetDynamicMaterial();
+                const auto original = session_.GetLevel()->FindEntity(id.value);
+                const auto* authored = original.GetComponent<PrimitiveRenderComponent>();
+                if ((!values && renderer.dynamicSlots.empty()) || !authored || renderer.materialAsset != authored->materialAsset ||
+                    renderer.meshAsset != authored->meshAsset || renderer.shape != authored->shape ||
+                    renderer.materialSlotName != authored->materialSlotName) {
+                    return;
+                }
+                const auto queue = [&](const char* property, const auto& value) {
+                    if (!value) {
+                        return;
+                    }
+                    const PropertyHandle handle{id.value, "PrimitiveRender", property};
+                    const auto baseline = properties_.Read(handle);
+                    if (!baseline || *baseline == PropertyValue(*value) ||
+                        std::ranges::find(changes, handle, &PropertyEditService::RuntimeChange::handle) != changes.end()) {
+                        return;
+                    }
+                    const auto* name = entity.GetComponent<NameComponent>();
+                    changes.push_back({handle, baseline, *baseline, PropertyValue(*value),
+                        name ? name->name : std::string{}, types_.Generation(), false, true});
+                };
+                // 名前付きSlotや継承材質は、元の材質値を展開せずに差分を一括で保持する。
+                auto slots = authored->materialSlotOverrides;
+                bool keepSlots = false;
+                const auto keepSlot = [&](const std::string& slotName, const DynamicMaterialValues& valuesToKeep) {
+                    if (valuesToKeep == DynamicMaterialValues{}) {
+                        return;
+                    }
+                    auto found = std::ranges::find_if(slots, [&](const auto& slot) {
+                        return slot.first == slotName;
+                    });
+                    if (found == slots.end()) {
+                        slots.emplace_back(slotName, DynamicMaterialValues{});
+                        found = std::prev(slots.end());
+                    }
+                    MergeMaterialValues(found->second, valuesToKeep);
+                    keepSlots = true;
+                };
+                for (const auto& slot : renderer.dynamicSlots) {
+                    if (const auto* slotValues = renderer.GetDynamicMaterial(slot.token)) {
+                        keepSlot(slot.target, *slotValues);
+                    }
+                }
+                const bool keepBinding = values && (!values->graphValues.empty() || !renderer.materialSlotName.empty() || !authored->material.enabled ||
+                    !renderer.material.enabled || authored->material.slot != 0 || renderer.material.slot != 0);
+                if (keepBinding) {
+                    keepSlot(renderer.materialSlotName, *values);
+                }
+                if (keepSlots) {
+                    queue("materialSlotOverrides", std::optional{SerializeMaterialSlots(slots)});
+                }
+                if (!values || keepBinding) {
+                    return;
+                }
+                queue("materialBaseColor", values->baseColor);
+                queue("materialMetallic", values->metallic);
+                queue("materialRoughness", values->roughness);
+                queue("materialNormalScale", values->normalScale);
+                queue("materialEmissive", values->emissive);
+                queue("materialOcclusion", values->occlusionStrength);
+            });
+    }
     if(runtimeProperties_.RuntimeChanges().empty()) {
         FinishPlayStop();
         return;
@@ -786,6 +865,9 @@ void EditorWorkspace::Draw(const InputFrame* editorInput) {
     viewport_.SetCameraPreviewVisible(false);
     animationStudio_.focused = false;
     animationStudio_.previewImageVisible = false;
+    if (contentBrowser_) {
+        contentBrowser_->materialPreviewRequest.clear();
+    }
     curveDocument_.focused = false;
     renderGraph_.capturesKeyboard = false;
     if (contentBrowser_) {

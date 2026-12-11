@@ -227,6 +227,7 @@ int main(int argc, char** argv) {
         {
             GameRuntime runtime; Require(runtime.SetCSharpRuntime(settings), "Cannot configure Component probe."); Start(runtime, "Fixture.ComponentProbe");
             auto entity = Find(*runtime.GetLevel(), "Scripted");
+            Require(Count(*logs, "Material.Managed") == 1, "Managed material setter/getter round-trip failed.");
             Require(Count(*logs, "Component.Copy") == 1 && runtime.Update(.5f).has_value() && entity.GetComponent<TransformComponent>()->translation.x == .5f, "Transform retrieval did not return a detached value copy.");
             Require(entity.RemoveComponent<TransformComponent>() && runtime.Update(.5f).has_value(), "Missing Component was not handled safely.");
             Require(entity.IsAlive() && Count(*logs, "Component.Missing") == 1, "Component retrieval confused a missing Component with a new World.");

@@ -1,4 +1,6 @@
 #include "AnimationPropertyEvaluator.h"
+#include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
+#include "Platform/FileSystem/AssetIdentity.h"
 #include "Runtime/Scene/Components/HierarchyComponent.h"
 #include <algorithm>
 #include <cmath>
@@ -80,8 +82,29 @@ void AnimationPropertyEvaluator::Initialize(const ReflectionRegistration& reflec
         typesReady_ = true;
     }
 }
+void AnimationPropertyEvaluator::SetMaterialContentRoots(std::filesystem::path project, std::filesystem::path engine) {
+    if (materialProject_ != project || materialEngine_ != engine) {
+        materialProject_ = std::move(project);
+        materialEngine_ = std::move(engine);
+        InvalidateMaterials();
+    }
+}
+void AnimationPropertyEvaluator::InvalidateMaterials() {
+    materials_.clear();
+}
+void AnimationPropertyEvaluator::ClearMaterialValues() {
+    for (auto entity : animatedMaterials_) {
+        if (entity.IsAlive()) {
+            if (auto* renderer = entity.GetComponent<PrimitiveRenderComponent>()) {
+                renderer->animatedMaterialSlots.clear();
+            }
+        }
+    }
+    animatedMaterials_.clear();
+}
 void AnimationPropertyEvaluator::Restore() {
     diagnostics_.clear();
+    ClearMaterialValues();
     // 毎回未アニメーション値へ戻してから評価し、区間外や欠けたtrackで前の姿勢を残さない。
     for(const auto& saved : saved_) {
         if(saved.entity.IsAlive()) {
@@ -100,7 +123,17 @@ Result<void> AnimationPropertyEvaluator::Apply(Entity entity, const std::vector<
         std::vector<float> sum;
         float weight = 0;
     };
+    struct MaterialContribution {
+        Entity target;
+        std::string slot, id;
+        DynamicGraphValue base;
+        std::vector<float> sum;
+        float weight = 0;
+        float stepWeight = 0;
+        DynamicGraphValue stepValue;
+    };
     std::vector<Contribution> contributions;
+    std::vector<MaterialContribution> materialContributions;
     for(const auto& sample : samples) {
         if(sample.asset.empty() || sample.weight <= 0) {
             continue;
@@ -115,6 +148,87 @@ Result<void> AnimationPropertyEvaluator::Apply(Entity entity, const std::vector<
                 continue;
             }
             auto target = Target(entity, track.target);
+            if (track.materialSlot) {
+                auto* renderer = target.IsAlive() ? target.GetComponent<PrimitiveRenderComponent>() : nullptr;
+                if (!renderer || renderer->materialAsset.empty() || renderer->materialSlotName != *track.materialSlot) {
+                    Warn(sample.asset + ": unresolved Material slot " + *track.materialSlot);
+                    continue;
+                }
+                auto cached = materials_.find(renderer->materialAsset);
+                if (cached == materials_.end()) {
+                    const auto resolved = LoadMaterialAsset(materialProject_, materialEngine_, renderer->materialAsset);
+                    if (!resolved) {
+                        Warn(sample.asset + ": " + resolved.error().GetMessageText());
+                        continue;
+                    }
+                    cached = materials_.emplace(renderer->materialAsset, std::move(resolved->publicValues)).first;
+                }
+                const auto& definitions = cached->second;
+                const auto definition = std::ranges::find(definitions, track.property, &PublicMaterialValue::id);
+                if (definition == definitions.end() || definition->type != track.materialType) {
+                    Warn(sample.asset + ": Material parameter is missing or changed type: " + track.property);
+                    continue;
+                }
+                const auto numeric = SampleAnimationTrack(track, time);
+                const bool texture = track.materialType == "Texture2D";
+                const bool discrete = texture || track.materialType == "Boolean";
+                const auto* key = discrete ? SampleSteppedAnimationKey(track, time) : nullptr;
+                DynamicGraphValue stepValue{};
+                if (texture && key && key->texture) {
+                    const auto& reference = *key->texture;
+                    if (!reference.empty() && !ResolveRuntimeAssetReference(materialProject_, materialEngine_, reference)) {
+                        Warn(sample.asset + ": Material animation texture is missing: " + reference);
+                        continue;
+                    }
+                    stepValue = reference;
+                } else if (!texture && discrete && key && key->value.size() == 1) {
+                    stepValue = key->value[0] != 0;
+                } else {
+                    const size_t expected = std::visit([](const auto& value) -> size_t {
+                        using T = std::decay_t<decltype(value)>;
+                        if constexpr (std::is_same_v<T, float>) {
+                            return 1;
+                        } else if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::string>) {
+                            return 0;
+                        } else {
+                            return value.size();
+                        }
+                    }, definition->value);
+                    if (discrete || numeric.empty() || numeric.size() != expected) {
+                        Warn(sample.asset + ": Material animation key dimensions do not match " + track.property);
+                        continue;
+                    }
+                }
+                auto found = std::ranges::find_if(materialContributions, [&](const auto& entry) {
+                    return entry.target == target && entry.slot == *track.materialSlot && entry.id == track.property;
+                });
+                if (found == materialContributions.end()) {
+                    auto base = definition->value;
+                    const auto saved = std::ranges::find(renderer->materialSlotOverrides, *track.materialSlot,
+                        &MaterialSlotValues::value_type::first);
+                    if (saved != renderer->materialSlotOverrides.end()) {
+                        for (const auto& [id, value] : saved->second.graphValues) {
+                            if (id == track.property && value.index() == base.index()) {
+                                base = value;
+                            }
+                        }
+                    }
+                    materialContributions.push_back({target, *track.materialSlot, track.property, std::move(base),
+                        std::vector<float>(numeric.size()), 0, 0, {}});
+                    found = materialContributions.end() - 1;
+                }
+                found->weight += sample.weight;
+                // 離散型は最も重いクリップの値を採用し、同じ重みでは評価順の後勝ちにする。
+                if (discrete && sample.weight >= found->stepWeight) {
+                    found->stepWeight = sample.weight;
+                    found->stepValue = std::move(stepValue);
+                } else if (!discrete) {
+                    for (size_t i = 0; i < numeric.size(); ++i) {
+                        found->sum[i] += numeric[i] * sample.weight;
+                    }
+                }
+                continue;
+            }
             const auto* property = Property(types_, track.component, track.property);
             if(!target.IsAlive() || !property || (strict && !property->animatable)) {
                 Warn(sample.asset + ": unresolved or disabled binding " + track.component + "." + track.property);
@@ -149,6 +263,43 @@ Result<void> AnimationPropertyEvaluator::Apply(Entity entity, const std::vector<
                 found->sum[index] += value[index] * sample.weight;
             }
             found->weight += sample.weight;
+        }
+    }
+    for (auto& item : materialContributions) {
+        const float remaining = (std::max)(0.f, 1.f - item.weight);
+        if (item.stepWeight > 0 && item.stepWeight < remaining) {
+            continue;
+        }
+        const auto value = std::visit([&](auto base) -> DynamicGraphValue {
+            using T = decltype(base);
+            const float divisor = (std::max)(1.f, item.weight);
+            if constexpr (std::is_same_v<T, std::string> || std::is_same_v<T, bool>) {
+                return item.stepValue;
+            } else if constexpr (std::is_same_v<T, float>) {
+                return (item.sum[0] + base * remaining) / divisor;
+            } else {
+                for (size_t i = 0; i < base.size(); ++i) {
+                    base[i] = (item.sum[i] + base[i] * remaining) / divisor;
+                }
+                return base;
+            }
+        }, item.base);
+        auto& slots = item.target.GetComponent<PrimitiveRenderComponent>()->animatedMaterialSlots;
+        auto slot = std::ranges::find(slots, item.slot, &MaterialSlotValues::value_type::first);
+        if (slot == slots.end()) {
+            slots.emplace_back(item.slot, DynamicMaterialValues{});
+            slot = slots.end() - 1;
+        }
+        const auto entry = std::ranges::find_if(slot->second.graphValues, [&](const auto& pair) {
+            return pair.first == item.id;
+        });
+        if (entry == slot->second.graphValues.end()) {
+            slot->second.graphValues.emplace_back(item.id, value);
+        } else {
+            entry->second = value;
+        }
+        if (std::ranges::find(animatedMaterials_, item.target) == animatedMaterials_.end()) {
+            animatedMaterials_.push_back(item.target);
         }
     }
     for(auto& item : contributions) {
@@ -206,6 +357,8 @@ Result<void> AnimationPropertyEvaluator::ApplyValue(Entity entity, const std::st
     }, true);
 }
 void AnimationPropertyEvaluator::Reset() {
+    // World切替時は旧Sceneの寿命を保証できないため、旧Entityを参照しない。
+    animatedMaterials_.clear();
     saved_.clear();
     diagnostics_.clear();
     types_ = {};

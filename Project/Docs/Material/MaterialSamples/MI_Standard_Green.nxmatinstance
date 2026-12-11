@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "parent": "MaterialSamples/M_Standard.nxmat",
+  "parameters": {
+    "baseColor": [
+      0.09,
+      0.6,
+      0.24,
+      1
+    ]
+  }
+}

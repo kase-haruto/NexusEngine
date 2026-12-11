@@ -33,6 +33,9 @@
 #include "Tools/Project/ProjectRegistry.h"
 #include "Tools/Project/ProjectBuild.h"
 #include "Tools/Project/SourceCodeEditor.h"
+#include "Graphics/Shader/ShaderCompiler.h"
+#include "Platform/FileSystem/AtomicFile.h"
+#include <fstream>
 #endif
 #include "Graphics/Renderer/PrimitiveRenderer.h"
 #include "Graphics/PostProcess/PostProcessGraphAsset.h"
@@ -57,6 +60,80 @@ int wmain(int argc, wchar_t** argv) {
         std::cerr << message << '\n';
         return 1;
     };
+#ifndef NEXUS_GAME_HOST
+    // PackagingではWindowやGame Moduleを起動せず、編集画面と同じGraph生成器とDXCを利用する。
+    if (argc > 1 && std::wstring_view(argv[1]) == L"--cook-material-graph") {
+        if (argc != 4 && argc != 5 && argc != 8) {
+            return failStartup("Usage: --cook-material-graph <material> <output.dxil> [shader-directory [project-assets engine-content reference]]");
+        }
+        const std::filesystem::path input = argv[2], output = argv[3];
+        std::error_code error;
+        const auto size = std::filesystem::file_size(input, error);
+        if (error || size > 65536 || (input.extension() != L".nxmat" && (argc != 8 || input.extension() != L".nxmatinstance")) || output.extension() != L".dxil") {
+            return failStartup("Invalid material graph input or output.");
+        }
+        std::ifstream stream(NexusEngine::NativeFilePath(input), std::ios::binary);
+        std::string contents(static_cast<size_t>(size), '\0');
+        if (!stream.read(contents.data(), static_cast<std::streamsize>(size))) {
+            return failStartup("Could not read the material graph.");
+        }
+        const bool pixel = argc >= 5;
+        NexusEngine::Result<std::string> source;
+        std::string dynamicSource;
+        if (argc == 8) {
+            const auto reference = std::filesystem::path(argv[7]).u8string();
+            const auto material = NexusEngine::LoadMaterialAsset(argv[5], argv[6],
+                std::string(reference.begin(), reference.end()));
+            if (!material) {
+                return failStartup(material.error().GetMessageText());
+            }
+            if (!material->graphProgram) {
+                return 3; // 通常材質には共通PSが使われる。
+            }
+            source = material->graphProgram->pixelSource;
+            dynamicSource = material->graphProgram->dynamicSwitchSource;
+        } else {
+            source = pixel ? NexusEngine::GenerateMaterialGraphPixelHlsl(contents) :
+                NexusEngine::GenerateMaterialGraphHlsl(contents);
+        }
+        if (!source) {
+            return failStartup(source.error().GetMessageText());
+        }
+        NexusEngine::ShaderCompileDesc shader{
+            .sourcePath = L"MaterialGraph.hlsl", .targetProfile = L"lib_6_6", .sourceText = std::move(*source)};
+        if (pixel) {
+            const auto directory = std::filesystem::path(argv[4]) / L"Primitive";
+            shader.sourcePath = directory / L"MaterialGraph.PS.hlsl";
+            shader.entryPoint = L"main";
+            shader.targetProfile = L"ps_6_6";
+            shader.includeDirectories = {directory};
+        }
+        const auto compiled = NexusEngine::ShaderCompiler{}.Compile(shader);
+        if (!compiled) {
+            return failStartup(compiled.error().GetMessageText());
+        }
+        const std::string bytes(reinterpret_cast<const char*>(compiled->data()), compiled->size());
+        const auto written = NexusEngine::WriteFileAtomically(output, bytes);
+        if (!written) {
+            return failStartup(written.error().GetMessageText());
+        }
+        if (!dynamicSource.empty()) {
+            shader.sourceText = std::move(dynamicSource);
+            const auto dynamic = NexusEngine::ShaderCompiler{}.Compile(shader);
+            if (!dynamic) {
+                return failStartup(dynamic.error().GetMessageText());
+            }
+            auto dynamicOutput = output;
+            dynamicOutput += L".dynamic";
+            const std::string dynamicBytes(reinterpret_cast<const char*>(dynamic->data()), dynamic->size());
+            const auto saved = NexusEngine::WriteFileAtomically(dynamicOutput, dynamicBytes);
+            if (!saved) {
+                return failStartup(saved.error().GetMessageText());
+            }
+        }
+        return 0;
+    }
+#endif
 #ifdef NEXUS_GAME_HOST
     bool gameMode = true;
 #else

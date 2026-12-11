@@ -380,7 +380,7 @@ namespace NexusEngine {
 			model.materials_.reserve(assetData.materials.size());
 			for(const ModelMaterialAssetData& material : assetData.materials) {
 				model.materials_.push_back({ material.name, material.baseColorFactor, material.sampler, material.optics,
-					material.metallicFactor, material.roughnessFactor, material.normalScale, material.emissiveFactor, material.occlusionStrength });
+					material.metallicFactor, material.roughnessFactor, material.normalScale, material.emissiveFactor, material.occlusionStrength, material.textureChannels });
 			}
 		}
 		return {};

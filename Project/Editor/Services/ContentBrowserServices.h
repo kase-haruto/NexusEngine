@@ -3,10 +3,12 @@
 #include "ContentIndex.h"
 #include "ContentDependencyGraph.h"
 #include "AssetDocumentRegistry.h"
+#include "Graphics/Material/MaterialAsset.h"
 #include <map>
 
 namespace NexusEngine {
 class TypeRegistry;
+struct MaterialInspectorDocument;
 struct ContentBrowserRoot {
     std::string id, label, icon;
     AssetCatalog *catalog = nullptr;
@@ -37,9 +39,26 @@ class ContentBrowserServices final {
     AssetDocumentRegistry documents;
     ContentDependencyGraph dependencies;
     ContentMetadataRequest metadata;
-    std::function<void()> showInspector, contentChanged;
+    std::function<void()> showInspector, contentChanged, materialSaved;
+    std::map<std::filesystem::path, std::shared_ptr<MaterialInspectorDocument>> materialDocuments;
     std::function<void(const std::filesystem::path&)> openPrefab; //< Workspaceへ独立したPrefab文書のOpenを要求する
     std::function<void()> showBrowser; //< 外部のAsset参照から主Browserを開く
+    std::filesystem::path materialEditorFile;
+    std::shared_ptr<const MaterialDrafts> appliedMaterialDrafts; //< Workerと共有する変更不能な編集用スナップショット
+    void ApplyMaterialDraft(const std::filesystem::path& file, std::optional<std::string> draft);
+    std::string materialPreviewRequest, materialPreviewRendered;
+    std::optional<ResolvedMaterialAsset> materialPreviewDraft, materialPreviewBaseline;
+    int materialPreviewShape = 0;
+    std::string materialPreviewModel;
+    int materialPreviewChannel = 0;
+    float materialPreviewZoom = 1.f;
+    float materialPreviewScale = 1.f;
+    std::array<float, 3> materialPreviewPosition {}, materialPreviewRotation {};
+    std::array<float, 3> materialPreviewCameraPosition {}, materialPreviewCameraRotation {};
+    std::array<float, 3> materialPreviewLight {-.4f, .65f, -.8f};
+    float materialPreviewLightIntensity = 3.f, materialPreviewExposure = 0.f, materialPreviewAmbient = 1.f;
+    float materialPreviewTime = 0.f, materialPreviewSpeed = 1.f;
+    bool materialPreviewPlaying = false;
     std::optional<std::filesystem::path> revealAsset; //< 主Browserが次の描画で消費する
     std::vector<ContentBrowserRoot> roots;
     std::vector<std::filesystem::path> fileClipboard; //< Browser間で共有するAsset fileの値。Sourceの複製は専用生成器を使う
@@ -54,6 +73,9 @@ class ContentBrowserServices final {
     Result<std::filesystem::path> Resolve(const ContentReference &reference) const;
     std::vector<ContentGraphRoot> GraphRoots() const;
     void UpdateSourceTypes(const TypeRegistry &types, const std::filesystem::path &sourceRoot);
+    /** \brief 登録済みの書込み可能なProjectルートへ材質文書と新IDを作成する。 */
+    Result<std::filesystem::path> CreateMaterial(const std::filesystem::path& folder, std::string_view name,
+        const std::string& materialTemplate, const std::string& parent = {});
     void Poll();
     void Select(std::vector<std::filesystem::path> files, size_t sceneRevision,
                 ContentInspectorMode mode = ContentInspectorMode::Metadata);

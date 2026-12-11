@@ -1,4 +1,5 @@
 #include "EditorApplication.h"
+#include "Editor/Services/ContentBrowserServices.h"
 #include "Graphics/Model/ModelLoader.h"
 #include "Graphics/Model/ModelThumbnail.h"
 #include "Graphics/Model/PrimitiveMeshBuilder.h"
@@ -32,6 +33,8 @@ namespace NexusEngine {
     ////////////////////////////////////////////////////////////////////////////////////////////
 	Result<void> EditorApplication::PrepareAssets(std::vector<ModelAssetLibrary::Request> required,
         std::vector<ModelAssetLibrary::Request> previewRequests) {
+        const auto content = workspace_ ? workspace_->ContentServices() : nullptr;
+        const auto drafts = content && !session_.IsPlaying() ? content->appliedMaterialDrafts : nullptr;
         auto requests = required;
         requests.insert(requests.end(), previewRequests.begin(), previewRequests.end());
 		// 空のEntityや組み込み形状の未使用ファイル名は、GPUアセット集合を変えない。
@@ -39,14 +42,26 @@ namespace NexusEngine {
 		for(auto& request : requests) if(request.shape != PrimitiveShape::Asset) request.mesh.clear();
 		for(auto& request : required) if(request.shape != PrimitiveShape::Asset) request.mesh.clear();
 		std::ranges::sort(requests, [](const auto& a, const auto& b) {
-			return std::tie(a.shape, a.mesh, a.texture, a.animationAsset, a.blendAnimationAsset, a.layers) < std::tie(b.shape, b.mesh, b.texture, b.animationAsset, b.blendAnimationAsset, b.layers);
+			return std::tie(a.shape, a.mesh, a.texture, a.materialAsset, a.materialSlotName, a.animationAsset, a.blendAnimationAsset, a.layers, a.textureMaps, a.textureMapsSlot, a.baseTextureSlot) <
+                std::tie(b.shape, b.mesh, b.texture, b.materialAsset, b.materialSlotName, b.animationAsset, b.blendAnimationAsset, b.layers, b.textureMaps, b.textureMapsSlot, b.baseTextureSlot);
 		});
 		requests.erase(std::unique(requests.begin(), requests.end()), requests.end());
-		if(assetRequestRevision_ == 0 || requestedAssets_ != requests) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= nextMaterialSourcePoll_) {
+            nextMaterialSourcePoll_ = now + std::chrono::seconds(1);
+            if (modelLibrary_->PollMaterialSources()) {
+                reloadMaterialSources_ = true;
+                assetBuildCancellation_.request_stop();
+                ++assetRequestRevision_;
+            }
+        }
+		if(assetRequestRevision_ == 0 || requestedAssets_ != requests || requestedMaterialDrafts_ != drafts) {
 			assetBuildCancellation_.request_stop();
-			requestedAssets_ = requests; ++assetRequestRevision_;
+			requestedAssets_ = requests;
+            requestedMaterialDrafts_ = drafts;
+            ++assetRequestRevision_;
 		}
-		if(modelLibrary_->MatchesRequests(requests)) {
+		if(!reloadMaterialSources_ && modelLibrary_->UsesMaterialDrafts(drafts) && modelLibrary_->MatchesRequests(requests)) {
 			resolvedAssetRequestRevision_ = assetRequestRevision_;
 			session_.Diagnostics().Resolve("assets");
 		}
@@ -98,6 +113,7 @@ namespace NexusEngine {
 						++renderScene_.ddgi.revision;
 					}
 					modelLibrary_ = std::move(prepared.library);
+                    reloadMaterialSources_ = false;
 					uploadedAssetRevision_ = modelLibrary_->Revision();
 					if(cameraPreviewRenderer_) previewAssetRevision_ = uploadedAssetRevision_;
 					resolvedAssetRequestRevision_ = assetRequestRevision_;
@@ -113,7 +129,13 @@ namespace NexusEngine {
 		}
 		if(!assetBuild_.valid() && resolvedAssetRequestRevision_ != assetRequestRevision_ && failedAssetRequestRevision_ != assetRequestRevision_) {
 			auto library = std::make_unique<ModelAssetLibrary>(*modelLibrary_);
-			const bool withPreview = workspace_ && (workspace_->AnimationStudio().previewImageVisible || (session_.GetCameraPreview().IsValid() && workspace_->Viewport().IsCameraPreviewVisible()));
+            library->SetMaterialDrafts(drafts);
+            if (reloadMaterialSources_) {
+                library->ReloadMaterialSources();
+            }
+			const bool withPreview = workspace_ && (workspace_->AnimationStudio().previewImageVisible ||
+                (content && !content->materialPreviewRequest.empty()) ||
+                (session_.GetCameraPreview().IsValid() && workspace_->Viewport().IsCameraPreviewVisible()));
 			const bool reusePreview = cameraPreviewRenderer_ != nullptr;
 			auto reuse = materialRenderer_->CaptureModelResources();
 			assetBuildCancellation_ = std::stop_source{};

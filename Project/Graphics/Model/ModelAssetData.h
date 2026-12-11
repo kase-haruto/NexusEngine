@@ -67,6 +67,7 @@ namespace NexusEngine {
 		float occlusionStrength = 1;
 		std::vector<uint8_t> emissiveImageData, occlusionImageData;
 		SamplerDesc emissiveSampler, occlusionSampler;
+        uint8_t textureChannels = 6; //< Metallic/Roughness/OcclusionのRGBA選択
 		// 画像ペイロードを書き換える際は対応するIDを更新する。材質係数の変更では維持する。
 		uint64_t baseColorImageId = NextModelResourceIdentity(), normalImageId = NextModelResourceIdentity();
 		uint64_t metallicRoughnessImageId = NextModelResourceIdentity(), emissiveImageId = NextModelResourceIdentity();

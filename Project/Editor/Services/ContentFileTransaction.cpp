@@ -35,6 +35,9 @@ bool MoveBatch(const std::filesystem::path &root, const std::vector<Pair> &pairs
 Result<void> ContentFileTransaction::Rename(AssetCatalog &catalog, const std::filesystem::path &source,
                                             std::string_view relative, EditorHistory &history,
                                             std::shared_ptr<size_t> revision) {
+    if (catalog.ReadOnly()) {
+        return std::unexpected(Failed("Cannot rename an asset in a read-only Content root."));
+    }
     const auto target = ResolveFileWithinRoot(catalog.Root(), std::string(relative));
     if (!target) {
         return std::unexpected(target.error());
@@ -73,6 +76,9 @@ Result<void> ContentFileTransaction::Rename(AssetCatalog &catalog, const std::fi
 Result<void> ContentFileTransaction::Execute(AssetCatalog &catalog, std::span<const std::filesystem::path> files,
                                              ContentFileOperation operation, const std::filesystem::path &destination,
                                              EditorHistory &history, std::shared_ptr<size_t> revision) {
+    if (catalog.ReadOnly()) {
+        return std::unexpected(Failed("Cannot change files in a read-only Content root."));
+    }
     if (files.empty() || files.size() > 256 || !revision) {
         return std::unexpected(Failed("Select 1 to 256 Asset files."));
     }

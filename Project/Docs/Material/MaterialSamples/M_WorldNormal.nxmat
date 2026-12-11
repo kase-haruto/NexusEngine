@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "template": "StandardPBR",
+  "parameters": {
+    "baseColor": [
+      0.55,
+      0.48,
+      0.36,
+      1
+    ],
+    "projectionMode": "WorldAligned",
+    "worldTileSize": 0.5,
+    "normalScale": 0.7,
+    "textureSet": "MaterialSamples/Wave.nxpbrset"
+  }
+}

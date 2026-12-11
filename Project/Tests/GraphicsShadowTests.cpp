@@ -684,6 +684,56 @@ namespace {
                 object.uvTransform = {1, 1, 0, 0};
             }
             Require(render(ShadowMode::Auto, false) == original, "Identity UV did not restore texture pixels.");
+            if (!opticalDemo) {
+                auto& item = scene.primitives.front();
+                item.textureProjection = {.25f, 4, 0, 0};
+                const auto projected = render(ShadowMode::Auto, false);
+                Require(projected != original, "World projection did not change the mapping.");
+                Require(LightBaker::Signature(test.asset, pose, scene) != signature, "Bake signature ignored world projection.");
+                // 数値を照合する区間は中央の遮蔽物と受け面の外周を避ける。
+                // Zの平行移動で元の受け面の深度を保持し、同じワールド座標を比較する。
+                for (const float horizontal : {4.f, 50.f}) {
+                    item.worldMatrix = MakeAffineMatrix({horizontal, .2f, horizontal}, Quaternion{},
+                        {0, 0, .7f * (1 - horizontal)});
+                    const auto scaled = render(ShadowMode::Auto, false);
+                    for (size_t x = 8; x <= 22; ++x) {
+                        const auto pixel = (static_cast<size_t>(height / 2) * width + x) * 4;
+                        Require(projected[pixel + 3] != 0 && scaled[pixel + 3] != 0, "Projection test missed the receiver.");
+                        for (size_t channel = 0; channel < 3; ++channel) {
+                            Require(std::abs(int(projected[pixel + channel]) - int(scaled[pixel + channel])) <= 1,
+                                "Nonuniform scaling changed the world-space texture phase.");
+                        }
+                    }
+                }
+                item.worldMatrix = Matrix4x4::Identity();
+                if (renderer.AreMeshShadersAvailable()) {
+                    renderer.GetMeshletSettings().enabled = true;
+                    Require(render(ShadowMode::Auto, false) == projected, "Mesh shader world projection differed from raster.");
+                    renderer.GetMeshletSettings().enabled = false;
+                }
+                std::cout << "PASS: world-projection phase under nonuniform scale.\n";
+
+                item.assetSurface.enabled = true;
+                item.assetSurface.baseColor = {1, 1, 1, 1};
+                item.assetUnlit = true;
+                const auto unlit = render(ShadowMode::Auto, false);
+                const auto sample = (static_cast<size_t>(height / 2) * width + 10) * 4;
+                Require(unlit[sample + 3] == 255, "Unlit surface did not cover the test pixel.");
+                item.assetSurface.baseColor[3] = .5f;
+                item.assetAlphaBlend = true;
+                const auto blended = render(ShadowMode::Auto, true);
+                Require(blended[sample + 3] >= 126 && blended[sample + 3] <= 129,
+                    "Transparent pass did not blend over a clear background with its material alpha.");
+                Require(renderer.GetShadows().GetStatistics().technique == ShadowTechnique::ShadowMap,
+                    "Transparent materials used an opaque-only shadow path.");
+                item.assetAlphaBlend = false;
+                item.assetAlphaCutoff = .75f;
+                const auto masked = render(ShadowMode::Auto, true);
+                Require(masked[sample + 3] == 0, "Alpha Clip did not discard the fragment.");
+                Require(renderer.GetShadows().GetStatistics().technique == ShadowTechnique::ShadowMap,
+                    "Alpha Clip did not select the masked Shadow Map path.");
+                std::cout << "PASS: Unlit, transparent blend, Alpha Clip and shadow mode.\n";
+            }
             Check(test.queue.WaitForIdle());
             renderer.Shutdown();
             test.shadows.ReleaseTexture(depth);

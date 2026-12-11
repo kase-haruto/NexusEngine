@@ -93,7 +93,8 @@
       <Command>copy /Y "$(WindowsSdkDir)Redist\D3D\x64\dxcompiler.dll" "$(OutDir)dxcompiler.dll"
 copy /Y "$(WindowsSdkDir)Redist\D3D\x64\dxil.dll" "$(OutDir)dxil.dll"
 xcopy /E /I /Y "$(ProjectDir)Shaders" "$(OutDir)Shaders"
-xcopy /E /I /Y "$(ProjectDir)Resources" "$(OutDir)Resources"</Command>
+xcopy /E /I /Y "$(ProjectDir)Resources" "$(OutDir)Resources"
+xcopy /E /I /Y "$(ProjectDir)EngineContent" "$(OutDir)EngineContent"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Develop|x64'">
@@ -121,7 +122,8 @@ xcopy /E /I /Y "$(ProjectDir)Resources" "$(OutDir)Resources"</Command>
       <Command>copy /Y "$(WindowsSdkDir)Redist\D3D\x64\dxcompiler.dll" "$(OutDir)dxcompiler.dll"
 copy /Y "$(WindowsSdkDir)Redist\D3D\x64\dxil.dll" "$(OutDir)dxil.dll"
 xcopy /E /I /Y "$(ProjectDir)Shaders" "$(OutDir)Shaders"
-xcopy /E /I /Y "$(ProjectDir)Resources" "$(OutDir)Resources"</Command>
+xcopy /E /I /Y "$(ProjectDir)Resources" "$(OutDir)Resources"
+xcopy /E /I /Y "$(ProjectDir)EngineContent" "$(OutDir)EngineContent"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -151,7 +153,8 @@ xcopy /E /I /Y "$(ProjectDir)Resources" "$(OutDir)Resources"</Command>
       <Command>copy /Y "$(WindowsSdkDir)Redist\D3D\x64\dxcompiler.dll" "$(OutDir)dxcompiler.dll"
 copy /Y "$(WindowsSdkDir)Redist\D3D\x64\dxil.dll" "$(OutDir)dxil.dll"
 xcopy /E /I /Y "$(ProjectDir)Shaders" "$(OutDir)Shaders"
-xcopy /E /I /Y "$(ProjectDir)Resources" "$(OutDir)Resources"</Command>
+xcopy /E /I /Y "$(ProjectDir)Resources" "$(OutDir)Resources"
+xcopy /E /I /Y "$(ProjectDir)EngineContent" "$(OutDir)EngineContent"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -515,7 +518,7 @@ xcopy /E /I /Y "$(ProjectDir)Resources" "$(OutDir)Resources"</Command>
     <ClCompile Include="ThirdParty\libvterm\src\encoding.c"><CompileAs>CompileAsC</CompileAs><LanguageStandard_C>stdc17</LanguageStandard_C><WarningLevel>TurnOffAllWarnings</WarningLevel><TreatWarningAsError>false</TreatWarningAsError><AdditionalIncludeDirectories>ThirdParty\libvterm\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
     <ClCompile Include="ThirdParty\libvterm\src\keyboard.c"><CompileAs>CompileAsC</CompileAs><LanguageStandard_C>stdc17</LanguageStandard_C><WarningLevel>TurnOffAllWarnings</WarningLevel><TreatWarningAsError>false</TreatWarningAsError><AdditionalIncludeDirectories>ThirdParty\libvterm\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
     <ClCompile Include="ThirdParty\libvterm\src\mouse.c"><CompileAs>CompileAsC</CompileAs><LanguageStandard_C>stdc17</LanguageStandard_C><WarningLevel>TurnOffAllWarnings</WarningLevel><TreatWarningAsError>false</TreatWarningAsError><AdditionalIncludeDirectories>ThirdParty\libvterm\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
-    <ClCompile Include="ThirdParty\libvterm\src\parser.c"><CompileAs>CompileAsC</CompileAs><LanguageStandard_C>stdc17</LanguageStandard_C><WarningLevel>TurnOffAllWarnings</WarningLevel><TreatWarningAsError>false</TreatWarningAsError><AdditionalIncludeDirectories>ThirdParty\libvterm\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
+    <ClCompile Include="ThirdParty\libvterm\src\parser.c"><PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions><CompileAs>CompileAsC</CompileAs><LanguageStandard_C>stdc17</LanguageStandard_C><WarningLevel>TurnOffAllWarnings</WarningLevel><TreatWarningAsError>false</TreatWarningAsError><AdditionalIncludeDirectories>ThirdParty\libvterm\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
     <ClCompile Include="ThirdParty\libvterm\src\pen.c"><CompileAs>CompileAsC</CompileAs><LanguageStandard_C>stdc17</LanguageStandard_C><WarningLevel>TurnOffAllWarnings</WarningLevel><TreatWarningAsError>false</TreatWarningAsError><AdditionalIncludeDirectories>ThirdParty\libvterm\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
     <ClCompile Include="ThirdParty\libvterm\src\screen.c"><CompileAs>CompileAsC</CompileAs><LanguageStandard_C>stdc17</LanguageStandard_C><WarningLevel>TurnOffAllWarnings</WarningLevel><TreatWarningAsError>false</TreatWarningAsError><AdditionalIncludeDirectories>ThirdParty\libvterm\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
     <ClCompile Include="ThirdParty\libvterm\src\state.c"><CompileAs>CompileAsC</CompileAs><LanguageStandard_C>stdc17</LanguageStandard_C><WarningLevel>TurnOffAllWarnings</WarningLevel><TreatWarningAsError>false</TreatWarningAsError><AdditionalIncludeDirectories>ThirdParty\libvterm\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
@@ -650,6 +653,7 @@ xcopy /E /I /Y "$(ProjectDir)Resources" "$(OutDir)Resources"</Command>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Graphics\Model\ModelAssetLibrary.cpp" />
+    <ClCompile Include="Graphics\Material\MaterialAsset.cpp" />
     <ClCompile Include="Graphics\Model\ModelThumbnail.cpp" />
     <ClCompile Include="Editor\Gui\Widgets\AssetPropertyWidget.cpp" />
     <ClInclude Include="Graphics\Model\ModelAssetLibrary.h" />
