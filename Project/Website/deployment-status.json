@@ -34,23 +34,23 @@
     "github_download_verified": true,
     "deployment_version": "4951c093-0fb7-4de5-aba6-4d74ea091afd"
   },
-  "site_verified": true,
-  "launcher_client_verified": false,
-  "public_sdk_versions": 35,
-  "verified_download_count": 1,
   "verified_versions": [
-    "1.10.1"
+    "2.0.0"
   ],
-  "release_url": "https://github.com/kase-haruto/NexusEngine/releases/tag/distribution-5184255c3880",
-  "downloads_published": true,
-  "final_site_verification": "Generated/ReleaseWork/1.10.1-ba113ab4eda9469d900037debf482531/public-releases.json",
-  "verification_document": "Project/Docs/Release-1.10.1-Verification.md",
-  "verification_log": "Generated/ReleaseWork/1.10.1-ba113ab4eda9469d900037debf482531/release.log",
-  "launcher_reused": true,
-  "deployment_version": "4951c093-0fb7-4de5-aba6-4d74ea091afd",
-  "public_verification_document_verified": true,
+  "verified_at": "2026-12-11",
+  "verification_log": "Generated/ReleaseWork/2.0.0-b61c127e0bd24962827edec29f71f207/release.log",
+  "verification_document": "Project/Docs/Release-2.0.0-Verification.md",
+  "sdk_build_id": "12253414-0e7e-4ac6-8046-129cc8305775",
+  "release_url": "https://github.com/kase-haruto/NexusEngine/releases/tag/distribution-2c7cb40a799c",
+  "verified_download_count": 1,
+  "latest_sdk_version": "2.0.0",
+  "public_sdk_versions": 37,
   "all_public_downloads_verified": false,
-  "latest_sdk_version": "1.10.1",
-  "verified_at": "2026-12-07",
-  "sdk_build_id": "1fb7f596-00c1-44e1-a548-9a40e4eb6d2c"
+  "site_verified": true,
+  "downloads_published": true,
+  "launcher_reused": true,
+  "launcher_client_verified": true,
+  "public_verification_document_verified": true,
+  "deployment_version": "3c104c5e-c8fc-40d1-9d96-a8b7009ca5a6",
+  "final_site_verification": "Generated/ReleaseWork/2.0.0-b61c127e0bd24962827edec29f71f207/public-releases.json"
 }
