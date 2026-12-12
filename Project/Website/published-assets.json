@@ -184,7 +184,7 @@
     "sha256": "5306367f7286b3dc329c6f3f709c29d5f0c6be6a9f39cc10aaa19fc1bc99f8ae",
     "bytes": 212948004,
     "version": "1.4.3",
-    "changes": "プロジェクトを開くときに選択されたエンジン版だけを検証します。SDK 1.10.2 と組み合わせると、変更のない Editor ビルドを再利用し、ビルドが必要な場合は Editor ホストだけをビルドします。"
+    "changes": "NexusEngine Launcher のインストーラー"
   },
   "launcher/c8618fa4b20d78f08e2c456f05e081e662cacd0d37db37d4b4836a80edf35d11/launcherSetup.exe": {
     "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-205e0b87efde/launcherSetup.exe",
@@ -268,5 +268,12 @@
     "bytes": 225090602,
     "sha256": "b054d391f99504f0eb88b22582da1364b5b5ba10fa6d033218068734b9efe9f0",
     "version": "2.0.0"
+  },
+  "launcher/3c086dedc5cf7cd4f5e8260d9ad8d504e571d166c7fad0cc71d89da979dfa071/launcherSetup.exe": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-db59e0c36728/launcherSetup.exe",
+    "bytes": 215286860,
+    "sha256": "3c086dedc5cf7cd4f5e8260d9ad8d504e571d166c7fad0cc71d89da979dfa071",
+    "version": "1.5.0",
+    "changes": "# NexusEngine Launcher 1.5.0\n\n- ランチャーに「アカウント」を追加しました。メール認証が終わるとブラウザーからランチャーにログイン結果が戻ります。\n- 開発者アカウントでログインすると、「ランチャーの管理」に「エンジンの配布」が表示されます。ローカルの開発用エンジンを確認し、SDK の事前確認・ZIP 作成・公開を実行できます。\n- 配布中は工程とログを確認でき、失敗時は工程名と終了コードが表示されます。公開には既存の GitHub と Cloudflare の認証を使います。\n- エンジンの取得やプロジェクトの起動は、引き続きログインせずに利用できます。\n"
   }
 }

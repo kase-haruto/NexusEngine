@@ -49,6 +49,7 @@ try
 {
     passed += ProjectRemovalTests.Run(root);
     passed += await LauncherUpdateTests.Run(root);
+    passed += await DeveloperReleaseTests.Run(root);
     Reject(() => Distribution.Https("http://example.com/releases.json"));
     Reject(() => Distribution.Https("https://user:secret@example.com/releases.json"));
     Reject(() => Distribution.Within(root, "../escape.txt"));

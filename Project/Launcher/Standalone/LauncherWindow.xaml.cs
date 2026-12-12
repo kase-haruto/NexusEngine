@@ -12,9 +12,9 @@ namespace NexusLauncher;
 
 public partial class LauncherWindow : Window
 {
-    static readonly string[] PageNames = ["プロジェクト", "エンジンを入手", "新規プロジェクト", "Gitから追加", "インストール済み", "ランチャーの管理"];
-    static readonly string[] Sections = ["WORKSPACE", "ENGINE CATALOG", "CREATE PROJECT", "SOURCE CONTROL", "ENGINE LIBRARY", "LAUNCHER SETTINGS"];
-    static readonly string[] NavigationGlyphs = ["\uE8B7", "\uE896", "\uE710", "\uE943", "\uE7B8", "\uE713"];
+    static readonly string[] PageNames = ["プロジェクト", "エンジンを入手", "新規プロジェクト", "Gitから追加", "インストール済み", "ランチャーの管理", "アカウント"];
+    static readonly string[] Sections = ["WORKSPACE", "ENGINE CATALOG", "CREATE PROJECT", "SOURCE CONTROL", "ENGINE LIBRARY", "LAUNCHER SETTINGS", "ACCOUNT"];
+    static readonly string[] NavigationGlyphs = ["\uE8B7", "\uE896", "\uE710", "\uE943", "\uE7B8", "\uE713", "\uE77B"];
     readonly Settings settings = Distribution.LoadSettings();
     readonly List<Installed> installed = [];
     readonly List<ProjectEntry> projects = [];
@@ -22,6 +22,7 @@ public partial class LauncherWindow : Window
     readonly Dictionary<string, (DateTime Stamp, long Size, ImageSource? Image)> previews = new(StringComparer.OrdinalIgnoreCase);
     readonly CancellationTokenSource lifetime = new();
     readonly DispatcherTimer previewRefresh = new() { Interval = TimeSpan.FromSeconds(2) };
+    readonly DispatcherTimer accountExpiry = new() { Interval = TimeSpan.FromSeconds(5) };
     Action? refreshVisiblePreviews;
     readonly bool preview;
     Release[] engineReleases = [], launcherReleases = [];
@@ -61,7 +62,14 @@ public partial class LauncherWindow : Window
         {
             if (operation is not null) { operation.Cancel(); e.Cancel = true; }
         };
-        Closed += (_, _) => { previewRefresh.Stop(); lifetime.Cancel(); };
+        Closed += (_, _) => { previewRefresh.Stop(); accountExpiry.Stop(); lifetime.Cancel(); };
+        accountExpiry.Tick += (_, _) =>
+        {
+            if (launcherAccount.Account is not null || operation is not null) return;
+            accountExpiry.Stop();
+            launcherAccount.SignOut();
+            if (activePage is 5 or 6) ShowPage(activePage);
+        };
         previewRefresh.Tick += (_, _) => refreshVisiblePreviews?.Invoke();
         if (!preview) previewRefresh.Start();
         if (!preview) Refresh();
@@ -184,6 +192,7 @@ public partial class LauncherWindow : Window
             case 3: GitPage(panel); break;
             case 4: EnginesPage(panel); break;
             case 5: LauncherPage(panel); break;
+            case 6: AccountPage(panel); break;
         }
     }
 

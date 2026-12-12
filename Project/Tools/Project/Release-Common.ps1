@@ -1,4 +1,7 @@
 ﻿# Shared validation for the interactive entry point and the release pipeline.
+function Write-ReleaseStage([string]$Label) {
+    Write-Host "=== $Label ==="
+}
 function Assert-ReleaseVersion([string]$Value) {
     if ($Value -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
         throw 'Version must be a stable SemVer such as 1.5.5.'

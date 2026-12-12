@@ -60,6 +60,11 @@ if (Test-Path fail-step.txt) { exit 17 }
 Put 'Project/Tests/Invoke-GraphicsBuild.ps1' $step
 Put 'Project/Tests/InstalledEngine.Tests.ps1' $step
 Put 'Project/Tests/ProjectWorkflow.Tests.ps1' $step
+Put 'Project/Tests/ProjectMigration.Tests.ps1' @'
+param($SourceManifest,$TargetManifest,$Configuration,[switch]$LedgerOnly)
+if (-not $LedgerOnly -or -not (Test-Path -LiteralPath $TargetManifest)) { exit 18 }
+Add-Content -LiteralPath steps.txt -Value $MyInvocation.MyCommand.Name
+'@
 Put 'Project/Tools/Engine/Publish-Engine.ps1' @'
 param($SourceManifest,$Destination,$EngineId,$Version)
 New-Item -ItemType Directory -Path $Destination | Out-Null
@@ -76,20 +81,22 @@ $zip = Join-Path $OutputDirectory "nexus-$($manifest.version)-Release.zip"
 Put 'Project/Website/scripts/Publish-Website.ps1' "throw 'Publication must not occur in this test.'"
 $shell = (Get-Process -Id $PID).Path
 $runner = Join-Path $sandbox 'Project/Tools/Project/Publish-EngineRelease.ps1'
-& $shell -NoProfile -File $runner -Version 1.5.10 -ChangesFile (Join-Path $sandbox 'notes.md') -PrepareOnly
+$prepareOutput = & $shell -NoProfile -File $runner -Version 1.5.10 -ChangesFile (Join-Path $sandbox 'notes.md') -PrepareOnly
 Assert ($LASTEXITCODE -eq 0) 'Prepare-only orchestration failed.'
+Assert ($prepareOutput -contains '=== Verify ZIP and update local catalog ===') 'The final preparation stage was not reported.'
 $result = Read-ReleaseJson (Join-Path $sandbox 'Generated/EngineReleases/releases.local.json')
 Assert ($result.releases.Count -eq 2 -and $result.releases[0].url -eq 'v1.5.10/Packages/nexus-1.5.10-Release.zip') 'Merged catalog is incorrect.'
 Assert ($result.releases[1].sha256 -eq 'old') 'Old entry changed.'
-Assert ((Get-Content (Join-Path $sandbox 'steps.txt')).Count -eq 3) 'Required build/tests did not run.'
+Assert ((Get-Content (Join-Path $sandbox 'steps.txt')).Count -eq 4) 'Required build/tests did not run.'
 $before = [IO.File]::ReadAllText((Join-Path $sandbox 'Generated/EngineReleases/releases.local.json'))
 Put 'fail-step.txt' 'fail'
-& {
+$failureOutput = & {
     # Windows PowerShell 5.1 can treat redirected native stderr as a terminating error.
     $ErrorActionPreference = 'Continue'
-    & $shell -NoProfile -File $runner -Version 1.5.11 -ChangesFile (Join-Path $sandbox 'notes.md') -PrepareOnly 2>&1 | Out-String | Write-Host
+    & $shell -NoProfile -File $runner -Version 1.5.11 -ChangesFile (Join-Path $sandbox 'notes.md') -PrepareOnly 2>&1 | Out-String
 }
 Assert ($LASTEXITCODE -ne 0) 'Failed child step was ignored.'
+Assert ($failureOutput -match '=== Build Release CLI ===' -and $failureOutput -match 'failed \(exit 17\)') 'The failed stage and child exit code were not reported.'
 Assert (-not (Test-Path (Join-Path $sandbox 'Generated/EngineReleases/v1.5.11'))) 'SDK created after failed CLI build.'
 Assert ([IO.File]::ReadAllText((Join-Path $sandbox 'Generated/EngineReleases/releases.local.json')) -eq $before) 'Catalog changed after failed build.'
 # Holding the same lock must reject a second invocation before any build.

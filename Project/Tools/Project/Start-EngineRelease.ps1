@@ -1,13 +1,11 @@
 ﻿[CmdletBinding()]
-param([switch]$ValidateOnly)
+param([switch]$ValidateOnly, [switch]$SuggestOnly)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Release-Common.ps1')
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-[Windows.Forms.Application]::EnableVisualStyles()
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $policy = Read-ReleaseJson (Join-Path $repository 'release-policy.json')
-$catalog = Read-ReleaseJson (Join-Path $repository $policy.paths.localCatalog)
+$catalogPath = Join-Path $repository $policy.paths.localCatalog
+$catalog = if (Test-Path -LiteralPath $catalogPath) { Read-ReleaseJson $catalogPath } else { [pscustomobject]@{schemaVersion=1;releases=@()} }
 $publicWarning = ''
 try {
     $origin = $policy.hosting.siteOrigin.TrimEnd('/')
@@ -19,6 +17,13 @@ try {
     $publicWarning = ' 公開一覧を取得できませんでした。番号の初期値はローカル一覧に基づきます。'
 }
 $next = Get-NextReleaseVersion $catalog
+if ($SuggestOnly) {
+    @{ version=$next; publicCatalogAvailable=($publicWarning -eq '') } | ConvertTo-Json -Compress
+    return
+}
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[Windows.Forms.Application]::EnableVisualStyles()
 $form = New-Object Windows.Forms.Form
 $form.Text = 'NexusEngine 新版の配布'
 $form.ClientSize = New-Object Drawing.Size(700, 580)

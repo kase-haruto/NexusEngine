@@ -14,6 +14,7 @@ $lock = $null
 $transcriptStarted = $false
 Push-Location $repository
 try {
+    Write-ReleaseStage 'Validate release inputs and check version conflicts'
     Assert-ReleaseVersion $Version
     $policy = Read-ReleaseJson (Join-Path $repository 'release-policy.json')
     if ($policy.distribution.provider -ne 'github-releases' -or $policy.hosting.mode -ne 'static-assets-only' -or $policy.cost.usageBasedBillingAllowed -or $policy.cost.paidPlanAllowed -or $policy.cost.r2Allowed) {
@@ -38,6 +39,7 @@ try {
     $origin = ([uri]$policy.hosting.siteOrigin).AbsoluteUri.TrimEnd('/')
     $imports = @()
     if (-not $PrepareOnly -or $notesChanged) {
+        Write-ReleaseStage 'Read public engine catalog'
         $public = Invoke-RestMethod -Uri "$origin/releases.json" -TimeoutSec 30
         if ($public.schemaVersion -ne 1 -or -not $public.releases) { throw 'Could not validate the public catalog.' }
         if (@($public.releases | Where-Object { $_.version -eq $Version }).Count) { throw 'This version is already public.' }
@@ -58,15 +60,18 @@ try {
     $statePath = Join-Path $repository $policy.paths.publicationState
     $state = Read-ReleaseJson $statePath
     if (-not $PrepareOnly) {
+        Write-ReleaseStage 'Read public Launcher catalog'
         $launchers = Invoke-RestMethod -Uri "$origin/launcher-releases.json" -TimeoutSec 30
         if ($launchers.schemaVersion -ne 1 -or -not $launchers.releases) { throw 'Could not validate the public Launcher catalog.' }
     }
+    Write-ReleaseStage 'Check local build and publication tools'
     foreach ($command in @('node', 'npm.cmd')) { $null = Get-Command $command -ErrorAction Stop }
     if (-not (Test-Path -LiteralPath 'Project/Website/node_modules/.bin/wrangler.cmd')) { throw 'Run npm.cmd ci in Project/Website first.' }
     $locator = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
     if (-not (Test-Path -LiteralPath $locator)) { throw 'Visual Studio C++ tools are required.' }
     # 配布物を作る前にアカウントを確定し、GitHubへの書き込み権限を確認する。
     if (-not $PrepareOnly) {
+        Write-ReleaseStage 'Check GitHub release authentication'
         & node 'Project/Website/scripts/github-releases.mjs' --check
         if ($LASTEXITCODE -ne 0) { throw 'GitHub release authentication preflight failed.' }
     }
@@ -76,11 +81,12 @@ try {
     Start-Transcript -Path (Join-Path $work 'release.log') | Out-Null
     $transcriptStarted = $true
     function Invoke-ReleaseStep([string]$Label, [string]$Script, [string[]]$Arguments) {
-        Write-Host "`n=== $Label ===" -ForegroundColor Cyan
+        Write-ReleaseStage $Label
         & $shell -NoProfile -ExecutionPolicy Bypass -File $Script @Arguments
         if ($LASTEXITCODE -ne 0) { throw "$Label failed (exit $LASTEXITCODE). See $work/release.log" }
     }
     if (-not $PrepareOnly) {
+        Write-ReleaseStage 'Import existing public download records'
         # 公開済みZIPのURLと整合性情報だけを引き継ぎ、再ダウンロードを避ける。
         $publishedMap = Read-ReleaseJson 'Project/Website/published-assets.json'
         foreach ($old in $public.releases) {
@@ -113,6 +119,7 @@ try {
     Invoke-ReleaseStep 'Level migration regression test' 'Project/Tests/ProjectMigration.Tests.ps1' @('-SourceManifest',$sourceManifest,'-TargetManifest',$manifest,'-Configuration','Release','-LedgerOnly')
     $packages = Join-Path $releaseDirectory 'Packages'
     Invoke-ReleaseStep 'Create ZIP and SHA-256 catalog' $policy.paths.zipPublisher @('-EngineDirectory',$engine,'-ChangesFile',$notesPath,'-OutputDirectory',$packages)
+    Write-ReleaseStage 'Verify ZIP and update local catalog'
     $entry = (Read-ReleaseJson (Join-Path $packages 'releases.local.json')).releases[0]
     $zip = Join-Path $packages $entry.url
     if ($entry.version -ne $Version -or $entry.id -ne $policy.platform.engineId -or $entry.configuration -ne 'Release' -or $entry.sha256 -ne (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -or $entry.bytes -ne (Get-Item -LiteralPath $zip).Length) { throw 'Package verification failed.' }
@@ -127,6 +134,7 @@ try {
     [IO.File]::WriteAllText($verification, $report + "`nPublication pending.`n", [Text.UTF8Encoding]::new($false))
     if ($PrepareOnly) { Write-Output "Prepared and verified locally: $packages"; return }
     Invoke-ReleaseStep 'Publish GitHub assets, website and verify public downloads' $policy.paths.websitePublisher.Replace('.cmd','.ps1') @('-SiteOrigin',$origin,'-ReleaseRoot',$releaseRoot,'-PublishVersion',$Version)
+    Write-ReleaseStage 'Verify live catalog and save release records'
     # Check that the site actually advertises the requested version, not only an old deployment.
     $live = Invoke-RestMethod -Uri "$origin/releases.json?verify=$([guid]::NewGuid().ToString('N'))" -TimeoutSec 30
     $liveEntry = @($live.releases | Where-Object { $_.id -eq $entry.id -and $_.version -eq $Version -and $_.configuration -eq 'Release' })

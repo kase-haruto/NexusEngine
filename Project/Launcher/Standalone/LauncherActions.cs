@@ -137,6 +137,7 @@ public partial class LauncherWindow
 
     void LauncherPage(StackPanel panel)
     {
+        if (!preview && launcherAccount.Account?.IsDeveloper == true) AddEngineReleaseCard(panel);
         var card = Card(panel, "ランチャーの更新");
         card.Children.Add(Text($"使用中のバージョン: {settings.LauncherVersion}"));
         var list = List(card, 145, "ランチャーの配布バージョン");
@@ -174,6 +175,94 @@ public partial class LauncherWindow
                 await Task.Run(() => LauncherInstallation.StartUninstall(AppContext.BaseDirectory), token);
                 exitRequested = true;
             }, "アンインストールを準備しています…");
+        }));
+    }
+
+    readonly LauncherAccountSession launcherAccount = new();
+
+    void AccountPage(Panel panel)
+    {
+        var card = Card(panel, "");
+        if (launcherAccount.Account is { } account)
+        {
+            card.Children.Add(Text(account.Email));
+            card.Children.Add(Text(account.IsDeveloper ? "開発者" : "一般ユーザー"));
+            card.Children.Add(Row(Action("ログアウト", () =>
+            {
+                accountExpiry.Stop();
+                launcherAccount.SignOut();
+                ShowPage(6);
+            })));
+            return;
+        }
+        card.Children.Add(Text("ブラウザーでメール認証を完了すると、ランチャーにログインします。"));
+        var signIn = Primary("メールでログイン", async () =>
+        {
+            if (await Work(SignInAsync, "ブラウザーでメール認証を完了してください…"))
+            {
+                accountExpiry.Start();
+                ShowPage(6);
+            }
+        });
+        signIn.IsEnabled = !preview;
+        card.Children.Add(signIn);
+    }
+
+    async Task SignInAsync(CancellationToken token)
+    {
+        using var callback = new AccountCallback();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromMinutes(5));
+        var address = launcherAccount.BeginSignIn(callback.Port, callback.State);
+        using var browser = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(address.AbsoluteUri) { UseShellExecute = true });
+        try
+        {
+            var code = await callback.WaitAsync(deadline.Token);
+            await launcherAccount.SignInAsync(code, deadline.Token);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new TimeoutException("ログインがタイムアウトしました。もう一度メールでログインしてください。");
+        }
+    }
+
+    void AddEngineReleaseCard(Panel panel)
+    {
+        string? ResolveSource()
+        {
+            var legacyPath = Path.Combine(Distribution.DataRoot, "release-source.txt");
+            var previousSource = File.Exists(legacyPath) ? File.ReadAllText(legacyPath).Trim() : null;
+            return EngineReleaseProcess.SelectSource(installed, defaultEngineManifest, AppContext.BaseDirectory, previousSource);
+        }
+        var publishing = Card(panel, "エンジンの配布");
+        string? source;
+        try { source = ResolveSource(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            publishing.Children.Add(Text(ex.Message));
+            return;
+        }
+        if (source is null)
+        {
+            publishing.Children.Add(Text("配布元を特定できません。インストール済み画面で配布に使う開発用エンジンを登録してください。複数ある場合は使用する開発用エンジンを既定にしてください。"));
+            return;
+        }
+        publishing.Children.Add(Text($"配布元　{source}"));
+        publishing.Children.Add(Primary("エンジンの配布を開く", async () =>
+        {
+            if (!await Work(async token =>
+            {
+                await launcherAccount.RequireDeveloperAsync(token);
+                Refresh();
+                if (!string.Equals(source, ResolveSource(), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("配布元が変わりました。表示されたソースを確認してください。");
+            }, "開発者権限と配布元を確認しています…"))
+            {
+                ShowPage(5);
+                return;
+            }
+            new EngineReleaseWindow(source, launcherAccount) { Owner = this }.ShowDialog();
+            ShowPage(5);
         }));
     }
 

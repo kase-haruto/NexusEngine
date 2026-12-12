@@ -16,6 +16,9 @@
     <Compile Include="../../Launcher/Standalone/ProjectRemoval.cs" Link="ProjectRemoval.cs" />
     <Compile Include="../../Launcher/Standalone/OwnedInstallation.cs" Link="OwnedInstallation.cs" />
     <Compile Include="../../Launcher/Standalone/LauncherInstallation.cs" Link="LauncherInstallation.cs" />
+    <Compile Include="../../Launcher/Standalone/LauncherAccountSession.cs" Link="LauncherAccountSession.cs" />
+    <Compile Include="../../Launcher/Standalone/AccountCallback.cs" Link="AccountCallback.cs" />
+    <Compile Include="../../Launcher/Standalone/EngineReleaseProcess.cs" Link="EngineReleaseProcess.cs" />
     <Content Include="../../Launcher/Standalone/Remove-Launcher.ps1" Link="Remove-Launcher.ps1" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

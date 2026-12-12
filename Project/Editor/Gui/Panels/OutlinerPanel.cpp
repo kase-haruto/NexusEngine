@@ -15,7 +15,7 @@
 #include "Editor/Services/ContentDragPayload.h"
 #include "Platform/FileSystem/AtomicFile.h"
 #include "ThirdParty/imgui/imgui.h"
-#include <algorithm>
+#include <algorithm>live
 #include <cstring>
 #include <map>
 #include <set>

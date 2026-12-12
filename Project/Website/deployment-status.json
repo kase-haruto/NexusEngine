@@ -4,7 +4,7 @@
   "hosting": "Cloudflare Workers Free static assets only",
   "distribution": "GitHub Releases",
   "r2_used": false,
-  "installer": "Generated/LauncherDistribution/Launcher-1.4.2-r2/Setup/launcherSetup.exe",
+  "installer": "Generated/LauncherDistribution/Launcher-1.5.0/Setup/launcherSetup.exe",
   "website_update": {
     "date": "2026-11-19",
     "kind": "C# scripting beginner guide",
@@ -16,9 +16,11 @@
     "sdk_released": false
   },
   "locally_installed": false,
-  "launcher_version": "1.4.2",
-  "launcher_release_url": "https://github.com/kase-haruto/NexusEngine/releases/tag/distribution-205e0b87efde",
-  "launcher_verification_log": "Generated/launcher142-publication.log",
+  "launcher_version": "1.5.0",
+  "launcher_release_url": "https://github.com/kase-haruto/NexusEngine/releases/tag/distribution-db59e0c36728",
+  "launcher_verification_log": "Generated/ReleaseWork/Launcher-1.5.0/publication.log",
+  "launcher_verification_document": "Project/Docs/Launcher-Release-1.5.0-Verification.md",
+  "launcher_deployment_version": "31a16177-8b24-4b03-a3c1-43c570f6f436",
   "launcher_catalog_verified": true,
   "latest_sdk_publication": {
     "version": "1.10.1",

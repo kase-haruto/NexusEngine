@@ -72,7 +72,8 @@ const contents = launcherOnly ? `Launcher ${launcher.version} setup` : launcher 
 const notes = (version || engineOnly) && /^\d+\.\d+\.\d+$/.test(versions)
   ? (await readFile(resolve(root, '../Docs', `Release-${versions}.md`), 'utf8')) + '\n\n'
   : '';
-const body = `NexusEngine Windows x64配布物。添付ファイルは${contents}です。\n\n` + notes + (launcher?.changes ? launcher.changes + '\n\n' : '') + '導入方法・変更点: https://nexus-engine.nexus-engine-website.workers.dev/\n\nこのタグは配布バッチを識別します。GitHubが自動生成するSource codeアーカイブは、タグが指すコミットのソースです。実行用ファイルはSDK ZIPを使用してください。\n\nSHA-256:\n' + uploads.map(item => `- ${item.key.split('/').at(-1)}: ${item.sha256}`).join('\n');
+const executableAsset = launcherOnly ? 'launcherSetup.exe' : 'SDK ZIP';
+const body = `NexusEngine Windows x64配布物。添付ファイルは${contents}です。\n\n` + notes + (launcher?.changes ? launcher.changes + '\n\n' : '') + `導入方法・変更点: https://nexus-engine.nexus-engine-website.workers.dev/\n\nこのタグは配布バッチを識別します。GitHubが自動生成するSource codeアーカイブは、タグが指すコミットのソースです。実行用ファイルは${executableAsset}を使用してください。\n\nSHA-256:\n` + uploads.map(item => `- ${item.key.split('/').at(-1)}: ${item.sha256}`).join('\n');
 if (!release) {
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: resolve(root, '../..'), encoding: 'utf8' }).trim();
   // ローカルだけの開発commitを公開するために、別作業のソースをpushしない。
@@ -104,7 +105,7 @@ for (const item of uploads) {
   published[item.key] = { url: asset.browser_download_url, bytes: asset.size, sha256: item.sha256, ...(item.version ? { version: item.version } : {}), ...(item.changes ? { changes: item.changes } : {}) };
   console.log(`Verified ${name}`);
 }
-if (release.draft) release = await call(api + `/releases/${release.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ draft: false, make_latest: 'true' }) });
+if (release.draft) release = await call(api + `/releases/${release.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ draft: false, make_latest: launcherOnly ? 'false' : 'true' }) });
 // Draft asset URLs use a temporary untagged path; refresh after publication.
 release = await call(api + `/releases/${release.id}`);
 for (const item of uploads) {
