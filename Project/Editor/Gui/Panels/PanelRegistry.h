@@ -30,7 +30,9 @@ public:
     /** \brief サービス破棄前に全PanelとFactoryを解放する。描画中はEnd後へ延期する */
     void Clear();
     /** \brief 開いているPanelのみ描画する */
-    void Draw(const EditorContext& context, bool disableEditing = false);
+    void Draw(const EditorContext& context, bool disableEditing = false,
+              std::string_view editor = {}, std::string_view suffix = {});
+    std::string requestedEditor;
     auto& Entries() { return entries_; }
     const auto& Entries() const { return entries_; }
     /** \brief 安定IDでPanelを開く */

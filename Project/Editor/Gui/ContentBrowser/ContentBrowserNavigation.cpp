@@ -185,6 +185,7 @@ void ContentBrowserPanel::DrawToolbar(const EditorContext &context) {
             changed = true;
         }
         changed |= ImGui::Checkbox(context.text.Text("cb.showProjectContent").c_str(), &showProject_);
+        changed |= ImGui::Checkbox("Developer Content", &showDeveloper_);
         changed |= ImGui::Checkbox(context.text.Text("cb.engineContent").c_str(), &showEngine_);
         changed |= ImGui::Checkbox(context.text.Text("cb.showEditorContent").c_str(), &showEditor_);
         changed |= ImGui::Checkbox(context.text.Text("cb.pluginContent").c_str(), &showPlugins_);
@@ -353,7 +354,7 @@ void ContentBrowserPanel::DrawSources(const EditorContext &context) {
     for (size_t i = 0; i < roots_.size(); ++i) {
         const auto& root = roots_[i];
         const bool projectContent = root.id == "Content" || root.id == "Levels";
-        if ((root.engine && !showEngine_) || (root.id == "Editor" && !showEditor_) ||
+        if ((root.id == "Developer" && !showDeveloper_) || (root.engine && !showEngine_) || (root.id == "Editor" && !showEditor_) ||
             (projectContent && !showProject_) || (root.plugin && !showPlugins_)) {
             continue;
         }

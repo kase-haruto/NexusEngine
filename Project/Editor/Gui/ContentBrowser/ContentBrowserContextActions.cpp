@@ -222,10 +222,16 @@ void ContentBrowserPanel::DrawEntryActions(const EditorContext &context, const A
         if (source) {
             const auto parent = (services_->roots[*entryRoot].engine ? "engine://" : "") + source->reference;
             const auto folder = services_->roots[*entryRoot].engine ? assets_.Root() : entry.path.parent_path();
-            const auto created = services_->CreateMaterial(folder, "MI_", {}, parent);
-            if (!created) {
-                error_ = created.error().GetMessageText();
-            }
+            creationFolder_ = folder;
+            pendingCreator_ = ContentAssetCreator{"material.createInstance", "asset_material", ".nxmatinstance",
+                [this, parent](const std::filesystem::path& file) -> Result<void> {
+                    const auto result = services_->CreateMaterial(file.parent_path(), AssetCatalog::Utf8(file.stem()),
+                                                                  {}, parent, true);
+                    if (!result) {
+                        return std::unexpected(result.error());
+                    }
+                    return {};
+                }, {}};
         } else {
             error_ = source.error().GetMessageText();
         }

@@ -49,46 +49,35 @@ void EditorWorkspace::InitializeContentServices(const std::filesystem::path &roo
     const auto config = project ? project->Config() : root / "Config";
     for(const bool action : {true, false}) {
         service.assetCreators["input.category"].push_back({action ? "input.createAction" : "input.createContext",
-            action ? "asset_input_action" : "asset_input_context",
-            [this, action](const std::filesystem::path& directory) -> Result<void> {
+            action ? "asset_input_action" : "asset_input_context", action ? ".inputaction" : ".inputcontext",
+            [this, action](const std::filesystem::path& file) -> Result<void> {
                 if(session_.IsPlaying()) {
                     return std::unexpected(Error(ErrorCategory::Resource, 280, "Stop Play before creating Input Assets."));
                 }
-                const auto destination = ResolveProjectPath(assets_->Root(), directory);
-                if(!destination) {
-                    return std::unexpected(destination.error());
+                const auto name = AssetCatalog::Utf8(file.stem());
+                InputActionAsset inputAction;
+                InputMappingContextAsset inputContext;
+                inputAction.name = name;
+                inputContext.name = name;
+                const auto saved = action ? InputAssets::Save(file, inputAction) : InputAssets::Save(file, inputContext);
+                if(!saved) {
+                    return saved;
                 }
-                for(size_t index = 1; index < 10000; ++index) {
-                    const auto name = (action ? "IA_Action" : "IMC_Context") + std::to_string(index);
-                    const auto file = *destination / (name + (action ? ".inputaction" : ".inputcontext"));
-                    if(std::filesystem::exists(file)) {
-                        continue;
-                    }
-                    InputActionAsset inputAction;
-                    InputMappingContextAsset inputContext;
-                    inputAction.name = name;
-                    inputContext.name = name;
-                    const auto saved = action ? InputAssets::Save(file, inputAction) : InputAssets::Save(file, inputContext);
-                    if(!saved) {
-                        return saved;
-                    }
-                    const auto reference = EnsureAssetIdentity(assets_->Root(), file);
-                    if(!reference) {
-                        return std::unexpected(reference.error());
-                    }
-                    assets_->Refresh();
-                    pendingInputAsset_ = file;
-                    panels_.Open("InputConfiguration");
-                    return {};
+                const auto reference = EnsureAssetIdentity(assets_->Root(), file);
+                if(!reference) {
+                    return std::unexpected(reference.error());
                 }
-                return std::unexpected(Error(ErrorCategory::Resource, 280, "Cannot allocate an Input Asset name."));
+                assets_->Refresh();
+                pendingInputAsset_ = file;
+                panels_.Open("InputConfiguration");
+                return {};
             }, [this](const auto& directory) {
                 return ResolveProjectPath(assets_->Root(), directory).has_value();
             }});
     }
-    service.assetCreators["asset.prefab"].push_back({"prefab.create", "asset_prefab",
-        [this](const std::filesystem::path& folder) -> Result<void> {
-            auto result = sceneEdits_.CreatePrefab(assets_->Root(), folder);
+    service.assetCreators["asset.prefab"].push_back({"prefab.create", "asset_prefab", ".nxprefab",
+        [this](const std::filesystem::path& file) -> Result<void> {
+            auto result = sceneEdits_.CreatePrefab(assets_->Root(), file.parent_path(), {}, file.filename());
             if(result) {
                 assets_->Refresh();
             }
@@ -98,9 +87,10 @@ void EditorWorkspace::InitializeContentServices(const std::filesystem::path &roo
         }});
     for (const bool blockout : {false, true}) {
         service.assetCreators["asset.material"].push_back({
-            blockout ? "material.createBlockout" : "material.createPBR", "asset_material",
-            [this, blockout](const std::filesystem::path& folder) -> Result<void> {
-                auto created = contentBrowser_->CreateMaterial(folder, "M_", blockout ? "Blockout" : "StandardPBR");
+            blockout ? "material.createBlockout" : "material.createPBR", "asset_material", ".nxmat",
+            [this, blockout](const std::filesystem::path& file) -> Result<void> {
+                auto created = contentBrowser_->CreateMaterial(file.parent_path(), AssetCatalog::Utf8(file.stem()),
+                    blockout ? "Blockout" : "StandardPBR", {}, true);
                 if (!created) {
                     return std::unexpected(created.error());
                 }
@@ -119,6 +109,11 @@ void EditorWorkspace::InitializeContentServices(const std::filesystem::path &roo
     if (!engineRoot.empty() && std::filesystem::is_directory(engineAssets, error) && !error &&
         !SameFilePath(engineAssets, assets_->Root())) {
         service.AddOwnedRoot("Engine", "cb.engineContentRoot", "content", engineAssets, true, false, true, false);
+    }
+    // 開発用サンプルはProject Assetsに展開せず、存在する開発環境だけで公開する。
+    const auto developerAssets = engineRoot / "Docs/Material";
+    if (!engineRoot.empty() && std::filesystem::is_directory(developerAssets / "MaterialSamples", error)) {
+        service.AddOwnedRoot("Developer", "Developer", "content", developerAssets, true, false, false, false);
     }
     const auto editorAssets = engineRoot / "Resources/Editor";
     if (!engineRoot.empty() && std::filesystem::is_directory(editorAssets, error) && !error) {

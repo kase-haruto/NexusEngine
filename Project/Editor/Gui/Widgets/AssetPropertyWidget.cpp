@@ -179,6 +179,9 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
                 openInput_(inputPath);
             }
         }
+        // 自動サイズのPopupで検索欄と更新ボタンが毎フレーム互いの幅を増やさないようにする。
+        const float pickerWidth = std::min(ImGui::GetFontSize() * 24.f, ImGui::GetWindowViewport()->WorkSize.x * .9f);
+        ImGui::SetNextWindowSize({pickerWidth, 0.f});
         if(ImGui::BeginPopup("asset-picker")) {
             ImGui::TextUnformatted(text.Text(prefab ? "asset.prefab" : inputAsset ? (action ? "input.createAction" : "input.createContext") : (texture ? "asset.chooseTexture" : "asset.chooseMesh")).c_str());
             if ((texture || material) && engineCatalog_) {
@@ -196,12 +199,14 @@ UI::ItemResult AssetPropertyWidget::Draw(const UI::ItemOptions &options, Propert
             }
             ImGui::SameLine();
             ImGui::TextUnformatted(AssetCatalog::Utf8(picker.Current().filename()).c_str());
-            UI::SearchBar("filter", search_, text.Text("search").c_str());
+            const float refreshWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
+            UI::SearchBar("filter", search_, text.Text("search").c_str(),
+                          std::max(1.f, ImGui::GetContentRegionAvail().x - refreshWidth));
             ImGui::SameLine();
             if(UI::IconButton("refresh", text.Label("asset.refresh", "AssetPickerRefresh").c_str())) {
                 RefreshPreviews();
             }
-            ImGui::BeginChild("choices", {350, 280});
+            ImGui::BeginChild("choices", {0.f, ImGui::GetFontSize() * 17.f});
             std::optional<std::filesystem::path> navigate;
             for(const auto& entry : *picker.Snapshot(picker.Current())) {
                 if(!entry.directory && (stableAsset ? !supported(entry.path) :

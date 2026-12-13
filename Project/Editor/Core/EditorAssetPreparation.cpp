@@ -34,6 +34,15 @@ namespace NexusEngine {
 	Result<void> EditorApplication::PrepareAssets(std::vector<ModelAssetLibrary::Request> required,
         std::vector<ModelAssetLibrary::Request> previewRequests) {
         const auto content = workspace_ ? workspace_->ContentServices() : nullptr;
+        // 同じファイルを修復後に再選択しても要求集合は変わらない。失敗世代だけを明示的に更新する。
+        if (content && content->retryPreview) {
+            content->retryPreview = false;
+            content->previewFailure.clear();
+            previewInitializationFailed_ = false;
+            reloadMaterialSources_ = true;
+            assetBuildCancellation_.request_stop();
+            ++assetRequestRevision_;
+        }
         const auto drafts = content && !session_.IsPlaying() ? content->appliedMaterialDrafts : nullptr;
         auto requests = required;
         requests.insert(requests.end(), previewRequests.begin(), previewRequests.end());
@@ -57,7 +66,11 @@ namespace NexusEngine {
         }
 		if(assetRequestRevision_ == 0 || requestedAssets_ != requests || requestedMaterialDrafts_ != drafts) {
 			assetBuildCancellation_.request_stop();
-			requestedAssets_ = requests;
+			if (content) {
+                content->previewFailure.clear();
+            }
+            previewInitializationFailed_ = false;
+            requestedAssets_ = requests;
             requestedMaterialDrafts_ = drafts;
             ++assetRequestRevision_;
 		}
@@ -72,6 +85,9 @@ namespace NexusEngine {
 			if(buildingAssetRevision_ == assetRequestRevision_ && resolvedAssetRequestRevision_ != assetRequestRevision_) {
 				if(!built) {
 					failedAssetRequestRevision_ = assetRequestRevision_;
+                    if (content && !content->materialPreviewRequest.empty()) {
+                        content->previewFailure = built.error().GetMessageText();
+                    }
 					session_.Diagnostics().Set("assets", built.error().GetMessageText(), true);
 					NEXUS_LOG_ERROR("Assets", built.error().GetMessageText());
 				} else {
@@ -81,8 +97,12 @@ namespace NexusEngine {
                             session_.Diagnostics().Resolve("preview.assets");
                         } else {
                             session_.Diagnostics().Set("preview.assets", prepared.previewError, true);
-                            workspace_->AnimationStudio().Report(std::unexpected(
-                                Error(ErrorCategory::Resource, 131, prepared.previewError)));
+                            if (content && !content->materialPreviewRequest.empty()) {
+                                content->previewFailure = prepared.previewError;
+                            } else {
+                                workspace_->AnimationStudio().Report(std::unexpected(
+                                    Error(ErrorCategory::Resource, 131, prepared.previewError)));
+                            }
                         }
                     }
 					const auto publicationStart = std::chrono::steady_clock::now();
@@ -203,6 +223,9 @@ namespace NexusEngine {
 				previewAssetRevision_ = uploadedAssetRevision_;
 				if(!built) {
 					previewInitializationFailed_ = true;
+                    if (workspace_ && workspace_->ContentServices()) {
+                        workspace_->ContentServices()->previewFailure = built.error().GetMessageText();
+                    }
 					session_.Diagnostics().Set("preview.renderer", built.error().GetMessageText(), true);
 				} else if((**built).asset == modelAsset_) {
 					auto& renderer = (**built).preview;

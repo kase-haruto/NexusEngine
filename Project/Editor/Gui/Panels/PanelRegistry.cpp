@@ -28,12 +28,20 @@ void PanelRegistry::Clear() {
     if(drawing_) { for(const auto& entry : entries_) removed_.push_back(entry.id); }
     else { entries_.clear(); removed_.clear(); }
 }
-void PanelRegistry::Draw(const EditorContext& context, bool disableEditing) {
+void PanelRegistry::Draw(const EditorContext& context, bool disableEditing, std::string_view editor, std::string_view suffix) {
     drawing_ = true;
     for(auto& entry : entries_) if(entry.isOpen) {
+        // 非表示の文書は破棄せず、描画要求と入力だけを止める。
+        const auto id = entry.Id();
+        const bool specialist = id == "MaterialEditor" || id == "AnimationStudio";
+        const bool common = id.starts_with("ContentBrowser") || id == "Terminal" || id == "OutputLog";
+        const bool prefabPanel = editor == "Prefab" && (id == "Viewport" || id == "Outliner" || id == "Details");
+        if (specialist ? id != editor : !editor.empty() && !common && !prefabPanel) {
+            continue;
+        }
         if(!entry.panel && entry.factory) entry.panel = entry.factory();
         if(!entry.panel || entry.panel->Id() != entry.Id()) { entry.panel.reset(); entry.isOpen = false; continue; }
-        const auto title = context.text.Label(entry.TitleKey(), entry.Id());
+        const auto title = context.text.Label(entry.TitleKey(), entry.id + std::string(suffix));
         // 保存済み配置にない新規Panelも、Empty Stateの折返しで極小幅にならないようにする。
         // FirstUseEverなので既存のDock配置や利用者が変更したサイズは維持する。
         const auto initial=entry.panel->InitialSize();
@@ -44,7 +52,7 @@ void PanelRegistry::Draw(const EditorContext& context, bool disableEditing) {
         if(!entry.panel->IsScrollable()) {
             flags |= ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
         }
-        if(ImGui::Begin(title.c_str(), &entry.isOpen, flags)) {
+        if(ImGui::Begin(title.c_str(), specialist ? nullptr : &entry.isOpen, flags)) {
             // DisabledAlpha also dims Image vertices. Keep the runtime viewport at full
             // brightness while preventing edits in the other panels during Play.
             ImGui::BeginDisabled(disableEditing && (!context.runtimeProperties || (entry.Id() != "Details" && entry.Id() != "Outliner")) && entry.Id() != "Viewport" && entry.Id() != "AnimationStudio" && entry.Id() != "CurveEditor");
@@ -61,6 +69,9 @@ void PanelRegistry::Open(std::string_view id) {
     for(auto& entry : entries_) {
         if(entry.Id() == id) {
             entry.isOpen = true;
+            if (id == "MaterialEditor" || id == "AnimationStudio") {
+                requestedEditor = id;
+            }
             // 既にdockされている非選択tabも表示する。Open要求を見えないtabへ送ったままにしない。
             if(ImGui::GetCurrentContext()) {
                 ImGui::SetWindowFocus(("###" + std::string(id)).c_str());

@@ -17,11 +17,11 @@ public:
     /** \brief 指定Component構成のEntityを追加し選択する */
     /** \brief 階層または空のルートをProject Assetsへ保存する。 */
     [[nodiscard]] Result<void> CreatePrefab(const std::filesystem::path& assets, const std::filesystem::path& folder,
-        PersistentId root = {});
+        PersistentId root = {}, const std::filesystem::path& name = {});
     /** \brief 選択Entityのインスタンス対応だけを一件のUndoで解除する。 */
     bool UnpackPrefab(PersistentId entity);
     [[nodiscard]] Result<void> CreatePrefabVariant(const std::filesystem::path& assets,
-        const std::filesystem::path& base);
+        const std::filesystem::path& base, const std::filesystem::path& name = {});
     /** \brief ルートの現在値を別インスタンスへ複製する。 */
     bool DuplicatePrefab(PersistentId entity);
     [[nodiscard]] Result<void> UpdatePrefab(const std::filesystem::path& assets, PersistentId entity,

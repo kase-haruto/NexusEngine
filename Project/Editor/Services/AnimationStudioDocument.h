@@ -44,6 +44,8 @@ public:
     Result<void> SaveAll();
     /** \brief 終了時に未保存ドラフトを破棄する。 */
     void DiscardOnExit();
+    bool DraftDirty(const std::string& path) const;
+    void CloseActive();
     Result<void> Save();
     /** \brief 既存ファイルや別ドラフトを上書きせず、新しい参照先へ保存する。 */
     Result<void> SaveAs(const std::string& destination);

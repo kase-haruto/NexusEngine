@@ -67,7 +67,16 @@ void MainMenuBar::Draw(const LocalizationService& text, const EditorCommandRegis
         ImGui::EndMenu();
     }
     if(ImGui::BeginMenu(text.Label("menu.window", "Window").c_str())) {
-        for(auto& entry : panels.Entries()) ImGui::MenuItem(text.Label(entry.TitleKey(), entry.Id()).c_str(), nullptr, &entry.isOpen);
+        for (auto& entry : panels.Entries()) {
+            const auto label = text.Label(entry.TitleKey(), entry.Id());
+            if (entry.Id() == "AnimationStudio" || entry.Id() == "MaterialEditor") {
+                if (ImGui::MenuItem(label.c_str())) {
+                    panels.Open(entry.Id());
+                }
+            } else {
+                ImGui::MenuItem(label.c_str(), nullptr, &entry.isOpen);
+            }
+        }
         if(ImGui::BeginMenu(text.Label("workspace.layouts", "Workspaces").c_str())) {
             item("workspace.General", "workspace.General"); item("workspace.Lighting", "workspace.Lighting"); item("workspace.Animation", "workspace.Animation");
             ImGui::EndMenu();

@@ -23,7 +23,33 @@ void DockingLayout::SwitchProfile(std::string_view profile, bool saveCurrent) {
     if(!data.empty()) { ImGui::LoadIniSettingsFromMemory(data.data(), data.size()); reset_ = false; }
     else reset_ = true;
 }
-void DockingLayout::Draw() {
+void DockingLayout::Draw(const std::string& editor, const std::string& suffix) {
+    // ファイルごとに独立した配置をiniから再利用する。Sceneの既存IDは変更しない。
+    if (!editor.empty()) {
+        const auto space = ImGui::GetID(("Workspace" + suffix).c_str());
+        if (!ImGui::DockBuilderGetNode(space)) {
+            ImGui::DockBuilderAddNode(space, ImGuiDockNodeFlags_DockSpace);
+            ImGui::DockBuilderSetNodeSize(space, ImGui::GetMainViewport()->WorkSize);
+            ImGuiID center = space, bottom;
+            ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, .26f, &bottom, &center);
+            for (const auto* id : {"ContentBrowser", "OutputLog", "Terminal"}) {
+                ImGui::DockBuilderDockWindow(("###" + std::string(id) + suffix).c_str(), bottom);
+            }
+            if (editor == "Prefab") {
+                ImGuiID left, right;
+                ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, .2f, &left, &center);
+                ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, .28f, &right, &center);
+                ImGui::DockBuilderDockWindow(("###Outliner" + suffix).c_str(), left);
+                ImGui::DockBuilderDockWindow(("###Details" + suffix).c_str(), right);
+                ImGui::DockBuilderDockWindow(("###Viewport" + suffix).c_str(), center);
+            } else {
+                ImGui::DockBuilderDockWindow(("###" + editor + suffix).c_str(), center);
+            }
+            ImGui::DockBuilderFinish(space);
+        }
+        ImGui::DockSpaceOverViewport(space, ImGui::GetMainViewport());
+        return;
+    }
     const ImGuiID dock = ImGui::GetID("NexusEditorDockspace");
     ImGui::DockSpaceOverViewport(dock, ImGui::GetMainViewport());
     if(!reset_) return;
@@ -43,7 +69,7 @@ void DockingLayout::Draw() {
     ImGui::DockBuilderDockWindow("###OutputLog", bottom);
     ImGui::DockBuilderDockWindow("###Terminal", bottom);
     // 初期配置・明示Resetだけに適用する。保存済みの個人配置は毎frame書き換えない。
-    ImGui::DockBuilderDockWindow("###AnimationStudio", bottom);
+
     ImGui::DockBuilderDockWindow("###CurveEditor", bottom);
     ImGui::DockBuilderFinish(dock);
 }

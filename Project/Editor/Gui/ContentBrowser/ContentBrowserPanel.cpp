@@ -53,7 +53,8 @@ ContentBrowserPanel::ContentBrowserPanel(AssetCatalog &assets, std::function<voi
                 showEngine_ = value.value("engine", false);
                 showEditor_ = value.value("editor", false);
                 showProject_ = value.value("project", true);
-                showPlugins_ = value.value("plugins", true);
+                showDeveloper_ = value.value("developer", false);
+                showPlugins_ = value.value("plugins", false);
             } catch (const std::exception &) {
             }
         }
@@ -80,7 +81,7 @@ void ContentBrowserPanel::Persist() {
     if (settings_) {
         settings_->user.contentBrowser[settingsKey_ + ".extras"] =
             nlohmann::json{{"recursive", recursive_}, {"engine", showEngine_}, {"editor", showEditor_},
-                           {"project", showProject_}, {"plugins", showPlugins_}}.dump();
+                           {"project", showProject_}, {"developer", showDeveloper_}, {"plugins", showPlugins_}}.dump();
     }
 
     if (!state_.Save(settings_, settingsKey_)) {
@@ -414,31 +415,24 @@ void ContentBrowserPanel::Draw(const EditorContext &context) {
     }
     DrawAssetView(context);
     ImGui::EndTable();
-    const auto refreshPrefabFolder = [&](const std::filesystem::path& folder) {
-        context.content->Refresh();
-        if (const auto root = services_->RootFor(folder); root && services_->roots[*root].catalog != context.content) {
-            services_->roots[*root].catalog->Refresh();
-        }
-    };
+    // フレームごとのcontextを保持せず、ワークスペース所有の編集サービスを使う。
     if (prefabDrop_ && context.content) {
-        auto [folder, root] = std::move(*prefabDrop_);
+        const auto [folder, root] = *prefabDrop_;
         prefabDrop_.reset();
-        const auto created = context.sceneEdits.CreatePrefab(context.content->Root(), folder, root);
-        if (created) {
-            refreshPrefabFolder(folder);
-        } else {
-            error_ = created.error().GetMessageText();
-        }
+        creationFolder_ = folder;
+        pendingCreator_ = ContentAssetCreator{"prefab.create", "asset_prefab", ".nxprefab",
+            [edits = &context.sceneEdits, assets = context.content->Root(), root](const std::filesystem::path& file) {
+                return edits->CreatePrefab(assets, file.parent_path(), root, file.filename());
+            }, {}};
     }
     if (prefabVariant_ && context.content) {
         const auto base = std::move(*prefabVariant_);
         prefabVariant_.reset();
-        const auto created = context.sceneEdits.CreatePrefabVariant(context.content->Root(), base);
-        if (created) {
-            refreshPrefabFolder(base.parent_path());
-        } else {
-            error_ = created.error().GetMessageText();
-        }
+        creationFolder_ = base.parent_path();
+        pendingCreator_ = ContentAssetCreator{"prefab.variant", "asset_prefab", ".nxprefab",
+            [edits = &context.sceneEdits, assets = context.content->Root(), base](const std::filesystem::path& file) {
+                return edits->CreatePrefabVariant(assets, base, file.filename());
+            }, {}};
     }
     if (pendingNavigate_) {
         Navigate(pendingNavigate_->root, pendingNavigate_->path);

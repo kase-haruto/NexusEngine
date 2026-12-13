@@ -15,7 +15,7 @@ public:
     /** \brief 現在配置を保存し、名前付き配置へ切り替える */
     void SwitchProfile(std::string_view profile, bool saveCurrent);
     /** \brief DockSpaceを描き、必要なら初期配置を構築する */
-    void Draw();
+    void Draw(const std::string& editor = {}, const std::string& suffix = {});
     void Reset() { reset_ = true; }
     /** \brief 終了時に呼ぶ。ImGui Context破棄前であること */
     void Save(bool enabled);

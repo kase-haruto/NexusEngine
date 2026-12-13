@@ -24,6 +24,7 @@
 #include "Foundation/Logging/BufferedLogSink.h"
 #include <array>
 #include <vector>
+#include <map>
 
 namespace NexusEngine {
     class SourceCreationService;
@@ -149,7 +150,21 @@ namespace NexusEngine {
           bool rigExitRequested_ = false, rigExitApproved_ = false;
           std::optional<std::filesystem::path> pendingCurve_;           //< 内容を破棄せずpanelへ開く要求を渡す
           std::optional<std::filesystem::path> pendingPrefab_; //< Panel描画を終えてから開くPrefab
-          std::optional<std::filesystem::path> returnFromPrefab_; //< Prefabを閉じて再度開くLevelのパス
+          // 空キーをSceneに予約し、無名の新規Sceneもファイルに書かずに退避する。
+          struct ParkedWorld {
+              std::unique_ptr<LevelDocument> document;
+              SelectionService selection;
+              EditorHistory history;
+              PersistentId previewCamera;
+              bool dirty = false;
+              Vector3 eye;
+              float yaw = 0, pitch = 0;
+          };
+          std::map<std::filesystem::path, ParkedWorld> worlds_;
+          std::vector<std::filesystem::path> prefabTabs_;
+          std::filesystem::path currentWorld_, closePrefab_;
+          bool exitAfterPrefabs_ = false;
+          void SwitchWorld(const std::filesystem::path& key);
           std::optional<std::filesystem::path> pendingInputAsset_; //< Panel描画後に開き、Browser走査中のdocument交換を避ける。
           bool curveExitRequested_ = false, curveExitApproved_ = false; //< hidden panelの未保存も確認する
           bool componentPreview_ = false;                               //< Crossfade専用previewも複製Worldを使用する
@@ -160,6 +175,16 @@ namespace NexusEngine {
           std::function<void()> reloadPoller_; //< Workspace寿命の監視callback。Shutdown / patch前に解除する
           std::vector<std::function<void()>>
               framePollers_;                     //< 拡張初期化時だけ登録する。旧コードとworkerの所有をpatch前に解除する
+          // パネルの生成・破棄と独立してタブの順序と選択を保持する。
+          // Registryへの問い合わせはOpen時だけ行い、毎フレームのファイル走査を避ける。
+          std::map<std::filesystem::path, std::string> workspaceIds_;
+          std::filesystem::path WorkspaceFile(const std::filesystem::path& file);
+          std::vector<std::filesystem::path> materialTabs_;
+          std::filesystem::path activeMaterial_, closingMaterial_;
+          std::string activeEditor_, workspaceSuffix_;
+          bool studioTab_ = false, exitAfterMaterials_ = false;
+          std::vector<std::string> studioTabs_;
+          void DrawWorkspaceBar();
           PanelRegistry panels_;                 //< Panel所有
           MainMenuBar menu_;                     //< メニュー描画
           DockingLayout layout_;                 //< 配置永続化

@@ -277,16 +277,19 @@ namespace NexusEngine {
 		[[maybe_unused]] bool paused,
 		EditorToolbarRegistry& toolbar) {
 		const auto	flags		  = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings;
-		const float minimumHeight = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().WindowPadding.y * 2;
+		// 折り返しの行間は維持し、上下端だけを詰めてタブと連続した操作領域にする。
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {8.f, 3.f});
+        const float minimumHeight = ImGui::GetFrameHeight() + 6.f;
 		if(ImGui::BeginViewportSideBar("###EditorToolbar", ImGui::GetMainViewport(), ImGuiDir_Up,
 									   std::max(minimumHeight, toolbar.Height()), flags)) {
 			toolbar.Draw(text, commands);
 			
 
 			// 折り返しで増えた高さを、次フレームのDockSpace用作業領域から除外する。
-			toolbar.SetHeight(std::max(minimumHeight, ImGui::GetCursorScreenPos().y - ImGui::GetWindowPos().y + ImGui::GetStyle().WindowPadding.y));
+			toolbar.SetHeight(std::max(minimumHeight, ImGui::GetCursorScreenPos().y - ImGui::GetWindowPos().y + ImGui::GetStyle().WindowPadding.y - ImGui::GetStyle().ItemSpacing.y));
 		}
 		ImGui::End();
+        ImGui::PopStyleVar();
 	}
 	void DrawEditorNotifications(NotificationService& notifications) {
 		const auto& items = notifications.Items();

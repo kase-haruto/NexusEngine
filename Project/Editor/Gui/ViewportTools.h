@@ -70,6 +70,8 @@ namespace NexusEngine {
 		void			RestoreAfterReinstancing(const ReflectionValue& snapshot);
 
 	private:
+        // GizmoやGPU参照を複製せず編集カメラの値だけを退避する。
+        friend class EditorWorkspace;
         std::optional<std::pair<Vector3, Vector3>> ViewRay(float x, float y) const;
         void DrawColliderGuides(float x, float y, float width, float height);
         int colliderDisplay_ = 2; //< 0:非表示、1:選択のみ、2:全体(既定)。Levelの保存値は変更しない。

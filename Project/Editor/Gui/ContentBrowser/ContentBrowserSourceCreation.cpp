@@ -4,6 +4,8 @@
 #include "Editor/Services/LocalizationService.h"
 #include "Editor/Services/EditorCommandRegistry.h"
 #include <cstdio>
+#include "Foundation/Utility/String/ConvertString.h"
+#include "Platform/FileSystem/AtomicFile.h"
 
 namespace NexusEngine {
 namespace {
@@ -148,10 +150,8 @@ void ContentBrowserPanel::DrawCreateMenu(const EditorContext &context, const std
             for(const auto& creator : creators) {
                 if(UI::IconMenuItem(creator.icon, context.text.Text(creator.labelKey).c_str(), false,
                     !creator.enabled || creator.enabled(directory))) {
-                    const auto result = creator.execute(directory);
-                    if(!result) {
-                        error_ = result.error().GetMessageText();
-                    }
+                    creationFolder_ = directory;
+                    pendingCreator_ = creator;
                 }
             }
             ImGui::EndMenu();
@@ -165,6 +165,59 @@ void ContentBrowserPanel::DrawCreateMenu(const EditorContext &context, const std
     }
 }
 void ContentBrowserPanel::DrawSourceCreation(const EditorContext &context) {
+    if (pendingCreator_) {
+        const auto title = context.text.Label(pendingCreator_->labelKey, "CreateNamedAsset");
+        if (!ImGui::IsPopupOpen(title.c_str())) {
+            assetName_.fill(0);
+            creationError_.clear();
+            ImGui::OpenPopup(title.c_str());
+        }
+        if (ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            if (ImGui::IsWindowAppearing()) {
+                ImGui::SetKeyboardFocusHere();
+            }
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 22.f);
+            const bool enter = ImGui::InputText("##AssetName", assetName_.data(), assetName_.size(),
+                                                ImGuiInputTextFlags_EnterReturnsTrue);
+            ImGui::SameLine();
+            ImGui::TextUnformatted(pendingCreator_->extension.c_str());
+            const std::string name(assetName_.data());
+            const bool valid = !name.empty() && name.back() != ' ' && name.back() != '.' &&
+                !name.starts_with(".nexus") && name.find_first_of("/\\:*?\"<>|") == std::string::npos &&
+                !context.session.IsPlaying();
+            ImGui::BeginDisabled(!valid);
+            const bool apply = ImGui::Button(context.text.Text("cb.apply").c_str());
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button(context.text.Text("cancel").c_str()) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+                pendingCreator_.reset();
+                ImGui::CloseCurrentPopup();
+            } else if (valid && (enter || apply)) {
+                // 入力中に作成先が変わった場合にも、既存ファイルの上書きを防ぐ。
+                const auto file = creationFolder_ / ConvertString(name + pendingCreator_->extension);
+                const auto checked = ResolveFileWithinRoot(assets_.Root(), AssetCatalog::Utf8(file.lexically_relative(assets_.Root())));
+                std::error_code error;
+                if (!checked || std::filesystem::exists(file, error) || error ||
+                    (pendingCreator_->enabled && !pendingCreator_->enabled(creationFolder_))) {
+                    creationError_ = "Invalid destination or file already exists.";
+                } else {
+                    const auto result = pendingCreator_->execute(file);
+                    if (result) {
+                        assets_.Refresh();
+                        services_->revealAsset = file;
+                        pendingCreator_.reset();
+                        ImGui::CloseCurrentPopup();
+                    } else {
+                        creationError_ = result.error().GetMessageText();
+                    }
+                }
+            }
+            if (!creationError_.empty()) {
+                ImGui::TextUnformatted(creationError_.c_str());
+            }
+            ImGui::EndPopup();
+        }
+    }
     if (creation_ && sourceRevision_ != creation_->Revision()) {
         sourceRevision_ = creation_->Revision();
         sourceError_ = creation_->ErrorText();

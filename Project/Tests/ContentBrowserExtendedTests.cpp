@@ -70,6 +70,10 @@ void RunContentBrowserExtendedTests() {
         ContentBrowserServices service;
         service.AddRoot("Content", "Project Content", "content", projectCatalog);
         service.AddOwnedRoot("Engine", "Engine Content", "content", engine, true, false, true, false);
+        const auto named = service.CreateMaterial(assets, "床材", "Blockout", {}, true);
+        assert(named && *named == assets / L"床材.nxmat");
+        assert(!service.CreateMaterial(assets, "床材", "StandardPBR", {}, true));
+        assert(!std::filesystem::exists(assets / L"床材1.nxmat"));
         const auto base = service.CreateMaterial(assets, "Base", "Blockout");
         assert(base);
         const auto baseRef = service.Reference(*base);

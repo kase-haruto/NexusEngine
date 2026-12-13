@@ -299,7 +299,7 @@ bool SceneEditService::DetachScript(const TypeDescriptor& type, PersistentId ins
     });
 }
 Result<void> SceneEditService::CreatePrefab(const std::filesystem::path& assets,
-    const std::filesystem::path& folder, PersistentId root) {
+    const std::filesystem::path& folder, PersistentId root, const std::filesystem::path& name) {
     auto* level = session_.GetLevel();
     if(session_.IsPlaying() || (root.IsValid() && !level)) {
         return std::unexpected(Error(ErrorCategory::Scene, 50, "Prefab creation requires edit mode."));
@@ -316,7 +316,7 @@ Result<void> SceneEditService::CreatePrefab(const std::filesystem::path& assets,
         return std::unexpected(Error(ErrorCategory::Scene, 50, "Prefab root was not found."));
     }
     for(size_t index = 1; index < 10000; ++index) {
-        const auto file = folder / ("Prefab" + std::to_string(index) + ".nxprefab");
+        const auto file = folder / (name.empty() ? std::filesystem::path("Prefab" + std::to_string(index) + ".nxprefab") : name.filename());
         const auto relative = file.lexically_relative(assets).generic_u8string();
         auto checked = ResolveFileWithinRoot(assets, std::string(relative.begin(), relative.end()));
         if(!checked) {
@@ -324,6 +324,9 @@ Result<void> SceneEditService::CreatePrefab(const std::filesystem::path& assets,
         }
         std::error_code error;
         if(std::filesystem::exists(*checked, error)) {
+            if (!name.empty()) {
+                return std::unexpected(Error(ErrorCategory::Scene, 50, "Prefab already exists."));
+            }
             continue;
         }
         if(auto saved = PrefabSerializer::Save(*checked, root.IsValid() ? *level : empty, entity); !saved) {
@@ -366,7 +369,7 @@ Result<void> SceneEditService::CreatePrefab(const std::filesystem::path& assets,
 }
 
 Result<void> SceneEditService::CreatePrefabVariant(const std::filesystem::path& assets,
-    const std::filesystem::path& base) {
+    const std::filesystem::path& base, const std::filesystem::path& name) {
     auto* level = session_.GetLevel();
     if (!level || session_.IsPlaying() || base.extension() != ".nxprefab") {
         return std::unexpected(Error(ErrorCategory::Scene, 50, "Select a Prefab asset in edit mode."));
@@ -376,7 +379,7 @@ Result<void> SceneEditService::CreatePrefabVariant(const std::filesystem::path& 
         if (index > 1) {
             suffix += L" " + std::to_wstring(index);
         }
-        const auto file = base.parent_path() / (base.stem().wstring() + suffix + L".nxprefab");
+        const auto file = base.parent_path() / (name.empty() ? std::filesystem::path(base.stem().wstring() + suffix + L".nxprefab") : name.filename());
         const auto relative = file.lexically_relative(assets).generic_u8string();
         auto checked = ResolveFileWithinRoot(assets, std::string(relative.begin(), relative.end()));
         if (!checked) {
@@ -384,6 +387,9 @@ Result<void> SceneEditService::CreatePrefabVariant(const std::filesystem::path& 
         }
         std::error_code error;
         if (std::filesystem::exists(*checked, error)) {
+            if (!name.empty()) {
+                return std::unexpected(Error(ErrorCategory::Scene, 50, "Prefab already exists."));
+            }
             continue;
         }
         if (auto saved = PrefabSerializer::SaveVariant(*checked, *level, assets, base); !saved) {

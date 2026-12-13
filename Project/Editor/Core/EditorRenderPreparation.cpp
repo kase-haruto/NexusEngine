@@ -251,7 +251,11 @@ PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::s
         } else {
             studioExtracted = EditorPreviewExtraction::ExtractStudio(app, studioLevel);
         }
-        if(extracted && app.modelLibrary_ && app.graphicsSystem_) {
+        // Sceneの抽出エラーで独立したPreviewのモデル解決まで止めない。
+        if((extracted || studioExtracted) && app.modelLibrary_ && app.graphicsSystem_) {
+            if (!extracted) {
+                app.renderScene_.primitives.clear();
+            }
             std::vector<ModelAssetLibrary::Request> requests;
             std::vector<ModelAssetLibrary::Request> previewRequests;
             requests.reserve(app.renderScene_.primitives.size());

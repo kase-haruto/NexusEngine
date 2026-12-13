@@ -74,6 +74,14 @@ struct MaterialInspectorDocument {
 };
 }
 
+namespace NexusEngine {
+// グラフ編集と同一の保存スナップショットを基準にタブの印を決める。
+bool ContentBrowserServices::MaterialDirty(const std::filesystem::path& file) const {
+    const auto it = materialDocuments.find(file);
+    return it != materialDocuments.end() && it->second && it->second->versioned != it->second->saved;
+}
+}
+
 namespace NexusEngine::UI {
 namespace {
 using Json = nlohmann::json;
@@ -2086,13 +2094,7 @@ void DrawMaterialDocument(const EditorContext& context, ContentBrowserServices& 
         };
         const auto result = write(next, before);
         if (result) {
-            context.properties.History().Record({"cb.saveAsset",
-                [write, before, next] {
-                    return write(before, next).has_value();
-                },
-                [write, before, next] {
-                    return write(next, before).has_value();
-                }});
+            // 材質の編集履歴は文書自身が保持する。保存でSceneやPrefabのDirtyを進めない。
             service.ApplyMaterialDraft(file, std::nullopt);
             document->original = next;
             document->saved = asset;
@@ -2127,12 +2129,27 @@ void DrawMaterialDocument(const EditorContext& context, ContentBrowserServices& 
         const auto name = AssetCatalog::Utf8(file.filename()) + (dirty ? " *" : "");
         EditorInlineIcon("asset_material");
         ImGui::TextUnformatted(name.c_str());
+        if (readOnly && !context.session.IsPlaying() && ImGui::Button("Duplicate to Project")) {
+            // 新規ファイルだけを作成する。元のIDやsidecarは複製せずProjectの登録処理に委ねる。
+            const auto target = UniqueMaterialCopy(project / file.filename(), file.extension().wstring());
+            const auto copied = SaveMaterialAsset(project, engine, target, document->versioned.dump(2) + "\n");
+            if (copied) {
+                ++*service.fileRevision;
+                service.materialEditorFile = target;
+                service.revealAsset = target;
+            } else {
+                document->error = copied.error().GetMessageText();
+            }
+        }
         const bool hasGraph = !instance && document->versioned.contains("graph");
         const bool shortcuts = IsMaterialEditorFocused() && !ImGui::GetIO().WantTextInput &&
             !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
         const bool validEdit = editable && dirty && document->versioned.is_object();
         ImGui::BeginDisabled(!validEdit);
-        const bool savePressed = MaterialToolbarButton("save", "Save");
+        const bool savePressed = MaterialToolbarButton("save", "Save") || service.saveAndClose == file;
+        if (service.saveAndClose == file) {
+            service.saveAndClose.clear();
+        }
         if (validEdit && (savePressed || (shortcuts && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S)))) {
             save();
         }
@@ -2213,13 +2230,23 @@ void DrawMaterialDocument(const EditorContext& context, ContentBrowserServices& 
             service.materialPreviewCameraRotation = {};
         };
         if (DrawPreviewOrbitSurface(texture, {width, width * 9.f / 16.f},
-            context.text.Text("viewport.previewPending"), service.materialPreviewYaw, service.materialPreviewPitch,
+            service.materialPreviewShape == 3 && service.materialPreviewModel.empty() ? "Select a model" :
+                service.previewFailure.empty() ? context.text.Text("viewport.previewPending") : "Preview unavailable",
+            service.materialPreviewYaw, service.materialPreviewPitch,
             service.materialPreviewDistance, service.materialPreviewPan, .4f, 3.f)) {
             focusPreview();
         }
         constexpr const char* shapes[]{"Sphere", "Cube", "Plane", "Model", "Cylinder"};
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
         ImGui::Combo("##PreviewShape", &service.materialPreviewShape, shapes, IM_ARRAYSIZE(shapes));
+        if (service.materialPreviewShape == 3 && service.materialPreviewModel.empty()) {
+            ImGui::TextWrapped("Select a model to preview.");
+        } else if (!service.previewFailure.empty()) {
+            ImGui::TextWrapped("%s", service.previewFailure.c_str());
+            if (ImGui::Button("Retry preview")) {
+                service.retryPreview = true;
+            }
+        }
         if (service.materialPreviewShape == 3 && context.assets) {
             PropertyDescriptor descriptor;
             descriptor.kind = PropertyKind::MeshAsset;
@@ -2836,7 +2863,13 @@ bool MaterialEditorPanel::IsScrollable() const noexcept {
 }
 
 bool IsMaterialEditorFocused() {
-    auto* window = ImGui::FindWindowByName("###MaterialEditor");
+    auto* window = ImGui::GetCurrentContext()->NavWindow;
+    while (window && (window->Flags & ImGuiWindowFlags_ChildWindow)) {
+        window = window->ParentWindow;
+    }
+    if (!window || std::string_view(window->Name).find("###MaterialEditor") == std::string_view::npos) {
+        return false;
+    }
     auto* focused = ImGui::GetCurrentContext()->NavWindow;
     // Docking の祖先は共有しても、別のドックタブのショートカットは妨げない。
     return window && focused && ImGui::IsWindowChildOf(focused, window, true, false);

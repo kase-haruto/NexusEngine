@@ -173,7 +173,7 @@ void ContentBrowserServices::UpdateSourceTypes(const TypeRegistry &types, const 
     dependencies.SetSourceTypes(std::move(bindings));
 }
 Result<std::filesystem::path> ContentBrowserServices::CreateMaterial(const std::filesystem::path& folder,
-    std::string_view name, const std::string& materialTemplate, const std::string& parent) {
+    std::string_view name, const std::string& materialTemplate, const std::string& parent, bool exactName) {
     const auto owner = RootFor(folder);
     if (!owner || roots[*owner].id != "Content" || roots[*owner].readOnly) {
         return std::unexpected(Error(ErrorCategory::Resource, 297, "Choose a writable Project Content folder."));
@@ -193,8 +193,11 @@ Result<std::filesystem::path> ContentBrowserServices::CreateMaterial(const std::
         document["parent"] = parent;
     }
     for (size_t index = 1; index < 10000; ++index) {
-        const auto file = folder / (std::string(name) + std::to_string(index) + extension);
+        const auto file = folder / ConvertString(std::string(name) + (exactName ? "" : std::to_string(index)) + extension);
         if (std::filesystem::exists(file)) {
+            if (exactName) {
+                return std::unexpected(Error(ErrorCategory::Resource, 297, "Material already exists."));
+            }
             continue;
         }
         const auto written = SaveMaterialAsset(catalog.Root(), engine, file, document.dump(2) + "\n");

@@ -50,6 +50,12 @@ namespace NexusEngine {
             const bool drawable = studioReady && materialPreview && !app.cameraPreviewScene_.primitives.empty() &&
                 app.cameraPreviewScene_.primitives.front().nodeEnd != 0;
             content->materialPreviewRendered = drawable ? content->materialPreviewRequest : std::string{};
+            // 非同期処理が終了しても範囲を解決できない場合には、待機表示を続けない。
+            if (drawable) {
+                content->previewFailure.clear();
+            } else if (studioReady && materialPreview && content->previewFailure.empty()) {
+                content->previewFailure = "No drawable mesh. Check the model and material references.";
+            }
         }
         if(app.cameraPreviewRenderer_) {
             app.cameraPreviewRenderer_->SetSkeletonPreview(studioReady && !materialPreview && app.workspace_->AnimationStudio().previewBones);

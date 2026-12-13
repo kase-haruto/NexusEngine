@@ -82,6 +82,11 @@ class ContentBrowserPanel final : public IEditorPanel {
     SourceCreationOptions pendingSourceOptions_;
     bool focusSourceName_ = false;
     bool waitingForCreation_ = false;
+    // 名前の確定までファイルも参照IDも生成しない。
+    std::optional<ContentAssetCreator> pendingCreator_;
+    std::filesystem::path creationFolder_;
+    std::array<char, 512> assetName_{};
+    std::string creationError_;
     bool sourceRequested_ = false, sourceCpp_ = false, sourceOpen_ = true;
     int sourceModule_ = 0;
     uint64_t sourceRevision_ = 0;
@@ -94,7 +99,7 @@ class ContentBrowserPanel final : public IEditorPanel {
     std::shared_ptr<const std::vector<AssetEntry>> merged_;
     std::vector<std::shared_ptr<const std::vector<AssetEntry>>> inputs_;
     std::string listingKey_;
-    bool showEngine_ = false, showEditor_ = false, showProject_ = true, showPlugins_ = true, recursive_ = false;
+    bool showEngine_ = false, showEditor_ = false, showProject_ = true, showDeveloper_ = false, showPlugins_ = false, recursive_ = false;
     ContentMutationService mutation_;
     bool mutationRequested_ = false;
     ContentImportService import_;

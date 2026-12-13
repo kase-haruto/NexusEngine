@@ -124,6 +124,8 @@ namespace NexusEngine {
 		[[nodiscard]] bool SetStaticLighting(PersistentId id, bool enabled);
 
 	private:
+        // Workspace切替時だけWorld、選択、Dirtyを一括で退避する。
+        friend class EditorWorkspace;
 		ReflectionRegistration reflection_; //< 編集・Play・復元で同じ登録関数を使う
         std::filesystem::path resourceRoot_; //< Editor hostが指定したProject Root。documentを交換しても保持する
         std::filesystem::path materialContentRoot_, engineMaterialContentRoot_;

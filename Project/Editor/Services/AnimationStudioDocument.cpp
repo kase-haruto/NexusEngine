@@ -178,6 +178,23 @@ Result<void> AnimationStudioDocument::SaveAll() {
     }
     return {};
 }
+// タブを閉じても他のドラフトの履歴は破棄しない。
+bool AnimationStudioDocument::DraftDirty(const std::string& path) const {
+    if (reference == path) {
+        return dirty;
+    }
+    for (const auto& draft : parked_) {
+        if (draft.reference == path) {
+            return draft.dirty;
+        }
+    }
+    return false;
+}
+void AnimationStudioDocument::CloseActive() {
+    dirty = false;
+    identity_.clear();
+    Activate(AnimationStudioDraft{});
+}
 void AnimationStudioDocument::DiscardOnExit() {
     dirty = false;
     parked_.clear();
