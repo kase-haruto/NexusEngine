@@ -1,4 +1,5 @@
 #include "PanelRegistry.h"
+#include "Editor/Core/EditorSession.h"
 #include "Editor/Services/LocalizationService.h"
 #include "ThirdParty/imgui/imgui.h"
 #include <algorithm>
@@ -30,13 +31,18 @@ void PanelRegistry::Clear() {
 }
 void PanelRegistry::Draw(const EditorContext& context, bool disableEditing, std::string_view editor, std::string_view suffix) {
     drawing_ = true;
-    for(auto& entry : entries_) if(entry.isOpen) {
+    for(auto& entry : entries_) {
         // 非表示の文書は破棄せず、描画要求と入力だけを止める。
         const auto id = entry.Id();
-        const bool specialist = id == "MaterialEditor" || id == "AnimationStudio";
+        const bool specialist = id == "MaterialEditor" || id == "AnimationStudio" || id == "InputConfiguration";
         const bool common = id.starts_with("ContentBrowser") || id == "Terminal" || id == "OutputLog";
         const bool prefabPanel = editor == "Prefab" && (id == "Viewport" || id == "Outliner" || id == "Details");
-        if (specialist ? id != editor : !editor.empty() && !common && !prefabPanel) {
+        // 入力診断中もGame Viewへ明示的にフォーカスを渡せるよう、Play中だけ同じViewportを表示する。
+        const bool inputViewport = editor == "InputConfiguration" && id == "Viewport" && context.session.IsPlaying();
+        if (!entry.isOpen && !inputViewport) {
+            continue;
+        }
+        if (specialist ? id != editor : !editor.empty() && !common && !prefabPanel && !inputViewport) {
             continue;
         }
         if(!entry.panel && entry.factory) entry.panel = entry.factory();
@@ -52,10 +58,10 @@ void PanelRegistry::Draw(const EditorContext& context, bool disableEditing, std:
         if(!entry.panel->IsScrollable()) {
             flags |= ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
         }
-        if(ImGui::Begin(title.c_str(), specialist ? nullptr : &entry.isOpen, flags)) {
+        if(ImGui::Begin(title.c_str(), (specialist || inputViewport) ? nullptr : &entry.isOpen, flags)) {
             // DisabledAlpha also dims Image vertices. Keep the runtime viewport at full
             // brightness while preventing edits in the other panels during Play.
-            ImGui::BeginDisabled(disableEditing && (!context.runtimeProperties || (entry.Id() != "Details" && entry.Id() != "Outliner")) && entry.Id() != "Viewport" && entry.Id() != "AnimationStudio" && entry.Id() != "CurveEditor");
+            ImGui::BeginDisabled(disableEditing && (!context.runtimeProperties || (entry.Id() != "Details" && entry.Id() != "Outliner")) && entry.Id() != "Viewport" && entry.Id() != "InputConfiguration" && entry.Id() != "AnimationStudio" && entry.Id() != "CurveEditor");
             entry.panel->Draw(context);
             ImGui::EndDisabled();
         }
@@ -69,7 +75,7 @@ void PanelRegistry::Open(std::string_view id) {
     for(auto& entry : entries_) {
         if(entry.Id() == id) {
             entry.isOpen = true;
-            if (id == "MaterialEditor" || id == "AnimationStudio") {
+            if (id == "MaterialEditor" || id == "AnimationStudio" || id == "InputConfiguration") {
                 requestedEditor = id;
             }
             // 既にdockされている非選択tabも表示する。Open要求を見えないtabへ送ったままにしない。

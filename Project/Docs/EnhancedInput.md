@@ -1,6 +1,6 @@
 # Enhanced Input
 
-キーボード、マウス、ゲームパッドを `Move` や `Jump` などのゲーム操作に割り当て、C++ と C# で同じ入力状態を読むためのガイドです。2026年12月1日時点の開発ソースを対象にしています。ご利用の SDK で使える機能は、そのバージョンの公開ヘッダー・変更点を確認してください。
+キーボード、マウス、ゲームパッドを `Move` や `Jump` などのゲーム操作に割り当て、C++ と C# で同じ入力状態を読むためのガイドです。2026年12月15日時点の開発ソースを対象にしています。ご利用の SDK で使える機能は、そのバージョンの公開ヘッダー・変更点を確認してください。
 
 - [Editor で入力を設定する](#editor)
 - [値の型と割り当ての例](#値の型と割り当ての例)
@@ -11,7 +11,7 @@
 
 ランタイムは `Config/Input.settings` version 2 を読み込む。旧 `InputMap.settings` version 1 からは変換ツールで新形式を生成できる。旧 `SetInputContext` / C++ `SetContext` の移行手順も下記に記載する。
 
-`InputFrame` はWindowが採取し、Game Viewのフォーカス判定を経て `GameRuntime` から `Level` へ渡る。`InputAssets` はAssetIdentity経由で定義を解決し、`EnhancedInputRuntime` がLevelごとの評価状態を持つ。C++とC#はGame Services経由で同じスナップショットを取得する。Editorの `InputConfigurationPanel` は定義の編集とPlay Levelからの診断表示を担当する。
+`InputFrame` はWindowが採取し、Game Viewのフォーカス判定を経て `GameRuntime` から `Level` へ渡る。`InputAssets` はAssetIdentity経由で定義を解決し、`EnhancedInputRuntime` がLevelごとの評価状態を持つ。C++とC#はGame Services経由で同じスナップショットを取得する。Editor の Enhanced Input ワークスペースは定義の編集と Play Level の診断表示を担当する。
 
 ## アセットとProject設定
 
@@ -25,16 +25,37 @@ Action IDはコードから使う意味的なID。ファイル名とは独立し
 
 ## Editor
 
-1. Content BrowserのAssets内で右クリック → 作成 → Input → Input Action / Input Mapping Context。
-2. 作成されたアセットを開くと、Tools → Enhanced Inputの編集Panelが開く。
-3. Actionに操作ID・表示名・説明・型・Modifier・Triggerを設定する。表示名と説明は省略できる。
-4. ContextにMappingを追加し、Actionアセットを選択してキー・パッド・軸と寄与 X/Y、Axis3D では X/Y/Z を設定する。Axis2D の Mapping では Add WASD で4方向を追加できる。初期MappingをWASDだけに置き換える場合は、追加後に元のMappingを削除する。W=(0,1)、S=(0,-1)、A=(-1,0)、D=(1,0)。Duplicate MappingでModifierも含めて複製できる。Search Mappingsでは表示名、操作ID、参照IDを検索できる。Actionが未選択または参照切れの場合はMappingの見出しに表示する。同一Contextで複数Actionが同じ物理入力を共有している場合と、Y寄与が最終的にXのみの型へ割り当てられている場合は、Mappingの詳細に表示する。
-5. Project Mapping ContextsへContextアセットを追加し、priorityとActive at Startを指定する。
-6. Save Input Changesで保存し、次のPlayから反映する。Refresh Assetsで候補を更新できる。
+**Tools → Enhanced Input** を選ぶと、Scene、Material、Prefab と同じタブ列にワークスペースが開きます。Content Browser から `.inputaction`／`.inputcontext` を開くと、対応する詳細へ移動します。タブのドッキングと列幅は Editor のワークスペースレイアウト設定に保存されます。
 
-Mapping ContextはActionごとに折りたたんで表示する。Bindingの見出しやModifierのハンドルをドラッグすると評価順を変更できる。Capture Buttonを開いてキー、マウスボタン、ゲームパッドボタンを押すと、そのBindingに登録する。Escやキャンセルで中止できる。Undo Input EditとRedo Input Editは開いている文書の入力編集を移動し、変更の永続化はSave Input Changesで行う。
+| 場所 | 操作 |
+| --- | --- |
+| 上部 | 保存、変更を破棄、Undo／Redo、再読み込み、検索。再読み込みは編集中ならアセット候補を更新し、保存済みなら設定と選択中のアセットを読み直します。 |
+| 左 | Input.settings、優先順位順の Mapping Context、型付きの Input Action 一覧。`+ 追加` で対応するアセットを作成します。選択中の登録済み Context の矢印で優先順を入れ替えます。同じ優先度では設定順を入れ替えます。 |
+| 中央 | 選択中の詳細。パンくずに編集階層が表示されます。パスとアセット ID はそれぞれコピーできます。 |
+| 右 | 選択中の Action の値、物理入力、Trigger、検証、設定の説明。Context の場合はプレビュー欄で対象 Action を選びます。 |
+| 下部 | 登録 Context 数、Action アセット数、選択中の Context の Binding 数と評価上限。 |
 
-Play中は編集を無効化するが、Live InputでFocus、最上位Context、各Actionの評価値とevent bitを確認できる。Physical Inputを展開すると、Levelが受け取ったキーボード・マウスの状態と各パッドの接続状態や値を確認できる。Evaluation Traceを展開すると、有効なContextの優先順位、MappingおよびActionのModifier適用前後、消費や遮断の理由を確認できる。開いている間だけ次の評価frameに診断収集を要求する。未保存の編集がある場合は別アセットへの切り替え・Editor終了を止め、保存またはDiscard and Reloadを要求する。保存時の外部編集も検出する。Save Allへ登録済み。
+### プロジェクト設定と Context
+
+1. 左列で対象 Context を選びます。未登録の場合は詳細からプロジェクトに追加できます。Input.settings から既存 Context の登録・解除もできます。
+2. Context ID、優先度、開始時の有効状態を設定します。優先度と開始時の有効状態は Input.settings に保存されます。実行時は大きい優先度から評価されます。
+3. Binding を追加し、Action と入力ソースを選びます。行を開くと入力割り当て、Pad slot、方向、寄与値、Modifier、複製、削除を操作できます。キーを押して割り当てる場合は、待機表示が出てからキー、マウスボタン、ゲームパッドボタンを押します。Esc で取り消せます。数値コードは入力コードの詳細で確認できます。
+4. Axis2D の Action には WASD をまとめて追加できます。W=(0,1)、A=(-1,0)、S=(0,-1)、D=(1,0) の既存 Binding が揃っている場合も十字図が表示されます。方向ピッカーで XY を指定し、Axis3D の Z を含めて数値欄から微調整できます。
+5. Binding の見出しをドラッグして並べ替えます。Modifier は各ハンドルをドラッグします。Binding の削除は Undo で取り消せます。
+
+### Action
+
+- **基本設定**でコード参照用の Action ID、表示名、説明、値の型、軸の合成方法を設定します。Action ID の変更時は、参照するコードも更新します。
+- **発火条件**で Trigger、作動しきい値、入力消費、Modifier を設定します。Hold・Tap・Double Tap では時間、Chord では参照先 Action ID を指定できます。
+- **使用箇所**には Context ごとの Binding 数と、その型を `World.ReadActions()` から読むコード例が表示されます。
+
+### 保存と診断
+
+保存した変更は次の Play から反映されます。編集中のアセットやプロジェクト設定に未保存の変更がある場合は、別の入力アセットへの切り替えやタブを閉じる前に保存または破棄します。保存は外部変更を検出し、Save All からも実行できます。Undo／Redo の内容をディスクに反映するには保存します。
+
+Play 中は編集操作が無効になります。下部のビューポートを表示してフォーカスを当てると、その入力を受けた Level の Action 値、イベント、物理入力を右列で確認できます。Live Input／詳細診断から Physical Input と Evaluation Trace を開けます。Trace は開いている間だけ収集を要求します。非 Play 時は Editor が取得できる物理入力を表示し、Action の評価値と発火状態は Play 時に表示します。
+
+検証欄では、参照切れ、Action ID の重複、同じ Context 内での物理入力の重複を確認できます。同じ Context 内の重複入力は共有されます。下位 Context への伝播は、優先順位と Action の入力消費設定に従います。
 
 Content Browserは既存の `settings.png` を代用表示する。以下のPNGを `Project/Resources/Editor/Icons` へ配置してエディタを再起動すると、作成メニューとアセット一覧のアイコンが切り替わる。
 
@@ -52,7 +73,7 @@ Content Browserは既存の `settings.png` を代用表示する。以下のPNG�
 | Axis2D | 水平移動や視点操作 | `Vector2("Move")` |
 | Axis3D | 3 軸の移動や入力値 | `Vector3("Fly")` |
 
-たとえば `Move` を Axis2D に設定し、Gameplay Context 内で WASD とゲームパッドの両方を同じ Action に割り当てます。WASD は Add WASD で設定できます。パッドは Left Stick X を `(1, 0)`、Left Stick Y を `(0, 1)` に割り当て、使う Gamepad Slot を選びます。Axis3D で上昇・下降を追加する場合は、それぞれ Z 寄与を `+1`、`-1` にします。
+たとえば `Move` を Axis2D に設定し、Gameplay Context 内で WASD とゲームパッドの両方を同じ Action に割り当てます。WASD は Context 詳細の WASD グループ追加から設定できます。パッドは Left Stick X を `(1, 0)`、Left Stick Y を `(0, 1)` に割り当て、使う Gamepad Slot を選びます。Axis3D で上昇・下降を追加する場合は、それぞれ Z 寄与を `+1`、`-1` にします。
 
 ### メニューを開いて入力を切り替える
 
@@ -137,7 +158,7 @@ const auto result = input.AddMappingContext("Menu", 100);
 
 ## 入力が反応しないとき
 
-1. Save Input Changes で保存して Play を開始し、Game View をクリックしてフォーカスを当てます。
+1. Enhanced Input で保存して Play を開始し、下部のビューポートをクリックしてフォーカスを当てます。
 2. Live Input で対象 Action が表示されるか確認します。表示されない場合は Project Mapping Contexts の登録、Active at Start、Mapping の Action 参照を確認します。
 3. Physical Input で押したキーやパッドの値を確認します。パッドでは接続状態と、Mapping が参照する Gamepad Slot も確認します。
 4. 物理入力が届いているのに Action が反応しない場合は、Evaluation Trace で優先順位、Modifier 適用前後、入力消費・保持抑止を確認します。Action 値が変化しても Triggered が出ない場合は Trigger の条件を確認します。

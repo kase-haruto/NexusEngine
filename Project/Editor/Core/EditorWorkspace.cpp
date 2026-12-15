@@ -551,7 +551,7 @@ void EditorWorkspace::RequestExit() {
         if(entry.Id() == "InputConfiguration" && entry.panel &&
             static_cast<InputConfigurationPanel*>(entry.panel.get())->HasUnsavedChanges()) {
             panels_.Open("InputConfiguration");
-            notifications_.Push("Save or discard Input Asset changes before exiting.", true);
+            notifications_.Push(text_.Text("input.workspace.unsavedClose"), true);
             return;
         }
     }
@@ -936,7 +936,9 @@ void EditorWorkspace::DrawWorkspaceBar() {
         activeEditor_ = "MaterialEditor";
         browser.materialEditorFile = file;
     };
-    if (requested == "AnimationStudio") {
+    if (requested == "InputConfiguration") {
+        activeEditor_ = requested;
+    } else if (requested == "AnimationStudio") {
         studioTab_ = true;
         activeEditor_ = requested;
     } else if (!browser.materialEditorFile.empty() &&
@@ -1059,6 +1061,31 @@ void EditorWorkspace::DrawWorkspaceBar() {
         };
         if (tab("asset_level", "Scene Editor", activeEditor_.empty(), dirtyWorld({}), false)) {
             pendingPrefab_ = std::filesystem::path{};
+        }
+        for (auto& entry : panels_.Entries()) {
+            if (entry.Id() != "InputConfiguration" || !entry.isOpen) {
+                continue;
+            }
+            auto* input = static_cast<InputConfigurationPanel*>(entry.panel.get());
+            const bool dirty = input && input->HasUnsavedChanges();
+            ImGui::PushID("InputConfiguration");
+            ImGui::SameLine(0, 1.f);
+            if (tab("asset_input_action", text_.Text("input.title"), activeEditor_ == entry.id, dirty, true)) {
+                activeEditor_ = entry.id;
+            }
+            if (closePressed) {
+                if (dirty) {
+                    activeEditor_ = entry.id;
+                    notifications_.Push(text_.Text("input.workspace.unsavedClose"), true);
+                } else {
+                    entry.isOpen = false;
+                    if (activeEditor_ == entry.id) {
+                        activeEditor_.clear();
+                    }
+                }
+            }
+            ImGui::PopID();
+            break;
         }
         for (const auto& file : prefabTabs_) {
             ImGui::SameLine(0, 1.f);
@@ -1252,7 +1279,8 @@ void EditorWorkspace::DrawWorkspaceBar() {
                 auto& saved = settings_.user.panels;
                 saved[entry.id + previousSuffix] = entry.isOpen;
                 const auto it = saved.find(entry.id + workspaceSuffix_);
-                entry.isOpen = it == saved.end() ? saved[entry.id] : it->second;
+                // Enhanced Inputは初回の編集面を広く確保する。補助パネルの開閉は個別に保存する。
+                entry.isOpen = it == saved.end() ? activeEditor_ != "InputConfiguration" && saved[entry.id] : it->second;
             }
         }
     }

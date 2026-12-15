@@ -1670,6 +1670,10 @@ int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    if (argc == 2 && std::string_view(argv[1]) == "--enhanced-input") {
+        InputConfigurationPanelIntegration();
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--content-browser-extended") {
         NexusEngine::Tests::RunContentBrowserExtendedTests();
         return 0;
