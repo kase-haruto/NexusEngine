@@ -712,6 +712,40 @@ namespace NexusEngine {
         }
         if (actor || payload) {
             const auto mouse = ImGui::GetIO().MousePos;
+            // 材質は配置用の床面フォールバックを使わず、実際にヒットした範囲だけを対象にする。
+            if (payload && context.content) {
+                const auto dropped = multi ? ContentDragPayload::Decode(payload->Data, static_cast<size_t>(payload->DataSize))
+                                           : ContentDragPayload::Legacy(payload->Data, static_cast<size_t>(payload->DataSize));
+                if (dropped && dropped->size() == 1 &&
+                    (dropped->front().extension() == ".nxmat" || dropped->front().extension() == ".nxmatinstance")) {
+                    const float x = (mouse.x - origin.x) / size.x;
+                    const float y = (mouse.y - origin.y) / size.y;
+                    if (!tools_.SubmeshMode()) {
+                        ImGui::SetTooltip("%s", context.text.Text("viewport.submeshOff").c_str());
+                    } else if (payload->IsDelivery()) {
+                        const auto& file = dropped->front();
+                        auto reference = context.content->StableReference(file);
+                        if (!reference && context.browser) {
+                            const auto root = context.browser->RootFor(file);
+                            if (root && context.browser->roots[*root].engine) {
+                                reference = context.browser->roots[*root].catalog->StableReference(file);
+                                if (reference) {
+                                    reference->insert(0, "engine://");
+                                }
+                            }
+                        }
+                        if (!reference || !tools_.AssignSubmeshMaterial(x, y, *reference)) {
+                            NEXUS_LOG_WARNING("ContentBrowser", "Drop one material onto a visible submesh.");
+                        } else if (context.browser) {
+                            context.browser->ClearSelection();
+                        }
+                    } else if (const auto hit = tools_.QuerySurface(x, y)) {
+                        ImGui::SetTooltip("Mesh %u / Submesh %u", hit->part.first, hit->part.second);
+                    }
+                    ImGui::EndDragDropTarget();
+                    return;
+                }
+            }
             const auto id = actor ? std::string_view(static_cast<const char*>(actor->Data), actor->DataSize) : std::string_view{};
             const auto entries = context.sceneEdits.Placeables();
             const auto entry = std::ranges::find(entries, id, &SceneEditService::Placeable::id);

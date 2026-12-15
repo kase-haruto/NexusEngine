@@ -4,7 +4,7 @@
 
 参照保存・時計・タイマー・固定更新・Collider／衝突レイヤーの追加APIは[利用ガイド](GameReferencesTimePhysicsREADME.md)を参照してください。
 
-更新日: 2026-11-14。現在の公開ヘッダーとManaged sourceを基準にした一覧。
+更新日 2026-12-14。現在の公開ヘッダーとManaged sourceを基準にした一覧。
 
 対象はGame Project向けAPI。Engine / Renderer / Editor内部の全クラス一覧ではない。C++とC#は同じECS / Entity / Level / Componentを操作する。Game DLLからSceneやRendererの内部実装へ直接依存する構成は推奨APIに含めない。
 
@@ -132,6 +132,8 @@ Namespaceは`Nexus.Managed`。主なsource: [GameWorld.cs](../Managed/Nexus.Mana
 | HasTransform | bool | Transformの存在確認 |
 | TryGetTransform(out LocalTransform value) | bool | Entity / Transform不在ならfalse。その他の失敗は例外 |
 | Transform | LocalTransform、get / set | Local値の一括コピー・反映 |
+| Local | LocalTransformProxy | 親空間の位置・回転・拡縮を直接編集。ScriptBehaviour.Local と共通 |
+| WorldPosition | Vector3、get | 現在のWorldMatrixで原点を変換したワールド位置。読み取り専用 |
 | HasScript | bool | ScriptComponentの存在確認 |
 | ScriptEnabled | bool、get / set | 旧主Scriptだけの有効化。各ScriptはGameScript.Enabledで操作 |
 | SetScript<T>(bool enabled = true) | void | T : ScriptBehaviour。旧主Scriptだけを設定・置換。追加Scriptは維持 |
@@ -152,6 +154,27 @@ Namespaceは`Nexus.Managed`。主なsource: [GameWorld.cs](../Managed/Nexus.Mana
 | Identity | static LocalTransform | 原点・単位Quaternion・Scale=1 |
 
 取得後に値を変更し、`Entity.Transform = value`で反映する。Native Componentへの参照ではない。
+
+### Localで直接編集する
+
+`Entity.Local` と `ScriptBehaviour.Local` は同じプロキシを返す。位置と回転は親空間基準で、親のないEntityではワールド基準と一致する。親の変換を逆算するワールド位置のsetterは提供しない。WorldMatrixの更新は従来のTransformシステムの評価時点に従う。
+
+```csharp
+// ScriptBehaviour.OnUpdate(float deltaTime) 内。using System.Numerics が必要。
+Local.Position += new Vector3(0, 0, 1) * speed * deltaTime;
+Local.Rotation = GameMath.EulerDegrees(new Vector3(0, 90, 0));
+Local.Scale = new Vector3(2, 2, 2);
+Local.EulerAngles += new Vector3(0, 15 * deltaTime, 0);
+Vector3 direction = Local.Forward;
+```
+
+| メンバ | 読み書きと意味 |
+|---|---|
+| Position / Rotation / Scale | Vector3 / Quaternion / Vector3。LocalTransformのTranslation / Rotation / Scaleに対応 |
+| EulerAngles | Vector3、度。X pitch、Y yaw、Z roll。書き込みはGameMath.EulerDegrees、読み取りはGameMath.ToEulerDegrees。等価な別の角度に戻ることがある。pitchが±90度のときはrollを0にまとめる |
+| Forward / Right / Up | 読み取り専用。+Z / +X / +YをLocal回転で親空間へ向けた単位ベクトル。拡縮と親の回転を含めない |
+
+プロキシはEntityラッパー単位で再利用し、Transformの値はキャッシュしない。各getterは40バイトのLocalTransformを1回取得する。各setterは最新値を1回取得し、対象成分を変え、直ちに全体を1回書き戻す。`+=` なら取得2回と書き込み1回になる。複数成分をまとめて変える場合は従来の `Entity.Transform` の一括取得・代入が効率的。Vector3の1成分だけなら変数にコピーしてから代入する。所有スレッド、Entity世代、停止済みセッション、Reload中の書き込み制限は従来と共通。
 
 <a id="managed-components"></a>
 ## C#：Component・Query・バッチ
@@ -194,7 +217,7 @@ Play Worldへの更新であり、EditorのUndo履歴や編集Levelへの自動�
 <a id="managed-script"></a>
 ## C#：Script・公開Property
 
-Source: [ScriptBehaviour.cs](../Managed/Nexus.Managed/ScriptBehaviour.cs)、[ExposeAttribute.cs](../Managed/Nexus.Managed/ExposeAttribute.cs)。Entityごとに異なるTypeのScriptを最大32件扱うソース実装を追加した。実行未検証。詳細は[複数Script](MultipleScriptsREADME.md)。同じ正規Typeの複数instanceは対象外。
+Source: [ScriptBehaviour.cs](../Managed/Nexus.Managed/ScriptBehaviour.cs)、[ExposeAttribute.cs](../Managed/Nexus.Managed/ExposeAttribute.cs)。Entityごとに最大32件の関連付けを扱う。各インスタンスの有効状態と接触配送は個別に判定する。詳細は[複数Script](MultipleScriptsREADME.md)。
 
 GameScriptはEntity / TypeId / IsAttached / Enabled / Remove()を提供する。EnabledとRemoveは自身の関連付けtokenを検査する。Entity.ScriptEnabledは旧主Scriptだけ、引数なしのEntity.RemoveScript()は従来互換の全解除。公開Propertyと有効状態は共通Metadata/Detailsで編集し、有効状態のProperty ID `@enabled`は予約する。
 
@@ -204,7 +227,11 @@ GameScriptはEntity / TypeId / IsAttached / Enabled / Remove()を提供する。
 |---|---|---|
 | Entity | public | 関連付けられた共通Entity。未関連付け時は例外 |
 | World | public | Entity.World |
-| Enabled | public get / set | Entity.ScriptEnabled |
+| Enabled | public get / set | 自分自身の関連付けの有効状態 |
+| Local | public get | Entity.Localと同じ親空間プロキシ |
+| OnFixedUpdate(float fixedDeltaTime) | protected virtual | 各物理ステップの前 |
+| OnCollisionEnter / Stay / Exit | protected virtual | 通常の接触。引数はCollision |
+| OnTriggerEnter / Stay / Exit | protected virtual | センサー接触。引数はCollision |
 | Lifetime | protected CancellationToken | Stop / Reloadでcancel。自前workerの終了確認はゲーム側で行う |
 | TrackResource<T>(T resource) where T : IDisposable | protected T | event購読等の解除を登録。所有Thread限定、終了時に逆順Dispose |
 | OnCreate() | protected virtual | 関連付けごとの初期化。無効状態でも呼ばれる |
@@ -215,6 +242,24 @@ GameScriptはEntity / TypeId / IsAttached / Enabled / Remove()を提供する。
 
 LifecycleはRuntimeが呼ぶ。ゲーム側から直接Create / Update等を呼ぶAPIは公開していない。通常はCreate → Enable → Updateの繰り返し → Disable → Destroy。Entityがすでに破棄されている場合のcleanupでは、そのEntityのPropertyへアクセスしない。
 
+### 接触コールバック
+
+```csharp
+protected override void OnCollisionEnter(Collision c) => World.Log($"接触位置 {c.Point} 法線 {c.Normal}");
+protected override void OnCollisionStay(Collision c) { }
+protected override void OnCollisionExit(Collision c) => World.Log($"相手の生存 {c.Other.IsAlive}");
+protected override void OnTriggerEnter(Collision c) => World.Log("進入");
+protected override void OnTriggerStay(Collision c) { }
+protected override void OnTriggerExit(Collision c) => World.Log("退出");
+```
+
+GameRuntimeは各固定ステップで `OnFixedUpdate`、物理計算とTransform評価、接触の順に処理し、そのフレームの全ステップが終わってから `OnUpdate` を呼ぶ。ステップがないフレームでは再送しない。1フレームに複数回の通知があり得る。旧Bootstrapには未対応の通知を送らないため、利用にはエンジンとBootstrapの両方を更新する。
+
+- 物理側が接触点をEntityペアに集約する。各ステップ・各ペア・各 `PhysicsContactKind` につき、有効な各Scriptに1回ずつ通知する。同じステップで接触して離れた場合はEnterとExitの両方が届く。片方でもセンサーならTrigger系だけに届く。
+- `Collision.Other` は相手のEntityハンドル。Pointはワールド接触点、Normalは受け手から相手側へのワールド法線で、相手には反転した値が届く。KindとIsSensorは元のPhysicsContactと共通。Exitでは最後の接触情報を使い、相手が既に破棄されていれば `Other.IsAlive` はfalse。コンポーネントを参照する前に確認する。
+- 所有スレッドで各通知の直前に関連付けと有効状態を確認する。無効化、削除、例外で停止したScriptには配送しない。新規追加は初期化と有効化を終えてから対象になる。
+- `World.GetPhysicsContacts(out dropped)` の非消費スナップショットを使う。上限は既存の4096件。ポーリングと `World.EnablePhysicsContactEvents` による購読は引き続き利用でき、コールバック用に購読する必要はない。
+
 ### Attribute
 
 | Attribute / 設定 | 意味 |
@@ -224,10 +269,47 @@ LifecycleはRuntimeが呼ぶ。ゲーム側から直接Create / Update等を呼�
 | ScriptType.Aliases | 過去のType ID。FullNameも互換名として扱う |
 | [Expose] | public Propertyを共通Details・Level保存へ公開。field用Attributeではない |
 | Expose.Id | 保存用Property ID。省略時はProperty名 |
-| Expose.Label | 表示名。IDとは独立 |
+| Expose.Label | 表示名。省略時は明示したInspectorName、次に保存Idを使う |
 | Expose.Aliases | 過去のProperty ID。暗黙の型変換を保証しない |
 
-Expose対応型はbool / int / float / string / Vector2・3・4。Native Bindingの型一覧とは異なる。publicなget / setが必要で、static / indexer / init-only / 未対応型などは拒否する。constructor / 公開getterはMetadata生成時にも実行されるため、World非依存で副作用のない実装にする。
+[SerializeField] は書き込み可能なインスタンスフィールドに付ける。privateも対象。static、readonly、[NonSerialized]との併用は不可。[Expose] はpublicなget / setを持つインスタンスプロパティに付ける。indexerとinit-onlyは不可。
+
+```csharp
+public enum Mode { Idle = -1, Walk = 2 }
+[Serializable] public struct Tuning { public double Delay; public Vector3 Offset; }
+
+[SerializeField(Id = "jumpPower", Label = "ジャンプ力", Aliases = new[] { "power" })]
+private float jump = 3;
+[SerializeField(Id = "mode")] public Mode Current = Mode.Idle;
+[SerializeField] public string[] Names = { "Start", "Goal" };
+[Expose("steps")] public List<Mode> Steps { get; set; } = new() { Mode.Walk };
+[Expose] public double Seconds { get; set; }
+[SerializeField] public Tuning Settings;
+```
+
+両属性ともIdを省略するとC#のメンバ名が保存Idになる。表示名はLabel、[InspectorName]、保存Idの順で決まり、IdのみならId、すべて省略すればメンバ名になる。表示だけの変更では保存Idを変えない。Id変更時は同じ型のまま `Aliases = new[] { "旧Id" }` または `[FormerlySerializedAs("旧Id")]` を付ける。正規Idを優先し、次に旧Idを探索する。次回の編集・キャプチャでは正規Idへ書き、旧値や未知の型キーを保持する。
+
+Idは空文字不可、UTF-8で512バイト以内、制御文字不可。大文字・小文字を区別し、同一Script内の継承元を含めてフィールド・プロパティとその別名は重複不可。`@enabled` は関連付けの予約Id。各メンバの別名は256個、Scriptあたりの公開メンバは256個まで。
+
+### 保存可能な値とDetails
+
+[SerializeField]と[Expose]は同じ型検証・保存処理を使う。コンパイルできる[サンプルスクリプト](Samples/LocalMover.cs)を参照。
+
+| 型 | 編集・制限 |
+|---|---|
+| bool / int / float / double / string / Vector2・3・4 | 数値は有限値。doubleは倍精度で保存。文字列はUTF-8で16,384バイト以内、NUL不可 |
+| enum | int基底、1〜256個の名前。Detailsでは選択式。保存する数値を変えないこと |
+| 1次元配列 / List&lt;T&gt; | 上記の基本型・ベクトル・enumを要素にできる。0〜256要素。Detailsで展開し、＋で末尾に追加、−で削除、上下矢印で並び替える。nullの本体とnull要素、配列の配列、多次元配列は不可 |
+| [Serializable] の独自クラス・構造体 | publicフィールドと`[SerializeField]`を付けた非公開フィールドを対象とする。各型1〜64フィールド、最上位を含め5階層まで。クラスにはpublic引数なしコンストラクタが必要。継承・ジェネリック型・循環・null・独自型のコレクションは対象外。値として復元し、参照の同一性は保存しない |
+| EntityReference / ComponentReference / PrefabReference / InputActionReference / InputMappingContextReference | 従来の参照形式を維持。コレクションの要素には指定できない |
+
+メタデータ生成時は別プロセスでスクリプトを生成し、フィールド初期化子と公開getterを実行する。独自型は復元時にも生成される。初期化やgetterは副作用を避け、WorldやEntityに依存させない。ゲーム側の初期化は `OnCreate` に書く。スクリプト状態の上限は関連付けごとに256 KiB、Entity全体で1 MiB、メタデータは1 MiB。個別の上限内でも合計サイズが超過すれば保存できない。
+
+### 既存データとバージョン
+
+今回のスクリプト拡張ではLevelの形式とスクリプト状態の `schemaVersion = 1` を維持する。既存の型キー・保存Id・値は変換不要。新規の型キーは `Double`、`Enum`、`Array:要素型`、`List:要素型`、`Record:完全型名`。enumは整数、コレクションは順序付きJSON配列、独自型はフィールドIdをキーとするオブジェクトで保存する。異なる型キー間の自動変換は行わない。
+
+生成するメタデータは従来型だけならv1、拡張型を含む場合はv2。v2では `shape` に選択肢、要素型、子フィールドを記録する。更新済みエディタは両方を読める。既存Levelを開くための一括移行は不要。新APIを使う場合は更新済みエンジンのManaged APIとBootstrapを使い、ゲームスクリプトを再ビルドしてメタデータを再生成する。旧エディタではv2を編集できない。
 
 <a id="managed-native"></a>
 ## C#：Native API・Event

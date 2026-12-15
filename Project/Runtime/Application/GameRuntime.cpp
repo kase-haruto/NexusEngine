@@ -304,6 +304,14 @@ Result<void> GameRuntime::UpdateWorld(float deltaTime) {
             }
             if(gameApi_ && !pendingStop_) {
                 gameApi_->PublishPhysicsContacts();
+                // 次の固定stepで接触一覧が置換される前に、購読queueと独立して配送する。
+                if (csharpRuntime_ && !level_->PhysicsContacts().empty()) {
+                    auto delivered = csharpRuntime_->DispatchContacts();
+                    if (!delivered) {
+                        pendingStop_ = true;
+                        return delivered;
+                    }
+                }
             }
             if(pendingStop_) {
                 return {};

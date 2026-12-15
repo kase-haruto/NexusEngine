@@ -689,6 +689,17 @@ namespace NexusEngine {
         };
         // Scalar/Colorの値はVariantを増やさず、Frame別のBufferから全パスへ渡す。
         for (const auto& object : renderScene_->primitives) {
+            // 部分指定でも同じGraphのパラメータ領域を共有し、描画前にまとめて転送する。
+            if (object.resolvedSubmeshes) {
+                for (const auto& [slot, asset] : *object.resolvedSubmeshes) {
+                    const auto* partProgram = asset.graphProgram.get();
+                    if (partProgram && !partProgram->parameters.empty() &&
+                        graphParameterOffsets.try_emplace(partProgram,
+                            static_cast<uint32_t>(packedGraphParameters.size() * sizeof(std::array<float, 4>))).second) {
+                        appendParameters(*partProgram);
+                    }
+                }
+            }
             const auto* program = object.graphProgram.get();
             if (!program || program->parameters.empty()) continue;
             const auto saved = object.slotMaterialOverrides.find(static_cast<uint32_t>(object.assetSurface.slot));
@@ -755,8 +766,9 @@ namespace NexusEngine {
             if (uploaded) graphParameterIndex = *uploaded;
             else NEXUS_LOG_ERROR("MaterialGraph", uploaded.error().GetMessageText());
         }
-        const auto setGraphInputs = [&](PrimitiveDrawData& data, const PrimitiveRenderItem& object, uint32_t slot) {
-            const auto& program = *object.graphProgram;
+        const auto setGraphInputs = [&](PrimitiveDrawData& data, const PrimitiveRenderItem& object, uint32_t slot,
+                                        const MaterialGraphProgram* partProgram = nullptr) {
+            const auto& program = partProgram ? *partProgram : *object.graphProgram;
             const auto& inputs = program.inputs;
             unsigned mask = program.outputMask;
             const auto maskOverrides = [&](const DynamicMaterialValues& values) {
@@ -772,14 +784,14 @@ namespace NexusEngine {
             if (saved != object.slotMaterialOverrides.end()) {
                 maskOverrides(saved->second);
             }
-            if (object.dynamicMaterial) {
+            if (!partProgram && object.dynamicMaterial) {
                 maskOverrides(*object.dynamicMaterial);
             }
             data.graphBaseColor = inputs.baseColor;
             data.graphPbr = {inputs.metallic, inputs.roughness, 0, static_cast<float>(mask)};
             data.graphEmissive = {inputs.emissive[0], inputs.emissive[1], inputs.emissive[2], graphTime};
             data.graphTint = object.tint;
-            const auto instance = instanceGraphOffsets.find(&object);
+            const auto instance = partProgram ? instanceGraphOffsets.end() : instanceGraphOffsets.find(&object);
             const auto offset = instance != instanceGraphOffsets.end() ? instance->second.first :
                 program.parameters.empty() ? 0 : graphParameterOffsets.at(&program);
             const bool dynamicSwitches = instance != instanceGraphOffsets.end() && instance->second.second;
@@ -959,9 +971,17 @@ namespace NexusEngine {
 						const ModelMaterial&	   material	   = model_.GetMaterials()[submesh.materialSlot];
 						drawData_.textureIndex				   = gpuMaterial.textureRef.index;
                         const bool assetSlot = object.assetSurface.AppliesTo(submesh.materialSlot, object.materialBegin);
-                        const bool blended = assetSlot && object.assetAlphaBlend;
-                        drawData_.padding = assetSlot ? object.assetAlphaCutoff : -1;
-                        drawData_.opticalPadding = {assetSlot && object.assetUnlit ? 1U : 0U, blended ? 1U : 0U};
+                        const ResolvedMaterialAsset* part = nullptr;
+                        if (object.resolvedSubmeshes) {
+                            const auto found = object.resolvedSubmeshes->find(submesh.materialSlot - object.materialBegin);
+                            if (found != object.resolvedSubmeshes->end()) {
+                                part = &found->second;
+                            }
+                        }
+                        const bool blended = part ? part->alphaBlend : assetSlot && object.assetAlphaBlend;
+                        const bool unlit = part ? part->unlit : assetSlot && object.assetUnlit;
+                        drawData_.padding = part ? part->alphaCutoff : assetSlot ? object.assetAlphaCutoff : -1;
+                        drawData_.opticalPadding = {unlit ? 1U : 0U, blended ? 1U : 0U};
 						drawData_.samplerIndex				   = gpuMaterial.samplerRef.index;
 						drawData_.normalTextureIndex = gpuMaterial.normalRef.index;
 						drawData_.normalSamplerIndex = gpuMaterial.normalSamplerRef.index;
@@ -970,6 +990,10 @@ namespace NexusEngine {
 						drawData_.uvTransform = object.uvTransform;
                         drawData_.textureProjection = assetSlot && object.assetProjection[0] > 0 ?
                             object.assetProjection : object.textureProjection;
+                        if (part && object.textureProjection[0] <= 0) {
+                            drawData_.textureProjection = {part->worldTileSize, part->projectionSharpness,
+                                part->objectAligned ? 1.f : 0.f, 0};
+                        }
                         drawData_.pbrParameters = {material.metallicFactor, material.roughnessFactor, material.normalScale, 0};
 						drawData_.emissiveOcclusion = {material.emissiveFactor[0], material.emissiveFactor[1], material.emissiveFactor[2], material.occlusionStrength};
 						drawData_.extraMaps = {gpuMaterial.emissiveRef.index, gpuMaterial.emissiveSamplerRef.index, gpuMaterial.occlusionRef.index, gpuMaterial.occlusionSamplerRef.index};
@@ -993,9 +1017,10 @@ namespace NexusEngine {
 						}
 
                         GraphPipelines* graph = nullptr;
-                        if (assetSlot && object.graphProgram && (object.graphProgram->parameters.empty() || graphParameterIndex != 0)) {
-                            setGraphInputs(drawData_, object, submesh.materialSlot);
-                            graph = FindMaterialGraphPipeline(*object.graphProgram, drawData_.graphParameters[3] != 0);
+                        const auto* program = part ? part->graphProgram.get() : assetSlot ? object.graphProgram.get() : nullptr;
+                        if (program && (program->parameters.empty() || graphParameterIndex != 0)) {
+                            setGraphInputs(drawData_, object, submesh.materialSlot, part ? program : nullptr);
+                            graph = FindMaterialGraphPipeline(*program, drawData_.graphParameters[3] != 0);
                         }
 
                         const auto        drawDataBytes = std::as_bytes(std::span(&drawData_, 1));
@@ -1012,7 +1037,10 @@ namespace NexusEngine {
 							NEXUS_LOG_ERROR("Graphics", writeResult.error().GetMessageText());
 							continue;
 						}
-                        if (object.selected && graph && drawData_.padding >= 0) {
+                        // 輪郭マスクだけを選択範囲へ絞り、他の面の通常描画は維持する。
+                        const bool selected = object.selected && (!object.selectedSubmesh ||
+                            *object.selectedSubmesh == SubmeshKey{meshIndex - object.meshBegin, static_cast<uint32_t>(submeshIndex)});
+                        if (selected && graph && drawData_.padding >= 0) {
                             // 同じGraph PSとUVで選択マスクのAlpha Clipを評価する。
                             if (drawIndex == drawBuffers_.size()) {
                                 auto buffer = std::make_unique<ConstantBuffer>();
@@ -1031,7 +1059,7 @@ namespace NexusEngine {
                             } else {
                                 NEXUS_LOG_ERROR("Graphics", written.error().GetMessageText());
                             }
-                        } else if (object.selected) {
+                        } else if (selected) {
                             selectionDraws_.push_back({mesh, &drawBuffer, submesh});
                         }
                         if (blended) {

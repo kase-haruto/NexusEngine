@@ -160,6 +160,8 @@ Result<void> GameApplication::ResolveDrawRanges() {
             return std::unexpected(Error(ErrorCategory::Resource, 48,
                 "Game requested an asset not prepared at startup: " + item.meshAsset + " / " + item.baseColorTexture));
         item.nodeBegin = range->begin; item.nodeEnd = range->end; item.materialBegin = range->materialBegin;
+        item.meshBegin = range->meshBegin;
+        item.resolvedSubmeshes = range->resolvedSubmeshes;
         range->ResolveAnimation(item);
         if(item.shape != PrimitiveShape::Asset) item.nodeIndex = PrimitiveRenderItem::kAllNodes;
         if(item.nodeIndex != PrimitiveRenderItem::kAllNodes) {

@@ -276,6 +276,8 @@ PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::s
                 if(range) {
                     item.nodeBegin = range->begin; item.nodeEnd = range->end;
                     item.materialBegin = range->materialBegin;
+                    item.meshBegin = range->meshBegin;
+                    item.resolvedSubmeshes = range->resolvedSubmeshes;
                     range->ResolveAnimation(item);
                     if(item.shape != PrimitiveShape::Asset) item.nodeIndex = PrimitiveRenderItem::kAllNodes;
                     if(item.nodeIndex != PrimitiveRenderItem::kAllNodes) {
@@ -288,6 +290,8 @@ PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::s
                     if(!studio && previous != previousPrimitives.end() && app.uploadedAssetRevision_ == previousAssetRevision) {
                         item.nodeBegin = previous->nodeBegin; item.nodeEnd = previous->nodeEnd;
                         item.nodeIndex = previous->nodeIndex; item.materialBegin = previous->materialBegin;
+                        item.meshBegin = previous->meshBegin;
+                        item.resolvedSubmeshes = previous->resolvedSubmeshes;
                         item.animation = previous->animation;
                     } else item.nodeEnd = 0;
                 }

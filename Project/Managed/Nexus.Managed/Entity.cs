@@ -63,6 +63,9 @@ public sealed class Entity : IEquatable<Entity>
     public bool TryGetTransform(out LocalTransform value) => World.TryTransform(Handle, out value);
     /// <summary>エンティティのローカル座標での移動、回転、拡大率を取得または設定します。</summary>
     public LocalTransform Transform { get => World.Transform(Handle); set => World.Transform(Handle, value); }
+    // プロキシはEntityに一つだけ遅延生成。値をキャッシュせず毎回Worldの検証を通す。
+    private LocalTransformProxy? local;
+    public LocalTransformProxy Local => local ??= new LocalTransformProxy(this);
     public Matrix4x4 LocalMatrix { get { var value = Transform; return GameMath.TRS(value.Translation, value.Rotation, value.Scale); } }
     /// <summary>現在のLocal値と親階層から計算したコピー。Engine側のmatrix cache更新を待たない。</summary>
     public Matrix4x4 WorldMatrix => World.ReadWorldMatrix(this);
@@ -100,4 +103,31 @@ public sealed class Entity : IEquatable<Entity>
     public override int GetHashCode() => Handle.GetHashCode();
     public static bool operator ==(Entity? left, Entity? right) => ReferenceEquals(left, right) || (left is not null && left.Equals(right));
     public static bool operator !=(Entity? left, Entity? right) => !(left == right);
+}
+
+/// <summary>親空間のLocal Transform。各setterは他の成分を最新値から保持して即時反映する。</summary>
+public sealed class LocalTransformProxy
+{
+    private readonly Entity owner;
+    internal LocalTransformProxy(Entity entity) => owner = entity;
+    public Vector3 Position {
+        get => owner.Transform.Translation;
+        set { var pose = owner.Transform; pose.Translation = value; owner.Transform = pose; }
+    }
+    public Quaternion Rotation {
+        get => owner.Transform.Rotation;
+        set { var pose = owner.Transform; pose.Rotation = value; owner.Transform = pose; }
+    }
+    public Vector3 Scale {
+        get => owner.Transform.Scale;
+        set { var pose = owner.Transform; pose.Scale = value; owner.Transform = pose; }
+    }
+    public Vector3 EulerAngles {
+        get => GameMath.ToEulerDegrees(Rotation);
+        set => Rotation = GameMath.EulerDegrees(value);
+    }
+    // 親空間での回転軸。親のWorld変換や負のScaleは含めない。
+    public Vector3 Forward => Vector3.Transform(Vector3.UnitZ, GameMath.NormalizeRotation(Rotation));
+    public Vector3 Right => Vector3.Transform(Vector3.UnitX, GameMath.NormalizeRotation(Rotation));
+    public Vector3 Up => Vector3.Transform(Vector3.UnitY, GameMath.NormalizeRotation(Rotation));
 }

@@ -10,6 +10,7 @@
 #include "Runtime/Scene/Components/ExponentialHeightFogComponent.h"
 #include "Runtime/Scene/Components/SkyRendererComponent.h"
 #include "Runtime/Scene/Components/FogComponent.h"
+#include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -223,6 +224,14 @@ bool ViewportTools::IsObservingPlay() const noexcept {
 
 void ViewportTools::Prepare(RenderScene& frame, float aspect) {
     frame_ = &frame;
+    // 選択は編集文書内のみ有効。統合モデルの再構築後もローカル番号を使う。
+    if (partGeneration_ != session_.Generation() || partOwner_ != session_.GetSelection() ||
+        session_.Selection().All().size() != 1 || session_.IsPlaying() || session_.HasAnimationPreview()) {
+        selectedPart_.reset();
+    }
+    for (auto& item : frame.primitives) {
+        item.selectedSubmesh = item.selected ? selectedPart_ : std::nullopt;
+    }
     if (session_.IsPlaying()) {
         // 実行中のWorldを抽出した後、Editorへ表示する描画カメラだけを差し替える。
         if (IsObservingPlay()) {
@@ -276,6 +285,24 @@ bool ViewportTools::Pick(float x, float y, bool toggle, bool additive) {
     if (session_.IsPlaying() || session_.HasAnimationPreview() || IsManipulating() || gizmoOwnsMouse_ ||
         blockedUntilRelease_ || !frame_ || !frame_->camera || !std::isfinite(x) || !std::isfinite(y) ||
         x < 0 || x > 1 || y < 0 || y > 1) {
+        return false;
+    }
+    if (submeshMode_) {
+        const auto hit = QuerySurface(x, y);
+        auto* level = session_.GetLevel();
+        if (hit && level && level->GetScene()) {
+            auto entity = level->GetScene()->GetEntity(hit->entity);
+            if (const auto* owner = entity.GetComponent<PersistentIdComponent>()) {
+                properties_.Commit();
+                session_.Selection().Select(owner->value);
+                partOwner_ = owner->value;
+                partGeneration_ = session_.Generation();
+                selectedPart_ = hit->part;
+                return true;
+            }
+        }
+        selectedPart_.reset();
+        session_.Selection().Clear();
         return false;
     }
     const auto id = HitTest(x, y);
@@ -395,7 +422,8 @@ std::optional<ViewportTools::SurfaceHit> ViewportTools::QuerySurface(float x, fl
             const size_t count = mesh.indexData.size()/(mesh.indexFormat == IndexFormat::UInt16 ? 2 : 4);
             const size_t vertices = mesh.vertexData.size()/mesh.vertexStride;
             const auto vertex = [&](uint32_t index) { return skinned ? deformed[meshIndex][index] : Vertex(mesh,index); };
-            for(const auto& sub : mesh.submeshes) {
+            for (uint32_t part = 0; part < mesh.submeshes.size(); ++part) {
+                const auto& sub = mesh.submeshes[part];
                 if(sub.firstIndex > count || sub.indexCount > count-sub.firstIndex) continue;
                 const size_t end = static_cast<size_t>(sub.firstIndex)+sub.indexCount;
                 for(size_t triangle = sub.firstIndex; triangle+2 < end; triangle += 3) {
@@ -416,7 +444,7 @@ std::optional<ViewportTools::SurfaceHit> ViewportTools::QuerySurface(float x, fl
                         }
                         surface = SurfaceHit{near + direction * closest, normal, closest,
                             {static_cast<uint32_t>(object.sourceObject.value), static_cast<uint32_t>(object.sourceObject.value >> 32)},
-                            meshIndex};
+                            meshIndex, {meshIndex - object.meshBegin, part}};
                     }
                 }
             }
@@ -574,6 +602,59 @@ bool ViewportTools::SelectRectangle(float left, float top, float right, float bo
     session_.Selection().Replace(selected);
     return true;
 }
+// 部分選択中はEntity全体を動かすGizmoと矩形選択を抑止する。
+void ViewportTools::SetSubmeshMode(bool enabled) {
+    properties_.Commit();
+    submeshMode_ = enabled;
+    selectedPart_.reset();
+    marqueePending_ = false;
+    marqueeSelecting_ = false;
+}
+
+bool ViewportTools::SubmeshMode() const {
+    return submeshMode_;
+}
+
+bool ViewportTools::AssignSubmeshMaterial(float x, float y, const std::string& reference) {
+    return submeshMode_ && !reference.empty() && Pick(x, y, false) && EditSelectedSubmesh(reference);
+}
+
+// 空参照は元の材質に戻す。全体を一つの履歴項目にして他の範囲の割り当ても復元する。
+bool ViewportTools::EditSelectedSubmesh(const std::string& reference) {
+    if (!selectedPart_ || session_.IsPlaying() || session_.HasAnimationPreview() ||
+        partGeneration_ != session_.Generation() || partOwner_ != session_.GetSelection()) {
+        return false;
+    }
+    auto entity = session_.GetSelectedEntity();
+    const auto* renderer = entity.GetComponent<PrimitiveRenderComponent>();
+    if (!renderer) {
+        return false;
+    }
+    auto materials = renderer->submeshMaterials;
+    const auto it = std::ranges::lower_bound(materials, *selectedPart_, {}, &SubmeshMaterials::value_type::first);
+    if (it != materials.end() && it->first == *selectedPart_) {
+        if (reference.empty()) {
+            materials.erase(it);
+        } else {
+            it->second = reference;
+        }
+    } else if (!reference.empty()) {
+        materials.emplace(it, *selectedPart_, reference);
+    }
+    if (materials == renderer->submeshMaterials) {
+        return true;
+    }
+    const PropertyHandle handle{partOwner_, "PrimitiveRender", "submeshMaterials"};
+    properties_.Commit();
+    properties_.Begin(handle);
+    if (!properties_.Preview(handle, SerializeSubmeshMaterials(materials))) {
+        properties_.Cancel();
+        return false;
+    }
+    properties_.Commit();
+    return true;
+}
+
 void ViewportTools::DrawHeader(const LocalizationService& text) {
     colliderLimitText_ = text.Text("viewport.colliderLimit");
     colliderSkippedText_ = text.Text("viewport.colliderSkipped");
@@ -581,8 +662,24 @@ void ViewportTools::DrawHeader(const LocalizationService& text) {
     const float side = style.button * ImGui::GetFontSize()/18;
     const float pairWidth = side + style.detailArrowWidth*ImGui::GetFontSize()/18;
     const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    ImGui::BeginDisabled(IsManipulating() || session_.IsPlaying() || session_.HasAnimationPreview());
+    if (ViewportGlyphButton("scene.model", "##Submesh", {side, side}, ViewportToolGlyph::Other, nullptr, submeshMode_)) {
+        SetSubmeshMode(!submeshMode_);
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", text.Text("viewport.submesh").c_str());
+    }
+    if (ImGui::BeginPopupContextItem("SubmeshOptions")) {
+        if (ImGui::MenuItem(text.Text("viewport.resetSubmesh").c_str(), nullptr, false, selectedPart_.has_value())) {
+            EditSelectedSubmesh({});
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::EndDisabled();
     for(int i = 3; i < 7; ++i) {
-        if(i > 3 && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + pairWidth <= right) ImGui::SameLine();
+        if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + pairWidth <= right) {
+            ImGui::SameLine();
+        }
         ImGui::PushID(i); ImGui::BeginGroup();
         DrawSetting(text,i);
         ImGui::EndGroup(); ImGui::PopID();
@@ -1080,7 +1177,7 @@ void ViewportTools::DrawOverlay(float x, float y, float width, float height, boo
     }
     if(!ImGui::IsMouseDown(0)) blockedUntilRelease_ = false;
     bool gizmoHovered = false;
-    if(auto pivot = GetSelectionPivot(); mode_ >= 0 && gizmoVisible_ && pivot) {
+    if(auto pivot = GetSelectionPivot(); !submeshMode_ && mode_ >= 0 && gizmoVisible_ && pivot) {
         ImGuizmo::SetImGuiContext(ImGui::GetCurrentContext());
         ImGuizmo::SetDrawlist(ImGui::GetWindowDrawList());
         ImGuizmo::SetRect(x,y,width,height);
@@ -1123,7 +1220,7 @@ void ViewportTools::DrawOverlay(float x, float y, float width, float height, boo
         if (hit && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !io.KeyCtrl && !io.KeyShift) {
             FocusSelection();
         }
-        if (!hit) {
+        if (!hit && !submeshMode_) {
             marqueePending_ = true;
             marqueeSelecting_ = false;
             marqueeAdditive_ = io.KeyShift;

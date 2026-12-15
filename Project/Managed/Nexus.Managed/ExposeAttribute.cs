@@ -22,7 +22,12 @@ public sealed class ExposeAttribute : Attribute
 }
 
 [AttributeUsage(AttributeTargets.Field)]
-public sealed class SerializeField : Attribute { }
+public sealed class SerializeField : Attribute
+{
+    public string? Id { get; set; }
+    public string? Label { get; set; }
+    public string[] Aliases { get; set; } = [];
+}
 
 [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property, AllowMultiple = true)]
 public sealed class FormerlySerializedAsAttribute(string oldName) : Attribute

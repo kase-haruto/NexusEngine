@@ -38,4 +38,11 @@ Reject(() => GameMath.Clamp(0, 1, -1));
 Reject(() => GameMath.Lerp(0, 1, float.NaN));
 Reject(() => new DebugLine(Vector3.Zero, Vector3.One, new Vector4(2, 0, 0, 1)));
 Reject(() => new DebugLine(new Vector3(float.NaN, 0, 0), Vector3.One, Vector4.One));
+foreach (var angles in new[] { new Vector3(20, -40, 73), new Vector3(90, 33, 15), new Vector3(-90, 30, 50), new Vector3(150, 77, 36) })
+{
+    var rotation = GameMath.EulerDegrees(angles);
+    var roundTrip = GameMath.EulerDegrees(GameMath.ToEulerDegrees(rotation));
+    Require(Math.Abs(Quaternion.Dot(rotation, roundTrip)) > .99999f, "Euler round-trip changed orientation.");
+}
+Reject(() => GameMath.ToEulerDegrees(default));
 Console.WriteLine($"PASS: {checks} managed mathematical convention, inverse, interpolation and invalid-value checks.");

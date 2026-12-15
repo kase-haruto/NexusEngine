@@ -62,6 +62,10 @@ namespace NexusEngine {
         bool staticLighting = true; //< falseの物体はベイクから除外し、プローブで受光
         uint64_t lightingId = 0; //< 再ロード後も変わらないベイク照合ID。0はsourceObjectを使用
         bool selected = false; //< 上位層が指定するシルエット強調
+        uint32_t meshBegin = 0;
+        std::optional<SubmeshKey> selectedSubmesh;
+        SubmeshMaterials submeshMaterials;
+        std::shared_ptr<const ResolvedSubmeshMaterials> resolvedSubmeshes;
         std::string meshAsset, baseColorTexture; //< 永続Asset参照。Hostが描画前に解決する
         uint32_t nodeBegin = 0, nodeEnd = UINT32_MAX; //< 解決済みモデルのNode範囲
         std::array<float, 4> uvTransform {1, 1, 0, 0}; //< xy:倍率、zw:オフセット

@@ -54,13 +54,14 @@ ModelAssetLibrary::ModelAssetLibrary(std::shared_ptr<ModelAssetData> initial, st
         initialModel.set_value(aggregate_);
         sources_->models.emplace(kStartupModelAssetReference, initialModel.get_future().share());
     }
-    ranges_[{kStartupModelAssetReference, "", UINT32_MAX, {}, UINT32_MAX}] = {0, static_cast<uint32_t>(aggregate_->nodes.size()), 0, 0,
+    ranges_[{kStartupModelAssetReference, "", UINT32_MAX, {}, UINT32_MAX, {}}] = {0, static_cast<uint32_t>(aggregate_->nodes.size()), 0, 0,
                                                   static_cast<uint32_t>(aggregate_->animations.size())};
-    ranges_.at({kStartupModelAssetReference, "", UINT32_MAX, {}, UINT32_MAX}).nodePaths = SkeletonNodePaths(*aggregate_);
+    ranges_.at({kStartupModelAssetReference, "", UINT32_MAX, {}, UINT32_MAX, {}}).nodePaths = SkeletonNodePaths(*aggregate_);
 }
 ModelAssetLibrary::Request ModelAssetLibrary::Request::FromItem(const PrimitiveRenderItem& item) {
     Request request{item.shape, item.meshAsset, item.baseColorTexture};
     request.materialAsset = item.materialAsset;
+    request.submeshMaterials = item.submeshMaterials;
     request.materialSlotName = item.materialSlotName;
     request.textureMaps = item.assetTextureMaps;
     request.textureMapsSlot = item.assetTextureMapsSlot;
@@ -183,9 +184,18 @@ void ModelAssetLibrary::Retain(std::span<const Request> requests) {
             continue;
         }
         materials.insert(request.materialAsset);
+        for (const auto& [part, reference] : request.submeshMaterials) {
+            materials.insert(reference);
+            const auto found = materials_.find(reference);
+            if (found != materials_.end()) {
+                textures.insert(found->second.baseColorTexture);
+                const auto& images = found->second.textureMaps.references;
+                textures.insert(images.begin(), images.end());
+            }
+        }
         const auto& texture = EffectiveTexture(request);
         const auto& maps = EffectiveTextureMaps(request);
-        active.emplace(mesh, texture, TextureSlot(request), maps, TextureMapsSlot(request));
+        active.emplace(mesh, texture, TextureSlot(request), maps, TextureMapsSlot(request), request.submeshMaterials);
         for (const auto& map : maps.references) {
             if (!map.empty()) {
                 textures.insert(map);
@@ -282,12 +292,12 @@ bool ModelAssetLibrary::MatchesRequests(std::span<const Request> requests) const
             if (!request.materialAsset.empty() && !MaterialSlot(request.shape, request.mesh, request.materialSlotName)) {
                 return false;
             }
-            keys.emplace(mesh, texture, TextureSlot(request), EffectiveTextureMaps(request), TextureMapsSlot(request));
+            keys.emplace(mesh, texture, TextureSlot(request), EffectiveTextureMaps(request), TextureMapsSlot(request), request.submeshMaterials);
         }
     }
     for (const auto &request : requests) {
         const auto& texture = EffectiveTexture(request);
-        const auto found = ranges_.find({MeshKey(request.shape, request.mesh), texture, TextureSlot(request), EffectiveTextureMaps(request), TextureMapsSlot(request)});
+        const auto found = ranges_.find({MeshKey(request.shape, request.mesh), texture, TextureSlot(request), EffectiveTextureMaps(request), TextureMapsSlot(request), request.submeshMaterials});
         if (found == ranges_.end()) {
             continue;
         }
@@ -366,7 +376,7 @@ Result<const ModelAssetData *> ModelAssetLibrary::Model(const std::string &refer
 void ModelAssetLibrary::SetMaterialDrafts(std::shared_ptr<const MaterialDrafts> drafts) {
     if (!UsesMaterialDrafts(drafts)) {
         materialDrafts_ = std::move(drafts);
-        materials_.clear();
+        ReloadMaterialSources();
     }
 }
 bool ModelAssetLibrary::UsesMaterialDrafts(const std::shared_ptr<const MaterialDrafts>& drafts) const {
@@ -389,6 +399,14 @@ bool ModelAssetLibrary::PollMaterialSources() {
 void ModelAssetLibrary::ReloadMaterialSources() {
     // 読み込みに失敗しても、次回の外部変更を検出できるよう依存の監視は継続する。
     materials_.clear();
+    // 部分指定の画像や係数は統合データに含まれるため、同じ参照の再保存でも再構築する。
+    if (std::ranges::any_of(ranges_, [](const auto& entry) {
+        return entry.second.resolvedSubmeshes != nullptr;
+    })) {
+        ranges_.clear();
+        aggregate_ = std::make_shared<ModelAssetData>();
+        ++revision_;
+    }
 }
 
 void ModelAssetLibrary::InvalidateContent() {
@@ -533,8 +551,12 @@ Result<std::shared_ptr<const AnimationAsset>> ModelAssetLibrary::Animation(const
     return immutable;
 }
 Result<ModelAssetLibrary::Range> ModelAssetLibrary::Resolve(const Request &request) {
-    if (!request.materialAsset.empty() && !materials_.contains(request.materialAsset)) {
-        auto loaded = LoadMaterialAsset(root_, engineContent_, request.materialAsset, materialDrafts_.get());
+    // すべての材質依存をWorkerで解決し、描画中はI/Oを行わない。
+    const auto prepare = [&](const std::string& reference) -> Result<void> {
+        if (reference.empty() || materials_.contains(reference)) {
+            return {};
+        }
+        auto loaded = LoadMaterialAsset(root_, engineContent_, reference, materialDrafts_.get());
         if (!loaded) {
             return std::unexpected(loaded.error());
         }
@@ -543,7 +565,16 @@ Result<ModelAssetLibrary::Range> ModelAssetLibrary::Resolve(const Request &reque
                 materialSources_.insert_or_assign(path, timestamp);
             }
         }
-        materials_.emplace(request.materialAsset, std::move(*loaded));
+        materials_.emplace(reference, std::move(*loaded));
+        return {};
+    };
+    if (auto result = prepare(request.materialAsset); !result) {
+        return std::unexpected(result.error());
+    }
+    for (const auto& [part, reference] : request.submeshMaterials) {
+        if (auto result = prepare(reference); !result) {
+            return std::unexpected(result.error());
+        }
     }
     const auto& texture = EffectiveTexture(request);
     if (!request.materialAsset.empty() && !request.materialSlotName.empty()) {
@@ -560,7 +591,7 @@ Result<ModelAssetLibrary::Range> ModelAssetLibrary::Resolve(const Request &reque
         return std::unexpected(Invalid("Invalid primitive shape."));
     }
     const RangeKey key{MeshKey(request.shape, request.mesh), texture, textureSlot,
-        EffectiveTextureMaps(request), TextureMapsSlot(request)};
+        EffectiveTextureMaps(request), TextureMapsSlot(request), request.submeshMaterials};
     auto range = ResolveVariant(key);
     if (!range) {
         return range;
@@ -720,7 +751,7 @@ std::optional<ModelAssetLibrary::Range> ModelAssetLibrary::FindRange(PrimitiveSh
     if (key.empty()) {
         return Range{};
     }
-    auto found = ranges_.find({key, texture, textureSlot, {}, UINT32_MAX});
+    auto found = ranges_.find({key, texture, textureSlot, {}, UINT32_MAX, {}});
     return found == ranges_.end() ? std::nullopt : std::optional{found->second};
 }
 std::optional<ModelAssetLibrary::Range> ModelAssetLibrary::FindRange(const PrimitiveRenderItem& item) const {
@@ -732,7 +763,7 @@ std::optional<ModelAssetLibrary::Range> ModelAssetLibrary::FindRange(const Primi
         return Range{};
     }
     const auto found = ranges_.find({key, item.baseColorTexture, item.assetTextureSlot,
-        item.assetTextureMaps, item.assetTextureMapsSlot});
+        item.assetTextureMaps, item.assetTextureMapsSlot, item.submeshMaterials});
     return found == ranges_.end() ? std::nullopt : std::optional{found->second};
 }
 bool ModelAssetLibrary::ApplyMaterial(PrimitiveRenderItem& item) const {
@@ -803,10 +834,10 @@ Result<const std::vector<uint8_t> *> ModelAssetLibrary::Texture(const std::strin
     return &textures_.emplace(reference, std::move(bytes)).first->second;
 }
 Result<ModelAssetLibrary::Range> ModelAssetLibrary::Resolve(const std::string &mesh, const std::string &texture, uint32_t textureSlot) {
-    return ResolveVariant({mesh, texture, textureSlot, {}, UINT32_MAX});
+    return ResolveVariant({mesh, texture, textureSlot, {}, UINT32_MAX, {}});
 }
 Result<ModelAssetLibrary::Range> ModelAssetLibrary::ResolveVariant(const RangeKey& key) {
-    const auto& [mesh, texture, textureSlot, maps, mapsSlot] = key;
+    const auto& [mesh, texture, textureSlot, maps, mapsSlot, bindings] = key;
     // モデルが未割当ならテクスチャだけを準備する必要はない。
     if (mesh.empty()) {
         return Range{};
@@ -863,6 +894,51 @@ Result<ModelAssetLibrary::Range> ModelAssetLibrary::ResolveVariant(const RangeKe
             }
         }
     }
+    // 元Slotを共有する別の範囲や別Entityへ変更が波及しないよう、指定分だけSlotを追加する。
+    std::shared_ptr<ResolvedSubmeshMaterials> resolved;
+    for (const auto& [part, reference] : bindings) {
+        const auto [meshIndex, index] = part;
+        if (meshIndex >= addition.meshes.size() || index >= addition.meshes[meshIndex].submeshes.size()) {
+            // 再インポートで削除された範囲は無視し、他の範囲を描画可能に保つ。
+            continue;
+        }
+        const auto& asset = materials_.at(reference);
+        auto& sub = addition.meshes[meshIndex].submeshes[index];
+        sub.materialSlot = static_cast<uint32_t>(addition.materials.size());
+        auto& material = addition.materials.emplace_back();
+        const auto& surface = asset.surface;
+        material.baseColorFactor = surface.baseColor;
+        material.metallicFactor = surface.metallic;
+        material.roughnessFactor = surface.roughness;
+        material.normalScale = surface.normalScale;
+        material.emissiveFactor = surface.emissive;
+        material.occlusionStrength = surface.occlusionStrength;
+        material.textureChannels = asset.textureMaps.channels;
+        const auto bind = [&](const std::string& path, auto& data, auto& id) -> Result<void> {
+            if (path.empty()) {
+                return {};
+            }
+            auto image = Texture(path);
+            if (!image) {
+                return std::unexpected(image.error());
+            }
+            data = **image;
+            id = textureIds_.at(path);
+            return {};
+        };
+        if (auto result = bind(asset.baseColorTexture, material.baseColorImageData, material.baseColorImageId); !result) {
+            return std::unexpected(result.error());
+        }
+        for (size_t i = 0; i < imageFields.size(); ++i) {
+            if (auto result = bind(asset.textureMaps.references[i], material.*imageFields[i], material.*idFields[i]); !result) {
+                return std::unexpected(result.error());
+            }
+        }
+        if (!resolved) {
+            resolved = std::make_shared<ResolvedSubmeshMaterials>();
+        }
+        resolved->emplace(sub.materialSlot, asset);
+    }
     const auto nodeOffset = static_cast<uint32_t>(aggregate_->nodes.size());
     const auto meshOffset = static_cast<uint32_t>(aggregate_->meshes.size());
     const auto skinOffset = static_cast<uint32_t>(aggregate_->skins.size());
@@ -906,6 +982,8 @@ Result<ModelAssetLibrary::Range> ModelAssetLibrary::ResolveVariant(const RangeKe
     next.animations.reserve(next.animations.size() + addition.animations.size());
     Range range{nodeOffset, nodeOffset + static_cast<uint32_t>(addition.nodes.size()), materialOffset,
                 static_cast<uint32_t>(next.animations.size()), static_cast<uint32_t>(addition.animations.size())};
+    range.meshBegin = meshOffset;
+    range.resolvedSubmeshes = std::move(resolved);
     range.nodePaths = SkeletonNodePaths(**source);
     ranges_.emplace(key, range);
     const auto append = [](auto &target, auto &values) {

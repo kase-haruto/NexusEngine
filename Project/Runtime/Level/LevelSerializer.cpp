@@ -31,7 +31,7 @@ namespace NexusEngine {
 		constexpr int32_t kOpenFailed = 40;
 		constexpr int32_t kInvalidFormat = 41;
 		constexpr int32_t kDuplicatePersistentId = 42;
-		constexpr uint32_t kFormatVersion = 18;
+		constexpr uint32_t kFormatVersion = 19;
 
         // 既存の専用レコードは互換性と永続IDによる参照解決を維持する。
         const std::set<std::type_index>& BuiltinComponents() {
@@ -245,7 +245,8 @@ namespace NexusEngine {
                         << ' ' << primitive->worldTileSize << ' ' << primitive->projectionSharpness
                         << ' ' << std::quoted(primitive->materialAsset)
                         << ' ' << std::quoted(primitive->materialSlotName)
-                        << ' ' << std::quoted(SerializeMaterialSlots(primitive->materialSlotOverrides)) << '\n';
+                        << ' ' << std::quoted(SerializeMaterialSlots(primitive->materialSlotOverrides))
+                        << ' ' << std::quoted(SerializeSubmeshMaterials(primitive->submeshMaterials)) << '\n';
 				} else {
 					output << "PRIMITIVE 0\n";
 				}
@@ -429,6 +430,18 @@ namespace NexusEngine {
                         return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat, "Material slot overrides are invalid."));
                     }
                     primitive.materialSlotOverrides = std::move(*slots);
+                }
+                // 旧Levelは部分指定なしで従来のSlot割り当てを維持する。
+                if (version >= 19) {
+                    std::string data;
+                    if (!(input >> std::quoted(data))) {
+                        return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat, "Missing submesh materials."));
+                    }
+                    auto bindings = ParseSubmeshMaterials(data);
+                    if (!bindings) {
+                        return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat, "Invalid submesh materials."));
+                    }
+                    primitive.submeshMaterials = std::move(*bindings);
                 }
                 if(version < 10 && primitive.shape == PrimitiveShape::Asset && primitive.meshAsset.empty())
                     primitive.meshAsset = kStartupModelAssetReference;

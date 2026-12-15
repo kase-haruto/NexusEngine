@@ -57,6 +57,13 @@ struct DynamicMaterialValues {
     bool IsValid() const;
     void Apply(std::array<float, 4>& color, std::array<float, 4>& pbr, std::array<float, 4>& emission) const;
 };
+// 統合時の配置に依存しない元モデルのMesh番号と描画範囲番号。
+using SubmeshKey = std::pair<uint32_t, uint32_t>;
+// ECSの再配置時に例外を発生させず、キー順に保つことで同じ組合せをGPU側で共有する。
+using SubmeshMaterials = std::vector<std::pair<SubmeshKey, std::string>>;
+std::string SerializeSubmeshMaterials(const SubmeshMaterials& materials);
+std::optional<SubmeshMaterials> ParseSubmeshMaterials(std::string_view source);
+
 using MaterialSlotValues = std::vector<std::pair<std::string, DynamicMaterialValues>>;
 void MergeMaterialValues(DynamicMaterialValues& target, const DynamicMaterialValues& source);
 std::string SerializeMaterialSlots(const MaterialSlotValues& slots);

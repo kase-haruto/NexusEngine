@@ -56,6 +56,24 @@ public readonly struct PhysicsContact
         First=first; Second=second; Point=point; Normal=normal; Kind=kind; IsSensor=sensor;
     }
 }
+/// <summary>受け手を起点にした接触。ExitではOtherが破棄済みの場合がある。</summary>
+public readonly struct Collision
+{
+    public Entity Other { get; }
+    public Vector3 Point { get; }
+    public Vector3 Normal { get; }
+    public PhysicsContactKind Kind { get; }
+    public bool IsSensor { get; }
+
+    internal Collision(PhysicsContact contact, bool first)
+    {
+        Other = first ? contact.Second : contact.First;
+        Normal = first ? contact.Normal : -contact.Normal;
+        Point = contact.Point;
+        Kind = contact.Kind;
+        IsSensor = contact.IsSensor;
+    }
+}
 public enum PhysicsContactKind : uint { Enter=1, Stay=2, Exit=3 }
 [StructLayout(LayoutKind.Sequential, Pack=8)]
 internal struct NativePhysicsContact

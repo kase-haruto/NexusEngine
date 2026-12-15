@@ -50,6 +50,7 @@
 #include <limits>
 #include <cstring>
 #include <fstream>
+#include <sstream>
 #include <memory>
 #include <crtdbg.h>
 
@@ -783,6 +784,74 @@ void LazyPanelLifecycle() {
     assert(firstWindow && firstWindow->SizeFull.x >= 300 && firstWindow->SizeFull.y >= 300);
     ImGui::DestroyContext();
 }
+// GPUだけを代替し、ブラウザの単一ファイルPayloadを実際のViewport画像へ届ける。
+std::string DropSubmeshMaterial(Fixture& fixture, ViewportTools& tools) {
+    class PreviewTextures final : public UI::ITextureProvider {
+    public:
+        std::optional<UI::ResolvedTexture> Resolve(UI::TextureHandle) const noexcept override {
+            return UI::ResolvedTexture{1, 640, 480};
+        }
+    } textures;
+    ViewportSession viewport;
+    assert(viewport.AttachLocalPreview(textures, {1}, [](uint32_t, uint32_t) {
+        return true;
+    }));
+    ViewportPanel panel(viewport, tools);
+    LocalizationService text;
+    PropertyDrawerRegistry drawers;
+    EditorCommandRegistry commands;
+    EditorContext context{fixture.session, fixture.session.Selection(), fixture.properties, fixture.types,
+                          drawers, text, commands, fixture.edits};
+    const auto uuid = CreateUuid();
+    assert(uuid);
+    const auto root = std::filesystem::absolute("Generated/EditorTests/Submesh") / *uuid;
+    std::filesystem::create_directories(root);
+    AssetCatalog catalog(root);
+    ContentBrowserServices browser;
+    browser.AddRoot("Content", "Content", "content", catalog);
+    context.browser = &browser;
+    context.content = &catalog;
+    const auto file = browser.CreateMaterial(root, "Surface", "StandardPBR");
+    assert(file);
+    const auto path = AssetCatalog::Utf8(*file);
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.DisplaySize = {640, 480};
+    io.IniFilename = nullptr;
+    unsigned char* pixels;
+    int width, height;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    io.Fonts->SetTexID(2);
+    const auto draw = [&](bool source, bool down) {
+        io.AddMousePosEvent(320, 250);
+        io.AddMouseButtonEvent(0, down);
+        ImGui::NewFrame();
+        ImGuizmo::SetImGuiContext(ImGui::GetCurrentContext());
+        ImGuizmo::BeginFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({640, 480});
+        ImGui::Begin("Submesh drop", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        if (source && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern)) {
+            ImGui::SetDragDropPayload("NEXUS_ASSET_PATH", path.c_str(), path.size() + 1);
+            ImGui::TextUnformatted("Surface");
+            ImGui::EndDragDropSource();
+        }
+        panel.Draw(context);
+        ImGui::End();
+        ImGui::Render();
+    };
+    draw(false, false);
+    draw(true, true);
+    draw(true, true);
+    assert(fixture.session.GetSelectedEntity().GetComponent<PrimitiveRenderComponent>()->submeshMaterials.empty());
+    draw(true, false);
+    ImGui::DestroyContext();
+    viewport.Detach();
+    const auto reference = catalog.StableReference(*file);
+    assert(reference);
+    return *reference;
+}
+
 void ViewportPickingAndValidation() {
     Fixture f;
     assert(f.edits.Create("Model")); const auto selected = f.session.GetSelection();
@@ -804,6 +873,30 @@ void ViewportPickingAndValidation() {
     assert(RenderSceneExtractor{}.ExtractInto(*f.session.GetLevel()->GetScene(),1,frame));
     tools.Prepare(frame,1);
     f.session.Selection().Clear(); assert(tools.Pick(0.5f,0.5f,false)); assert(f.session.GetSelection() == selected);
+    // 先頭範囲を空にし、同じSlotを使う二番目の範囲だけに適用されることを確認する。
+    mesh.submeshes.insert(mesh.submeshes.begin(), SubmeshRange{0, 0, 0, 0});
+    tools.SetSubmeshMode(true);
+    const auto droppedReference = DropSubmeshMaterial(f, tools);
+    const SubmeshKey target{0, 1};
+    const auto* renderer = entity.GetComponent<PrimitiveRenderComponent>();
+    assert(renderer->submeshMaterials.size() == 1 && renderer->submeshMaterials.front().second == droppedReference);
+    assert(f.properties.Undo() && renderer->submeshMaterials.empty());
+    assert(f.properties.Redo() && renderer->submeshMaterials.front().first == target);
+    assert(ParseSubmeshMaterials(SerializeSubmeshMaterials(renderer->submeshMaterials)) == renderer->submeshMaterials);
+    std::stringstream partArchive;
+    Level restoredParts;
+    assert(LevelSerializer::Save(partArchive, *f.session.GetLevel()));
+    assert(LevelSerializer::Load(partArchive, restoredParts));
+    const auto* loadedRenderer = restoredParts.FindEntity(selected).GetComponent<PrimitiveRenderComponent>();
+    assert(loadedRenderer && loadedRenderer->submeshMaterials == renderer->submeshMaterials);
+    frame.primitives.front().selected = true;
+    tools.Prepare(frame, 1);
+    assert(frame.primitives.front().selectedSubmesh == target);
+    assert(tools.EditSelectedSubmesh({}) && renderer->submeshMaterials.empty());
+    tools.SetSubmeshMode(false);
+    tools.Prepare(frame, 1);
+    assert(!frame.primitives.front().selectedSubmesh);
+    mesh.submeshes.erase(mesh.submeshes.begin());
     AnimationClip clip; clip.duration = 1;
     NodeAnimationChannel channel; channel.translations = {{0,{0,0,0},{},{}},{1,{100,0,0},{},{}}};
     clip.channels.push_back(channel); model.animations.push_back(clip);
@@ -1387,13 +1480,13 @@ void CollisionSettingsEditingTests() {
     // Root設定後も、開いているv13の表を初回のProject設定へ引き継ぐ。
     std::ifstream beforeDelete(levelFile, std::ios::binary);
     std::string legacyText{std::istreambuf_iterator<char>(beforeDelete), std::istreambuf_iterator<char>()};
-    legacyText.replace(0, std::string("NEXUS_LEVEL 18").size(), "NEXUS_LEVEL 13");
+    legacyText.replace(0, std::string("NEXUS_LEVEL 19").size(), "NEXUS_LEVEL 13");
     // UV、投影と材質参照を除き、実際のv13レコードへ戻して移行を検証する。
     for(size_t position = legacyText.find("PRIMITIVE 1 "); position != std::string::npos;
         position = legacyText.find("PRIMITIVE 1 ", position + 1)) {
         const auto end = legacyText.find('\n', position);
         auto begin = end;
-        for(int field = 0; field < 9; ++field) {
+        for(int field = 0; field < 10; ++field) {
             begin = legacyText.rfind(' ', begin - 1);
         }
         legacyText.erase(begin, end - begin);

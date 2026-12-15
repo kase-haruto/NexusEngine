@@ -32,6 +32,7 @@ namespace NexusEngine {
         float projectionSharpness = 4; //< 軸ブレンドの指数
         std::string materialSlotName; //< 再インポート後も元モデルの材質名を解決する
         std::string materialAsset; //< Slot 0に適用する共有マテリアル参照
+        SubmeshMaterials submeshMaterials; //< Entityごとの部分的な材質参照
         MaterialSlotValues materialSlotOverrides; //< 元のSlot名で保存された差分
         MaterialSlotValues animatedMaterialSlots; //< 評価フレームだけの値。保存やPlay変更の取り込みには含めない。
         MaterialOverride material; //< Entity固有の材質設定。共有Assetは変更しない

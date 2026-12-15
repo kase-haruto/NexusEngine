@@ -17,8 +17,8 @@ bool ScriptAttachmentFeature(DotNetHost& host, const std::filesystem::path& asse
     try { return feature && feature(1) == NEXUS_GAME_OK; } catch(...) { return false; }
 }
 /** 旧Bootstrapへ未定義のTick modeを渡さず、明示対応している場合だけ固定callbackを使う。 */
-bool FixedUpdateFeature(DotNetHost& host, const std::filesystem::path& assembly) {
-    const auto address = host.Resolve(assembly, L"SupportsFixedUpdates");
+bool TickFeature(DotNetHost& host, const std::filesystem::path& assembly, const wchar_t* name) {
+    const auto address = host.Resolve(assembly, name);
     if(!address) {
         return false;
     }
@@ -55,7 +55,8 @@ Result<void> NativeManagedBridge::StartBoundGameplay(DotNetHost& host, const std
     thread_ = std::this_thread::get_id();
     try {
         scriptAttachments_ = ScriptAttachmentFeature(host, assembly);
-        fixedUpdates_ = FixedUpdateFeature(host, assembly);
+        fixedUpdates_ = TickFeature(host, assembly, L"SupportsFixedUpdates");
+        contactCallbacks_ = TickFeature(host, assembly, L"SupportsContactCallbacks");
         const auto status = entry(&context, &session_);
         if(status == NEXUS_GAME_OK && session_) return {};
         return std::unexpected(Error(ErrorCategory::Framework, 238, "Managed Binding Start failed (" + std::to_string(status) + ")."));
@@ -89,6 +90,7 @@ bool NativeManagedBridge::Stop() noexcept {
     }
     // 失敗時にもNative側にManaged callbackを残さない。World tokenは上位が失効させる。
     session_ = 0; start_ = nullptr; stop_ = nullptr; gameplayStart_ = nullptr; tick_ = nullptr; reload_ = nullptr; suspended_ = false; scriptAttachments_ = false; fixedUpdates_ = false;
+    contactCallbacks_ = false;
     host_ = nullptr; bootstrap_.clear(); monoGameAssembly_.clear(); monoContext_ = {}; monoSession_ = false; monoCommitted_ = false;
     if(!stopped) NEXUS_LOG_ERROR("CSharpRuntime", "Managed bootstrap did not stop cleanly. Restart the host process.");
     return stopped;
@@ -110,7 +112,10 @@ Result<void> NativeManagedBridge::StartGameplay(DotNetHost& host, const std::fil
         return std::unexpected(Error(ErrorCategory::Framework, 233, "Managed Gameplay Start failed (" + std::to_string(status) + ")."));
     } catch(...) { return std::unexpected(Error(ErrorCategory::Framework, 233, "Managed Gameplay Start violated the exception contract.")); }
 }
-Result<void> NativeManagedBridge::Tick(std::span<NexusScriptBindingV1> bindings, float deltaTime, bool initializeOnly, bool fixedOnly, bool propertiesOnly) {
+Result<void> NativeManagedBridge::Tick(std::span<NexusScriptBindingV1> bindings, float deltaTime, bool initializeOnly, bool fixedOnly, bool propertiesOnly, bool contactsOnly) {
+    if (contactsOnly && !contactCallbacks_) {
+        return {};
+    }
     if(fixedOnly && !fixedUpdates_) {
         return {};
     }
@@ -121,7 +126,7 @@ Result<void> NativeManagedBridge::Tick(std::span<NexusScriptBindingV1> bindings,
         auto entered = host_->MonoBackend()->Enter(); if(!entered) return entered;
     }
     try {
-        const auto status = tick_(session_, bindings.data(), static_cast<uint32_t>(bindings.size()), deltaTime, propertiesOnly ? 3u : initializeOnly ? 1u : fixedOnly ? 2u : 0u);
+        const auto status = tick_(session_, bindings.data(), static_cast<uint32_t>(bindings.size()), deltaTime, contactsOnly ? 4u : propertiesOnly ? 3u : initializeOnly ? 1u : fixedOnly ? 2u : 0u);
         if(status == NEXUS_GAME_OK) return {};
         return std::unexpected(Error(ErrorCategory::Framework, 233, "Managed Tick failed (" + std::to_string(status) + ")."));
     } catch(...) { return std::unexpected(Error(ErrorCategory::Framework, 233, "Managed Tick violated the exception contract.")); }

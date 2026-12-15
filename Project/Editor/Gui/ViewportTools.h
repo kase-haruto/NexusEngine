@@ -36,8 +36,15 @@ namespace NexusEngine {
             float distance;
             EntityId entity;
             uint32_t meshIndex;
+            SubmeshKey part; //< GPU統合前のモデル内番号
+
         };
         std::optional<SurfaceHit> QuerySurface(float x, float y) const;
+        void SetSubmeshMode(bool enabled);
+        bool SubmeshMode() const;
+        /** ドロップ位置で対象を再確認し、選択と履歴を同じ範囲へ適用する。 */
+        bool AssignSubmeshMaterial(float x, float y, const std::string& reference);
+        bool EditSelectedSubmesh(const std::string& reference);
         struct PlacementPose {
             Vector3 contact, position, normal;
             Quaternion rotation;
@@ -74,6 +81,10 @@ namespace NexusEngine {
         friend class EditorWorkspace;
         std::optional<std::pair<Vector3, Vector3>> ViewRay(float x, float y) const;
         void DrawColliderGuides(float x, float y, float width, float height);
+        bool submeshMode_ = false;
+        std::optional<SubmeshKey> selectedPart_;
+        PersistentId partOwner_{};
+        size_t partGeneration_ = 0;
         int colliderDisplay_ = 2; //< 0:非表示、1:選択のみ、2:全体(既定)。Levelの保存値は変更しない。
         bool disabledColliders_ = false;
         bool placementSurfaceSnap_ = true, placementAlignNormal_ = false, placementBounds_ = true;

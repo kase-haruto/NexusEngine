@@ -10,6 +10,14 @@
 #include "Foundation/Logging/Logger.h"
 
 namespace NexusEngine {
+// FixedStep後に既存の関連付けだけへ通知する。ここで新たなScriptを生成しない。
+Result<void> CSharpRuntime::DispatchContacts() {
+    if (!scripts_) {
+        return {};
+    }
+    return bridge_.Tick({}, 0, false, false, false, true);
+}
+
 Result<void> CSharpRuntime::RefreshProperties() {
     if(scripts_) {
         return scripts_->RefreshProperties();

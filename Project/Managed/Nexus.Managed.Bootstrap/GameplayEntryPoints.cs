@@ -43,6 +43,10 @@ public static unsafe partial class EntryPoints
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
 #endif
     public static int SupportsFixedUpdates(uint abi) => abi == 1 ? Ok : IncompatibleAbi;
+#if !NEXUS_MONO
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+#endif
+    public static int SupportsContactCallbacks(uint abi) => abi == 1 ? Ok : IncompatibleAbi;
     /// <summary>安定APIを共有してGameScriptsをロードし、既存WorldのGameplayセッションを開始する。</summary>
 #if !NEXUS_MONO
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
@@ -139,7 +143,7 @@ public static unsafe partial class EntryPoints
 #endif
     public static int Tick(ulong sessionId, ScriptBinding* bindings, uint count, float deltaTime, uint initializeOnly)
     {
-        if ((count != 0 && bindings == null) || count > int.MaxValue || float.IsNaN(deltaTime) || float.IsInfinity(deltaTime) || deltaTime < 0 || initializeOnly > 3) return InvalidArgument;
+        if ((count != 0 && bindings == null) || count > int.MaxValue || float.IsNaN(deltaTime) || float.IsInfinity(deltaTime) || deltaTime < 0 || initializeOnly > 4) return InvalidArgument;
         Session? session = null;
         try
         {
@@ -152,6 +156,8 @@ public static unsafe partial class EntryPoints
             }
             try
             {
+                if (initializeOnly == 4)
+                    return session.Gameplay.DispatchContacts() ? Ok : Failed;
                 if (initializeOnly == 3)
                     return session.Gameplay.RefreshProperties() ? Ok : Failed;
                 return session.Gameplay.Tick(new Span<ScriptBinding>(bindings, checked((int)count)), deltaTime, initializeOnly == 1, initializeOnly == 2) ? Ok : Failed;

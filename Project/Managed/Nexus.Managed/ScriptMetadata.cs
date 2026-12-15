@@ -40,6 +40,7 @@ internal sealed class ScriptMetadata
     internal string Export()
     {
         var types = new JsonArray();
+        var schema = 1;
         foreach (var type in Types)
         {
             var instance = (ScriptBehaviour)Activator.CreateInstance(type.Type)!;
@@ -49,6 +50,11 @@ internal sealed class ScriptMetadata
                 {
                     var entry = new JsonObject { ["id"] = property.Id, ["label"] = property.Label, ["aliases"] = Names(property.Aliases),
                         ["kind"] = property.Kind, ["default"] = property.Read(instance) };
+                    if (property.Shape != null)
+                    {
+                        schema = 2;
+                        entry["shape"] = property.Shape.Describe();
+                    }
                     if (Attribute.IsDefined(property.Info, typeof(HideInInspector), true)) entry["hidden"] = true;
                     if (Attribute.IsDefined(property.Info, typeof(ReadOnlyInInspectorAttribute), true)) entry["readOnly"] = true;
                     if (Attribute.GetCustomAttribute(property.Info, typeof(TooltipAttribute), true) is TooltipAttribute tooltip)
@@ -88,7 +94,7 @@ internal sealed class ScriptMetadata
             }
             types.Add(metadata);
         }
-        var text = new JsonObject { ["schemaVersion"] = 1, ["types"] = types }.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        var text = new JsonObject { ["schemaVersion"] = schema, ["types"] = types }.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
         if (Encoding.UTF8.GetByteCount(text) > 1024 * 1024) throw new InvalidOperationException("Metadata exceeds 1 MiB.");
         return text;
     }
@@ -283,6 +289,7 @@ internal sealed class ScriptTypeMetadata
  *---------------------------------------------------------------------------------------*/
 internal sealed class ScriptPropertyMetadata
 {
+    internal readonly ScriptValueShape? Shape;
     internal readonly MemberInfo Info; //< CLR内だけで使用するaccessor参照
     internal readonly string Id, Label, Kind; //< メンバ名とは独立した永続・表示契約
     internal readonly string[] Aliases; //< 旧Property IDの探索順序
@@ -295,23 +302,33 @@ internal sealed class ScriptPropertyMetadata
             throw new InvalidOperationException($"Expose requires a public instance get/set property: {info.Name}");
     }
 
-    internal ScriptPropertyMetadata(FieldInfo info) : this(info, info.FieldType, null)
+    internal ScriptPropertyMetadata(FieldInfo info, int depth = 0) : this(info, info.FieldType, null, depth)
     {
         if (info.IsStatic || info.IsInitOnly || info.IsDefined(typeof(NonSerializedAttribute), false))
             throw new InvalidOperationException($"SerializeField requires a writable instance field: {info.Name}");
     }
 
-    private ScriptPropertyMetadata(MemberInfo info, Type t, ExposeAttribute? exposed)
+    private ScriptPropertyMetadata(MemberInfo info, Type t, ExposeAttribute? exposed, int depth = 0)
     {
         Info = info;
-        Id = ScriptMetadata.Id(exposed?.Id ?? info.Name);
+        var field = info.GetCustomAttribute<SerializeField>();
+        Id = ScriptMetadata.Id(exposed?.Id ?? field?.Id ?? info.Name);
         var inspectorName = Attribute.GetCustomAttribute(info, typeof(InspectorNameAttribute), true) as InspectorNameAttribute;
-        Label = ScriptMetadata.Id(exposed?.Label ?? inspectorName?.DisplayName ?? Id);
+        Label = ScriptMetadata.Id(exposed?.Label ?? field?.Label ?? inspectorName?.DisplayName ?? Id);
         if (Id == "@enabled") throw new InvalidOperationException("The Script Property ID @enabled is reserved for attachment state.");
         var formerNames = Attribute.GetCustomAttributes(info, typeof(FormerlySerializedAsAttribute), true)
             .Cast<FormerlySerializedAsAttribute>().Select(attribute => attribute.OldName);
-        Aliases = (exposed?.Aliases ?? []).Concat(formerNames).Select(ScriptMetadata.Id).ToArray();
+        Aliases = (exposed?.Aliases ?? field?.Aliases ?? []).Concat(formerNames).Select(ScriptMetadata.Id).ToArray();
         if (Aliases.Length > 256) throw new InvalidOperationException("Too many Property aliases.");
+        // 旧属性で受理していた別名は維持し、新設した別名とネスト内では予約名を拒否する。
+        if (field?.Aliases?.Contains("@enabled") == true || (depth > 0 && Aliases.Contains("@enabled")))
+            throw new InvalidOperationException("Reserved Script property alias.");
+        if (ScriptValueShape.IsExtended(t))
+        {
+            Shape = new ScriptValueShape(t, depth);
+            Kind = Shape.Kind;
+            return;
+        }
         Kind = t == typeof(bool) ? "Bool" : t == typeof(int) ? "Int" : t == typeof(float) ? "Float" : t == typeof(string) ? "String" :
             t == typeof(EntityReference) ? "EntityReference" : t == typeof(ComponentReference) ? "ComponentReference" :
             t == typeof(PrefabReference) ? "PrefabReference" :
@@ -331,6 +348,7 @@ internal sealed class ScriptPropertyMetadata
     {
         var raw = Info is PropertyInfo property ? property.GetValue(instance) : ((FieldInfo)Info).GetValue(instance);
         var value = raw ?? throw new InvalidOperationException($"Null exposed value: {Id}");
+        if (Shape != null) return Shape.Encode(value);
         JsonNode node = value switch {
             bool b => JsonValue.Create(b)!, int i => JsonValue.Create(i)!, float f => JsonValue.Create(f)!, string s => JsonValue.Create(s)!,
             EntityReference reference => JsonValue.Create(reference.ToString())!, ComponentReference reference => JsonValue.Create(reference.ToString())!,
@@ -344,6 +362,7 @@ internal sealed class ScriptPropertyMetadata
     /// <summary>kindに一致する値だけをsetterへ渡し、暗黙の型変更を避ける。</summary>
     internal object Convert(JsonNode node)
     {
+        if (Shape != null) return Shape.Decode(node);
         float Number(JsonNode? item) { var value = item!.GetValue<float>(); if (float.IsNaN(value) || float.IsInfinity(value)) throw new InvalidOperationException("Nonfinite property value."); return value; }
         if (Kind == "PrefabReference") return PrefabReference.Parse(node.GetValue<string>());
         if (Kind == "InputActionReference") return new InputActionReference(node.GetValue<string>());
