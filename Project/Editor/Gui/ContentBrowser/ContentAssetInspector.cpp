@@ -383,13 +383,19 @@ std::filesystem::path ExtractMaterialFunction(Json& graph, const std::vector<int
     validation["functions"][reference] = definition;
     const auto valid = GenerateMaterialGraphHlsl(Json{{"graph", validation}}.dump(), project, engine);
     if (!valid) throw std::runtime_error(valid.error().GetMessageText());
-    const auto saved = WriteFileAtomically(file, definition.dump(2) + "\n");
+    auto sidecar = file;
+    sidecar += ".nxmeta";
+    const bool hadSidecar = std::filesystem::exists(sidecar);
+    const auto saved = WriteFileAtomically(file, definition.dump(2) + "\n", false);
     if (!saved) throw std::runtime_error(saved.error().GetMessageText());
     const auto identity = catalog.StableReference(file);
     if (!identity) {
         // 今回作成したファイルだけを取り消す。削除できなければ場所も表示する。
         std::error_code error;
         std::filesystem::remove(file, error);
+        if (!error && !hadSidecar) {
+            std::filesystem::remove(sidecar, error);
+        }
         if (error) {
             throw std::runtime_error(identity.error().GetMessageText() + " Cleanup failed: " + AssetCatalog::Utf8(file));
         }

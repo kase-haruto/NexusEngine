@@ -386,20 +386,26 @@ void ModelAssetLibrary::SetMaterialDrafts(std::shared_ptr<const MaterialDrafts> 
             }
             return std::nullopt;
         };
+        const auto changed = [&](const auto& material) {
+            return std::ranges::any_of(material.draftSources, [&](const auto& path) {
+                return lookup(materialDrafts_, path) != lookup(drafts, path);
+            });
+        };
         const bool rebuild = std::ranges::any_of(ranges_, [&](const auto& entry) {
             const auto& parts = entry.second.resolvedSubmeshes;
             return parts && std::ranges::any_of(*parts, [&](const auto& part) {
-                return std::ranges::any_of(part.second.draftSources, [&](const auto& path) {
-                    return lookup(materialDrafts_, path) != lookup(drafts, path);
-                });
+                return changed(part.second);
             });
         });
-        materialDrafts_ = std::move(drafts);
         if(rebuild) {
             ReloadMaterialSources();
         } else {
-            materials_.clear();
+            // 同じ部分材質を次のResolveでも再解析しない。継承元を編集した場合のみ失効する。
+            std::erase_if(materials_, [&](const auto& entry) {
+                return changed(entry.second);
+            });
         }
+        materialDrafts_ = std::move(drafts);
     }
 }
 bool ModelAssetLibrary::UsesMaterialDrafts(const std::shared_ptr<const MaterialDrafts>& drafts) const {
