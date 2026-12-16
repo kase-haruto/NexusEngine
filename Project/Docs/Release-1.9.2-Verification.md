@@ -8,7 +8,7 @@ Source: master d078ae0ae134f5305662ee02005ae07a6714f5f7
 
 NexusEditorTests (Debug x64) passed, including Play and Pause property isolation, reset and grouped undo/redo. Manual GPU and interactive editor checks were outside the test run.
 
-Published and public downloads verified: https://nexus-engine.nexus-engine-website.workers.dev
+Publication check for this SDK only (not a full catalog audit): https://nexus-engine.nexus-engine-website.workers.dev
 
 - [GitHub Release](https://github.com/kase-haruto/NexusEngine/releases/tag/distribution-6d1f3cd6339a)
 - Public catalog: 29 SDK versions, with 1.9.2 listed first.

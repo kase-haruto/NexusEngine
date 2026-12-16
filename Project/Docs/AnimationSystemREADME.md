@@ -1,6 +1,6 @@
 # Animation System — 1.4.1
 
-正式なCurve仕様は `NexusEngine_CurveEditor_Spec.md`、導入例は `Samples/AnimationSystemDemo/README.md` を参照。1.4.0の制限を引き継いだ説明は、当該版のRelease資料に保存している。
+正式なCurve仕様は `NexusEngine_CurveEditor_Spec.md` を参照。1.4.0の制限を引き継いだ説明は、当該版のRelease資料に保存している。
 
 ## 1. 全体構成と依存方向
 

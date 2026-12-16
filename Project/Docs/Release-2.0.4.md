@@ -1,4 +1,4 @@
-# nexusEnigneの最新リリース
+# NexusEngine 2.0.4
 
 ## メッシュ選択の拡張
 サブメッシュの選択を可能にしました。
@@ -17,6 +17,6 @@ SerializeField・Exposeの対応型拡張
 - enum
 - double
 - 配列
-- List<T>
+- `List<T>`
 - [Serializable] を付けた自作クラス・構造体
 Details上での編集、コレクションの追加・削除・並び替え、保存・復元に対応。

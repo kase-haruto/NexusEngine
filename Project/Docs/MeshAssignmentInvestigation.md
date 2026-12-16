@@ -44,7 +44,7 @@ Cube単体のキャッシュ済み実行でも、通常Pipeline生成が232 ms�
 & .\Generated\Outputs\GraphicsTests\Debug\NexusGraphicsTests.exe --mesh-assignment-profile
 ```
 
-計測ログは [Generated/MeshAssignmentProfile.DefaultDebug.log](../../Generated/MeshAssignmentProfile.DefaultDebug.log)。GPU検証を有効にした参考値は [Generated/MeshAssignmentProfile.log](../../Generated/MeshAssignmentProfile.log) に分離している。
+計測ログは Generated/MeshAssignmentProfile.DefaultDebug.log（ローカル生成物 `Generated/MeshAssignmentProfile.DefaultDebug.log`）。GPU検証を有効にした参考値は Generated/MeshAssignmentProfile.log（ローカル生成物 `Generated/MeshAssignmentProfile.log`） に分離している。
 
 `Assets.Profile` ログにRendererの段階別時間を記録し、25 ms以上かかった画像ではCPUミップ生成とGPU転送待機も分けて記録する。
 
@@ -69,4 +69,4 @@ Cube単体のキャッシュ済み実行でも、通常Pipeline生成が232 ms�
 & .\Generated\Outputs\GraphicsTests\Debug\NexusGraphicsTests.exe --meshlet-lazy
 ```
 
-修正後の計測ログは [Generated/IncrementalSponzaProfile.log](../../Generated/IncrementalSponzaProfile.log)。CPUアセットをコードから変更する場合は、頂点・Index・描画範囲の変更時に `MeshAssetData::resourceId`、画像変更時に対応する `*ImageId` を `NextModelResourceIdentity()` で更新する。材質係数や統合時の材質番号だけの変更では、GPU形状・画像の識別子を維持する。
+修正後の計測ログは Generated/IncrementalSponzaProfile.log（ローカル生成物 `Generated/IncrementalSponzaProfile.log`）。CPUアセットをコードから変更する場合は、頂点・Index・描画範囲の変更時に `MeshAssetData::resourceId`、画像変更時に対応する `*ImageId` を `NextModelResourceIdentity()` で更新する。材質係数や統合時の材質番号だけの変更では、GPU形状・画像の識別子を維持する。

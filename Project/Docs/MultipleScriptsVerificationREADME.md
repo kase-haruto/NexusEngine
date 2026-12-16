@@ -47,13 +47,13 @@ PASS: common ECS, lifecycle, Transform order, pause, detach/reattach, self-destr
 
 | 記録 | 内容 |
 |---|---|
-| [MonoTests.build.log](../../Generated/ManualGameplay-Agent-6eba399b19204031a21f35ec2ef93cd3/MonoTests.build.log) | Native Runtime/テストのBuild |
-| [MonoBootstrap.build.log](../../Generated/ManualGameplay-Agent-6eba399b19204031a21f35ec2ef93cd3/MonoBootstrap.build.log) | Mono API/BootstrapのBuild |
-| [MonoFixtureV1.build.log](../../Generated/ManualGameplay-Agent-6eba399b19204031a21f35ec2ef93cd3/MonoFixtureV1.build.log) / [V2](../../Generated/ManualGameplay-Agent-6eba399b19204031a21f35ec2ef93cd3/MonoFixtureV2.build.log) | Reload前後のAssembly Build |
-| [MonoTests.run.log](../../Generated/ManualGameplay-Agent-6eba399b19204031a21f35ec2ef93cd3/MonoTests.run.log) | 実Monoの実行結果 |
-| [CoreClrTests.build.log](../../Generated/ManualGameplay-Agent-6eba399b19204031a21f35ec2ef93cd3/CoreClrTests.build.log) | 既存CoreCLR経路のBuild |
-| [CoreClrTests.run.log](../../Generated/ManualGameplay-Agent-6eba399b19204031a21f35ec2ef93cd3/CoreClrTests.run.log) | CoreCLR回帰の実行結果 |
-| [Verification.json](../../Generated/ManualGameplay-Agent-6eba399b19204031a21f35ec2ef93cd3/Verification.json) | 終了コード、環境、Mono成果物4件のSHA-256、未確認範囲 |
+| MonoTests.build.log（ローカル生成物 `Generated/ManualGameplay-Agent-6eba399b19204031a21f35ec2ef93cd3/MonoTests.build.log`） | Native Runtime/テストのBuild |
+| MonoBootstrap.build.log（ローカル生成物 `Generated/ManualGameplay-Agent-6eba399b19204031a21f35ec2ef93cd3/MonoBootstrap.build.log`） | Mono API/BootstrapのBuild |
+| MonoFixtureV1.build.log（ローカル生成物 `Generated/ManualGameplay-Agent-6eba399b19204031a21f35ec2ef93cd3/MonoFixtureV1.build.log`） / V2（ローカル生成物 `Generated/ManualGameplay-Agent-6eba399b19204031a21f35ec2ef93cd3/MonoFixtureV2.build.log`） | Reload前後のAssembly Build |
+| MonoTests.run.log（ローカル生成物 `Generated/ManualGameplay-Agent-6eba399b19204031a21f35ec2ef93cd3/MonoTests.run.log`） | 実Monoの実行結果 |
+| CoreClrTests.build.log（ローカル生成物 `Generated/ManualGameplay-Agent-6eba399b19204031a21f35ec2ef93cd3/CoreClrTests.build.log`） | 既存CoreCLR経路のBuild |
+| CoreClrTests.run.log（ローカル生成物 `Generated/ManualGameplay-Agent-6eba399b19204031a21f35ec2ef93cd3/CoreClrTests.run.log`） | CoreCLR回帰の実行結果 |
+| Verification.json（ローカル生成物 `Generated/ManualGameplay-Agent-6eba399b19204031a21f35ec2ef93cd3/Verification.json`） | 終了コード、環境、Mono成果物4件のSHA-256、未確認範囲 |
 
 Generated内のログと成果物はローカル検証記録であり、Source管理/別PCへの同梱を保証しない。再実行時はテスト手順の新規directoryを使う。
 

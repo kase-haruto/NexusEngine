@@ -198,7 +198,7 @@ Content BrowserはAssetファイルのコピー／切り取り／貼付け（Ctr
 コピーは新UUIDを発行し、同名fileは上書きせず_Copy名を付けます。切り取りは貼付け時に参照更新付きの既存移動計画を開きます。いずれも既存のUndoへ接続します。
 右クリックから保存folderへ移動、同じ種類への絞り込み、既存形式のAsset参照のコピーも利用できます。空白メニューに全選択／選択解除／検索・filter解除、下部に項目数と選択件数を表示します。
 
-Content Browserの56 IDに、Google Fonts Material Symbolsの32×32px・透過PNGを割り当てています。フォルダーは黄、Model／Textureは青〜シアン、Sourceは言語別、警告・エラーは黄・赤です。PNGに色を含むため、IconSources.jsonのmonochromeはfalseにしています。
+Content Browser のアセット画像は24・72・256pxを収録したアトラスです。操作用には単独PNGもあります。画像ごとの色と形式は IconSources.json で確認できます。
 
 実ファイル名・Symbol名・色・配置場所・出典は[ContentBrowserIconList.md](../../../Docs/ContentBrowserIconList.md)を参照してください。登録済みのFolderやSave等は一覧の実ファイル名（例: asset.folder.png／file.save.png）を差し替えてください。PanelやDirectX12コードの編集は不要です。
 

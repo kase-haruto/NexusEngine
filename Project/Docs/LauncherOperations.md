@@ -9,7 +9,7 @@
 現在のショートカットは、次のファイルを直接指しています。
 
 ```text
-C:\MyProject\NexusEngine\Generated\LauncherDistribution\v1.0.0-002\Launcher\NexusLauncher.exe
+Generated\LauncherDistribution\v1.0.0-002\Launcher\NexusLauncher.exe
 ```
 
 これは作業フォルダー内のランチャーなので、この`Launcher`フォルダー全体を残してください。EXEだけを移動すると設定・.NETランタイム・CLIなどの付属ファイルが不足します。
@@ -17,7 +17,7 @@ C:\MyProject\NexusEngine\Generated\LauncherDistribution\v1.0.0-002\Launcher\Nexu
 PCへインストールして使う場合は、次を実行し「インストール」を押します。
 
 ```text
-C:\MyProject\NexusEngine\Generated\LauncherDistribution\v1.0.0-005\Setup\launcherSetup.exe
+Generated\LauncherDistribution\v1.0.0-005\Setup\launcherSetup.exe
 ```
 
 セットアップはランチャー一式をユーザーのアプリ領域へ配置し、デスクトップとスタートメニューの`NexusEngine Launcher`ショートカットをその配置先へ設定します。今回作成した同名のデスクトップショートカットも、その際にインストール先を指すものへ置き換わります。
