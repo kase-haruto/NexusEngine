@@ -74,7 +74,21 @@ namespace NexusEngine {
 				return {};
 			}
 			path.resize(length);
-			return Sha256File(path).value_or("");
+			// 検証器が遅延ロードされる場合はコンパイラと同じディレクトリを確認する。
+            const auto compiler = Sha256File(path);
+            const auto validator = GetModuleHandleW(L"dxil.dll");
+            auto file = std::filesystem::path(path).parent_path() / L"dxil.dll";
+            if(validator) {
+                path.resize(32768);
+                const auto count = GetModuleFileNameW(validator, path.data(), static_cast<DWORD>(path.size()));
+                if(!count || count >= path.size()) {
+                    return {};
+                }
+                path.resize(count);
+                file = path;
+            }
+            const auto dxil = Sha256File(file);
+            return compiler && dxil ? *compiler + *dxil : std::string{};
 		}
 
 		std::string StartupShaderKey(IDxcCompiler3& compiler, const DxcBuffer& source,
@@ -273,10 +287,11 @@ namespace NexusEngine {
 		}
 		auto trackingIncludes = Microsoft::WRL::Make<TrackingIncludes>();
 		trackingIncludes->fallback = includeHandler;
-		const auto diskFile = desc.cacheAcrossLaunches ? StartupShaderCacheFile() : std::filesystem::path{};
+		auto diskFile = desc.cacheAcrossLaunches ? StartupShaderCacheFile() : std::filesystem::path{};
 		const auto diskKey = diskFile.empty() ? std::string{} :
 			StartupShaderKey(*compiler.Get(), sourceBuffer, arguments, *trackingIncludes.Get());
 		if(!diskKey.empty()) {
+			diskFile.replace_filename("StartupShader-" + diskKey + ".bin");
 			auto saved = ReadStartupShader(diskFile, diskKey);
 			if(!saved.empty()) {
 				remember(saved, *trackingIncludes.Get());

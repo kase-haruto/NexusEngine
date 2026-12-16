@@ -392,7 +392,10 @@ namespace NexusEngine {
 
     void PrimitiveRenderer::QueueStartupShaders(const std::filesystem::path& shaderDirectory) {
 		// DXILとReflectionはDeviceを必要としないため、Window・Graphics初期化と並行して準備できる。
-		startupShaders_ = std::async(std::launch::async, [shaderDirectory] {
+		if(startupShaders_.valid()) {
+            return;
+        }
+        startupShaders_ = std::async(std::launch::async, [shaderDirectory] {
 			return CompileStartupShaders(shaderDirectory);
 		});
 	}
@@ -508,6 +511,11 @@ namespace NexusEngine {
 	}
 
 	void PrimitiveRenderer::Shutdown() noexcept {
+        // 未消費のコンパイルも終了を待ち、次の初期化へ持ち越さない。
+        if(startupShaders_.valid()) {
+            startupShaders_.wait();
+            startupShaders_ = {};
+        }
         deformationBuffers_.clear();
         animationPoses_.clear();
 		meshShadersSupported_ = false;

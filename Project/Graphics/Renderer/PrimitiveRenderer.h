@@ -71,6 +71,7 @@ namespace NexusEngine {
 		 * \return Shader CompileからVertexBuffer生成までの初期化結果
 		 */
 		[[nodiscard]] Result<void> Initialize(const GraphicsRendererInitializationContext& context) override;
+		// 初期化スレッド専用。未消費なら初回を優先し、Shutdownで待機する。
 		void QueueStartupShaders(const std::filesystem::path& shaderDirectory);
 
 		/** \brief Device破棄前にPrimitive用GPU Resourceを解放する */
