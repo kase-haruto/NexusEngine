@@ -53,7 +53,7 @@ namespace NexusEngine {
 		if(thread_ != std::this_thread::get_id()) return std::unexpected(Error(ErrorCategory::Scene, 234, "Script synchronization requires its owner thread."));
 		if(!level_ || level_->GetScene() != scene_) return std::unexpected(Error(ErrorCategory::Scene, 234, "Script World was replaced without stopping its Runtime."));
 		try {
-			snapshots_.clear();
+			size_t count = 0;
 			bindings_.clear();
 			const auto scripts = GameApiBridge::Scripts();
 			bool	   valid   = true;
@@ -67,11 +67,23 @@ namespace NexusEngine {
 				}
 				component.ForEachScript([&](const auto& slot) {
                     if(slot.scriptType.empty() || !slot.attachment) { valid = false; return; }
-                    snapshots_.push_back({id, slot.scriptType, slot.instance.value, slot.attachment, slot.enabled ? 1u : 0u});
+                    // 既存型名の所有領域を維持し、callback中にECSが移動しても安全な値を渡す。
+                    if(count == snapshots_.size()) {
+                        snapshots_.emplace_back();
+                    }
+                    auto& snapshot = snapshots_[count++];
+                    snapshot.entity = id;
+                    if(snapshot.type != slot.scriptType) {
+                        snapshot.type = slot.scriptType;
+                    }
+                    snapshot.instance = slot.instance.value;
+                    snapshot.attachment = slot.attachment;
+                    snapshot.enabled = slot.enabled ? 1u : 0u;
                 });
 			});
 			if(!valid) return std::unexpected(Error(ErrorCategory::Scene, 234, "ScriptComponent requires valid types/attachments and an updated Bound Gameplay Bootstrap for multiple Scripts."));
-			// 同じEntityでは保存された主Script・追加Scriptの順序を維持する。
+			snapshots_.resize(count);
+            // 同じEntityでは保存された主Script・追加Scriptの順序を維持する。
             if(!std::ranges::is_sorted(snapshots_, {}, [](const auto& item) {
                 return item.entity.index;
             })) {
