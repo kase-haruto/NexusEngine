@@ -1,4 +1,5 @@
 #pragma once
+#include <chrono>
 #include "Graphics/Resource/FrameDataBuffer.h"
 
 // c++
@@ -160,7 +161,11 @@ namespace NexusEngine {
         struct GraphPipelines {
             GraphicsPipeline opaque, blend, selection, shadow;
         };
-        std::map<std::pair<bool, std::string>, std::unique_ptr<GraphPipelines>> materialGraphPipelines_;
+        std::map<std::pair<bool, std::string>, std::shared_ptr<GraphPipelines>> materialGraphPipelines_;
+        // GPUが使用中のPSOは同じフレームスロットのFence完了まで解放しない。
+        std::map<uint32_t, std::map<GraphPipelines*, std::shared_ptr<GraphPipelines>>> graphFrames_;
+        uint32_t graphFrame_ = 0;
+        std::map<std::pair<bool, std::string>, std::chrono::steady_clock::time_point> graphFailures_;
         std::map<std::string, GraphPipelines*, std::less<>> lastMaterialGraphPipeline_;
         FrameDataBuffer graphParameterBuffer_;
         std::map<std::tuple<std::filesystem::path, std::filesystem::path, std::string>, std::shared_ptr<SharedTexture>> graphTextures_;

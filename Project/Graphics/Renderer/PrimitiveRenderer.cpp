@@ -307,15 +307,35 @@ namespace NexusEngine {
         const auto& cookedBytes = dynamicSwitches ? program.cookedDynamicSwitch : program.cookedPixel;
         const bool cooked = !cookedBytes.empty();
         const auto key = std::pair{cooked, source};
+        const auto pin = [&](const std::shared_ptr<GraphPipelines>& value) {
+            graphFrames_[graphFrame_].try_emplace(value.get(), value);
+            return value.get();
+        };
+        const auto failure = [&] {
+            if(graphFailures_.size() >= 32) {
+                graphFailures_.clear();
+            }
+            graphFailures_[key] = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        };
         const auto lastUsable = [&]() -> GraphPipelines* {
             const auto previous = lastMaterialGraphPipeline_.find(program.assetReference);
-            return previous == lastMaterialGraphPipeline_.end() ? nullptr : previous->second;
+            if(previous != lastMaterialGraphPipeline_.end()) {
+                for(const auto& [id, pipeline] : materialGraphPipelines_) {
+                    if(pipeline.get() == previous->second) {
+                        return pin(pipeline);
+                    }
+                }
+            }
+            return nullptr;
         };
         if (const auto existing = materialGraphPipelines_.find(key); existing != materialGraphPipelines_.end()) {
             if (existing->second) {
                 lastMaterialGraphPipeline_[program.assetReference] = existing->second.get();
-                return existing->second.get();
+                return pin(existing->second);
             }
+            return lastUsable();
+        }
+        if(auto failed = graphFailures_.find(key); failed != graphFailures_.end() && failed->second > std::chrono::steady_clock::now()) {
             return lastUsable();
         }
         std::vector<uint8_t> bytecode;
@@ -345,13 +365,13 @@ namespace NexusEngine {
             auto compiled = job->second.get();
             graphCompileJobs_.erase(job);
             if (!compiled) {
-                materialGraphPipelines_.try_emplace(key);
+                failure();
                 NEXUS_LOG_ERROR("MaterialGraph", compiled.error().GetMessageText());
                 return lastUsable();
             }
             bytecode = std::move(*compiled);
         }
-        auto entry = materialGraphPipelines_.try_emplace(key).first;
+        graphFailures_.erase(key);
         Shader pixel;
         auto loaded = pixel.InitializeBytecode(cooked ? cookedBytes : bytecode, ShaderStage::Pixel);
         auto pipelines = std::make_unique<GraphPipelines>();
@@ -379,15 +399,23 @@ namespace NexusEngine {
             loaded = resources_->CreateGraphicsPipeline(pipelines->shadow, graphVertexShader_, std::move(pixel), shadow);
         }
         if (!loaded) {
+            failure();
             NEXUS_LOG_ERROR("MaterialGraph", loaded.error().GetMessageText());
             return lastUsable();
         }
         if (cooked) {
             NEXUS_LOG_INFO("MaterialGraph", "Cooked material pixel shader installed in graphics pipelines.");
         }
-        entry->second = std::move(pipelines);
+        if(materialGraphPipelines_.size() >= 128) {
+            const auto victim = materialGraphPipelines_.begin();
+            std::erase_if(lastMaterialGraphPipeline_, [&](const auto& previous) {
+                return previous.second == victim->second.get();
+            });
+            materialGraphPipelines_.erase(victim);
+        }
+        auto entry = materialGraphPipelines_.try_emplace(key, std::move(pipelines)).first;
         lastMaterialGraphPipeline_[program.assetReference] = entry->second.get();
-        return entry->second.get();
+        return pin(entry->second);
     }
 
     void PrimitiveRenderer::QueueStartupShaders(const std::filesystem::path& shaderDirectory) {
@@ -546,6 +574,8 @@ namespace NexusEngine {
         graphParameterBuffer_.Shutdown();
         graphTextures_.clear();
         lastMaterialGraphPipeline_.clear();
+        graphFrames_.clear();
+        graphFailures_.clear();
         materialGraphPipelines_.clear();
         transparentPipeline_.Shutdown();
 		pipeline_.Shutdown();
@@ -604,7 +634,9 @@ namespace NexusEngine {
 		   frameIndex >= drawBuffers_.front()->GetFrameCount()) {
 			return;
 		}
-		if(context.GetRenderWidth() == 0 || context.GetRenderHeight() == 0) return;
+		graphFrame_ = frameIndex;
+        graphFrames_[frameIndex].clear();
+        if(context.GetRenderWidth() == 0 || context.GetRenderHeight() == 0) return;
 
 		// Sceneがない場合は描画しない。Renderer自身がゲーム空間やCameraを補完しない。
 		if(renderScene_ == nullptr || !renderScene_->camera.has_value() || modelPose_ == nullptr) return;
