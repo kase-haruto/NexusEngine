@@ -627,7 +627,8 @@ bool SceneEditService::PlaceActor(std::string_view id, Vector3 position, Quatern
                 }
                 // 箱形はBox Colliderを維持し、開口や段差のある形は表示メッシュで衝突を解決する。
                 if (entry->shape != PrimitiveShape::Cube) {
-                    collider->shape = 3;
+                    constexpr int triangleMeshShape = 3;
+                    collider->shape = triangleMeshShape;
                     collider->meshAsset = ModelAssetLibrary::PrimitiveReference(entry->shape);
                 }
                 // 配置プリセットは共有アセットを指し、上書き値は各Entityに分離する。
