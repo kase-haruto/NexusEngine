@@ -10,7 +10,7 @@ namespace {
 std::map<ImGuiContext *, std::map<std::string, bool>> monochrome;
 struct IconPalette {
     std::map<std::string, uint32_t, std::less<>> colors;
-    std::map<const ImTextureData*, uint32_t> colorsByTexture;
+    std::map<std::string, uint32_t, std::less<>> boundColors;
 };
 std::map<ImGuiContext*, IconPalette> iconPalettes;
 const EditorIconDefinition definitions[] = {
@@ -210,7 +210,7 @@ void BindEditorIconTint(const std::string& key) {
     const auto color = palette->second.colors.find(key);
     const auto* texture = FindEditorIcon(key);
     if (color != palette->second.colors.end() && texture && texture->_TexData) {
-        palette->second.colorsByTexture[texture->_TexData] = color->second;
+        palette->second.boundColors[std::string(key)] = color->second;
     }
 }
 void SetEditorIconTint(std::string_view key, uint32_t rgb) {
@@ -234,8 +234,12 @@ EditorIconRegion ResolveEditorIconRegion(const ImTextureRef& texture, float side
     ImVec4 tint = ImGui::GetStyleColorVec4(ImGuiCol_Text);
     const auto palette = iconPalettes.find(ImGui::GetCurrentContext());
     if (palette != iconPalettes.end()) {
-        const auto color = palette->second.colorsByTexture.find(data);
-        if (color != palette->second.colorsByTexture.end()) {
+        // キーの現在の登録先だけを参照し、解放済みテクスチャのアドレスを保持しない。
+        const auto color = std::ranges::find_if(palette->second.boundColors, [data](const auto& entry) {
+            const auto* texture = FindEditorIcon(entry.first);
+            return texture && texture->_TexData == data;
+        });
+        if (color != palette->second.boundColors.end()) {
             const auto bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
             // 旧来の色相を使い、明るいテーマ上では同系色を暗くして輪郭のコントラストを確保する。
             const float intensity = .2126f*bg.x + .7152f*bg.y + .0722f*bg.z > .55f ? .51f : 1.f;
@@ -281,7 +285,7 @@ void DrawEditorIcon(std::string_view id, ImVec2 position, float side, bool selec
         const auto region = ResolveEditorIconRegion(*image, side);
         draw->AddImage(*image, position, {position.x + side, position.y + side}, region.uv0, region.uv1, [&] {
             if (region.monochrome) {
-                return ImGui::GetColorU32(region.tint);
+                return selected ? color : ImGui::GetColorU32(region.tint);
             }
             const auto theme = monochrome.find(ImGui::GetCurrentContext());
             if (theme != monochrome.end()) {

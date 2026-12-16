@@ -181,6 +181,9 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
                 const auto ownerRoot = services_->RootFor(entry.path);
                 const auto &type =
                     (ownerRoot ? services_->roots[*ownerRoot].catalog : &catalog)->Types().Find(entry.typeKey);
+                // 操作はMaterialのまま、派生材質の表示だけを区別する。
+                const auto icon = type.id == "Material" && _wcsicmp(entry.path.extension().c_str(), L".nxmatinstance") == 0
+                    ? std::string_view{"asset_material_instance"} : std::string_view{type.icon};
                 const auto path = AssetCatalog::Utf8(entry.path);
                 ImGui::PushID(path.c_str());
                 if (tableOpen) {
@@ -204,7 +207,7 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
                 const bool highlight = ImGui::IsItemHovered();
                 const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal);
                 if (!grid) {
-                    UI::DrawEditorIcon(type.icon, {start.x, start.y + 1}, side, state_.Selected(entry.path));
+                    UI::DrawEditorIcon(icon, {start.x, start.y + 1}, side, state_.Selected(entry.path));
                 } else {
                     // ラベルと画像の領域を分離し、selection / DnDの対象を一つのitemに保つ。
                     ImGui::GetWindowDrawList()->AddRectFilled(start, {start.x + tile, start.y + tile},
@@ -219,9 +222,9 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
                         // ファイル種別のアイコンには余白を取り、高DPIでも256px版を拡大しない。
                         const auto scale = ImGui::GetWindowViewport()->FramebufferScale;
                         const float density = std::max({1.f, scale.x, scale.y});
-                        const float iconSide = std::min(side * .84f, 256.f / density);
-                        const float inset = (side - iconSide) * .5f;
-                        UI::DrawEditorIcon(type.icon, {start.x + inset, start.y + inset}, iconSide, state_.Selected(entry.path));
+                        const float iconSide = std::floor(std::min(side * .84f * density, 256.f)) / density;
+                        const float inset = std::round((side - iconSide) * .5f * density) / density;
+                        UI::DrawEditorIcon(icon, {start.x + inset, start.y + inset}, iconSide, state_.Selected(entry.path));
                     }
                     if (highlight || state_.Selected(entry.path)) {
                         ImGui::GetWindowDrawList()->AddRect(start, {start.x + side, start.y + side},

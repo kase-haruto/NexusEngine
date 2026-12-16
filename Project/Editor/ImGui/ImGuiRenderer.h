@@ -66,6 +66,7 @@ namespace NexusEngine {
 
 	private:
                 void QueueInitialEditorIcons();
+                void RegisterIcon(const std::filesystem::path& path, Result<DecodedImage> image);
                 void PollEditorIcons();
                 void LoadIconTheme();
                 bool iconReloadPaused_ = false;

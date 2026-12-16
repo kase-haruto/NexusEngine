@@ -107,34 +107,56 @@ void ImGuiRenderer::LoadIconTheme() {
             NEXUS_LOG_WARNING("Editor", started.error().GetMessageText());
         }
 
-        // 初回描画前はパスだけを集める。画像のデコードとTextureの登録はフレーム間に分散する。
+        // デコードだけを最大4並列で実行し、初回描画までにImGuiスレッドで一括登録する。
         std::error_code error;
         std::filesystem::directory_iterator files(iconDirectory_, error), end;
         for (; !error && files != end; files.increment(error)) {
             if (files->path().extension() == ".png") {
-                initialIcons_.insert(files->path());
+                if (initialIcons_.size() < 128) {
+                    initialIcons_.insert(files->path());
+                }
             }
+        }
+        std::vector<std::filesystem::path> paths(initialIcons_.begin(), initialIcons_.end());
+        initialIcons_.clear();
+        std::vector<Result<DecodedImage>> decoded(paths.size());
+        std::vector<std::future<void>> workers;
+        for (size_t lane = 0; lane < 4 && lane < paths.size(); ++lane) {
+            workers.push_back(std::async(std::launch::async, [&, lane] {
+                for (size_t i = lane; i < paths.size(); i += 4) {
+                    decoded[i] = ReadEditorIcon(paths[i]);
+                }
+            }));
+        }
+        for (auto& worker : workers) {
+            worker.get();
+        }
+        for (size_t i = 0; i < paths.size(); ++i) {
+            RegisterIcon(paths[i], std::move(decoded[i]));
+        }
+    }
+    void ImGuiRenderer::RegisterIcon(const std::filesystem::path& path, Result<DecodedImage> image) {
+        if (image) {
+            const auto key = path.stem().string();
+            auto texture = std::make_unique<ImTextureData>();
+            texture->Create(ImTextureFormat_RGBA32, static_cast<int>(image->width),
+                            static_cast<int>(image->height));
+            std::memcpy(texture->Pixels, image->rgbaPixels.data(), image->rgbaPixels.size());
+            ImGui::RegisterUserTexture(texture.get());
+            UI::SetEditorIcon(key, texture->GetTexRef());
+            UI::BindEditorIconTint(key);
+            if (auto old = icons_.find(key); old != icons_.end()) {
+                retiredIcons_.push_back(std::move(old->second));
+            }
+            icons_[key] = std::move(texture);
+        } else {
+            NEXUS_LOG_WARNING("Editor", image.error().GetMessageText());
         }
     }
     void ImGuiRenderer::PollEditorIcons() {
         if (iconTask_.valid() && iconTask_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             auto image = iconTask_.get();
-            if (image) {
-                const auto key = loadingIcon_.stem().string();
-                auto texture = std::make_unique<ImTextureData>();
-                texture->Create(ImTextureFormat_RGBA32, static_cast<int>(image->width),
-                                static_cast<int>(image->height));
-                std::memcpy(texture->Pixels, image->rgbaPixels.data(), image->rgbaPixels.size());
-                ImGui::RegisterUserTexture(texture.get());
-                UI::SetEditorIcon(key, texture->GetTexRef());
-                UI::BindEditorIconTint(key);
-                if (auto old = icons_.find(key); old != icons_.end()) {
-                    retiredIcons_.push_back(std::move(old->second));
-                }
-                icons_[key] = std::move(texture);
-            } else {
-                NEXUS_LOG_WARNING("Editor", image.error().GetMessageText());
-            }
+            RegisterIcon(loadingIcon_, std::move(image));
         }
         if (!iconReloadPaused_) {
             const auto changed = iconWatcher_.Poll();

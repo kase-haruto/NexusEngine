@@ -203,3 +203,6 @@ Content Browserの56 IDに、Google Fonts Material Symbolsの32×32px・透過PN
 実ファイル名・Symbol名・色・配置場所・出典は[ContentBrowserIconList.md](../../../Docs/ContentBrowserIconList.md)を参照してください。登録済みのFolderやSave等は一覧の実ファイル名（例: asset.folder.png／file.save.png）を差し替えてください。PanelやDirectX12コードの編集は不要です。
 
 既存の実行中の再読み込みを使用します。必要ならIconTheme.jsonで実ファイル名の拡張子を除いたキーをtrueにしてテーマ色、falseにしてPNGの色を使用できます。
+
+## Content Browser 追加画像（2026-12-17）
+asset_input_action / asset_input_context / asset_animator / asset_timeline / asset_material_instance / asset_material_function / asset_material_template / asset_pbr_set は IconSources.json 内の自作 SVG を使用。変更時は SVG を 24・72・256 px に個別にラスタライズし、336×260 の透過 PNG の (2,2)・(2,30)・(78,2) に配置し SHA-256 も更新する。色はテーマの color で指定し、選択時は CheckMark を優先する。初回は128枚まで4並列で読み、登録後に描画する。

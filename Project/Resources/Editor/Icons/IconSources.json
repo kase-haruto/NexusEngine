@@ -1843,5 +1843,133 @@
     "symbol": "lightbulb",
     "license": "Apache-2.0",
     "color": "#DFB660"
+  },
+  {
+    "target": "asset_input_action.png",
+    "usage": "asset_input_action",
+    "source": "NexusEngine",
+    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><path fill=\"none\" stroke=\"white\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M13 2 5 14h6l-1 8 9-13h-7z\"/></svg>",
+    "color": "#6DD7CD",
+    "monochrome": true,
+    "width": 336,
+    "height": 260,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "sha256": "4b39f57678b1753a23cad56391586cdde170e69c40e9c06b36dabf3a1f483205"
+  },
+  {
+    "target": "asset_input_context.png",
+    "usage": "asset_input_context",
+    "source": "NexusEngine",
+    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><path fill=\"none\" stroke=\"white\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M3 5h18v13H3z M6 9h1m3 0h1m3 0h1m3 0h.1M7 14h10\"/></svg>",
+    "color": "#6DADEB",
+    "monochrome": true,
+    "width": 336,
+    "height": 260,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "sha256": "6ded1e03314bf8f5103f8ab757d1f432cfbe9538e5bd145348449a2d0661683e"
+  },
+  {
+    "target": "asset_material_instance.png",
+    "usage": "asset_material_instance",
+    "source": "NexusEngine",
+    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><path fill=\"none\" stroke=\"white\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M12 2l9 5-9 5-9-5zM3 12l9 5 9-5M3 17l9 5 9-5\"/></svg>",
+    "color": "#EBB56E",
+    "monochrome": true,
+    "width": 336,
+    "height": 260,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "sha256": "9a9f67bcb1e19b811c419254922563dd6549e9d3218d647445d3fd4f7e8dc7b2"
+  },
+  {
+    "target": "asset_material_function.png",
+    "usage": "asset_material_function",
+    "source": "NexusEngine",
+    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><path fill=\"none\" stroke=\"white\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M3 5h18v14H3z M8 16l2-7q.5-2 3-1M7 11h5m2 0 3 4m-3 0 3-4\"/></svg>",
+    "color": "#E496C8",
+    "monochrome": true,
+    "width": 336,
+    "height": 260,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "sha256": "8b4eba4ea2bcd45a031fb260eb7c34153ff63e3f4189d430a1b73fe2fd9a87c5"
+  },
+  {
+    "target": "asset_material_template.png",
+    "usage": "asset_material_template",
+    "source": "NexusEngine",
+    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><path fill=\"none\" stroke=\"white\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M3 3h18v18H3zM3 9h18M10 9v12\"/></svg>",
+    "color": "#E2AD68",
+    "monochrome": true,
+    "width": 336,
+    "height": 260,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "sha256": "5cba3143dc0de3cc6b4f442488da83867a7d2f2bef09e98f7fd26a3ed88197fc"
+  },
+  {
+    "target": "asset_pbr_set.png",
+    "usage": "asset_pbr_set",
+    "source": "NexusEngine",
+    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><path fill=\"none\" stroke=\"white\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7zM14 21l7-7\"/></svg>",
+    "color": "#EDC174",
+    "monochrome": true,
+    "width": 336,
+    "height": 260,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "sha256": "08e3564cb37a40954a94b3769eaaab7fc05ad410fddeec2d2c0e21fbab7dae09"
+  },
+  {
+    "target": "asset_animator.png",
+    "usage": "asset_animator",
+    "source": "NexusEngine",
+    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><path fill=\"none\" stroke=\"white\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M2 4h7v6H2zM15 14h7v6h-7zM9 7h9v4M15 8l3 3 3-3M15 17H6v-4\"/></svg>",
+    "color": "#9CD68D",
+    "monochrome": true,
+    "width": 336,
+    "height": 260,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "sha256": "25258f89c098b1659eb30baebdc123ebcd415a1c678537e46bf11633d29c078a"
+  },
+  {
+    "target": "asset_timeline.png",
+    "usage": "asset_timeline",
+    "source": "NexusEngine",
+    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><path fill=\"none\" stroke=\"white\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M3 6h18M3 12h6m6 0h6M3 18h18M12 3v18M9 3h6l-3 4z\"/></svg>",
+    "color": "#74C9A4",
+    "monochrome": true,
+    "width": 336,
+    "height": 260,
+    "variants": [
+      24,
+      72,
+      256
+    ],
+    "sha256": "30787912f3321101c56c34ff2953ce33ae07cf617930b9a6b80dad405e6dcbfa"
   }
 ]
