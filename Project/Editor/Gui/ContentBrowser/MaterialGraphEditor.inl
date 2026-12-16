@@ -237,7 +237,7 @@ Json MakeMaterialNode(const char* kind, int id, std::array<float, 2> position) {
 
 void DrawMaterialGraph(MaterialInspectorDocument& document,
     const std::filesystem::path& project, const std::filesystem::path& engine,
-    const std::filesystem::path& file, const AssetCatalog& catalog, AssetPropertyWidget* assets,
+    const std::filesystem::path& file, AssetCatalog& catalog, ContentBrowserServices& service, AssetPropertyWidget* assets,
     bool compile, std::string& clipboard) {
     document.compileStatus.clear();
     document.graphMoving = false;
@@ -1214,8 +1214,9 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                 try {
                     const int first = *std::ranges::find_if(selected, deletable);
                     const auto position = editor.NodePosition(first);
-                    ExtractMaterialFunction(graph, selected, next, project, engine, file,
+                    service.revealAsset = ExtractMaterialFunction(graph, selected, next, project, engine, file,
                         {position[0] / zoom, position[1] / zoom}, catalog);
+                    catalog.Refresh();
                     editor.ClearSelection();
                     document.selection.clear();
                     document.functionEditorError.clear();

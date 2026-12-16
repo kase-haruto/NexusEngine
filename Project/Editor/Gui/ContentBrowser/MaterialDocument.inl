@@ -710,7 +710,7 @@ void DrawMaterialDocument(const EditorContext& context, ContentBrowserServices& 
                     }
                     ImGui::EndPopup();
                 }
-                DrawMaterialGraph(*document, project, engine, file, *source.catalog, context.assets, compile, layout->graphClipboard);
+                DrawMaterialGraph(*document, project, engine, file, *source.catalog, service, context.assets, compile, layout->graphClipboard);
             } else if (instance) {
                 ImGui::TextDisabled("Graph inherited from the parent material.");
                 if (const auto parent = asset.find("parent"); parent != asset.end() && parent->is_string()) {

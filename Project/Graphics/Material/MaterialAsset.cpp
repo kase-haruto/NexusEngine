@@ -1192,6 +1192,7 @@ Result<ResolvedMaterialAsset> ResolveMaterial(const std::filesystem::path& proje
                 result.alphaCutoff = cutoff;
             }
         }
+        result.draftSources.push_back(*path);
         auto& surface = result.surface;
         surface.baseColor = parameters.value("baseColor", surface.baseColor);
         surface.metallic = parameters.value("metallic", surface.metallic);
@@ -1478,7 +1479,7 @@ Result<ResolvedMaterialAsset> ResolveMaterial(const std::filesystem::path& proje
         if (result.graphProgram && !inheritedOverrides) {
             auto program = std::make_shared<MaterialGraphProgram>(*result.graphProgram);
             program->assetReference = reference;
-            const auto readCooked = [&](std::wstring_view suffix, std::vector<uint8_t>& bytes) {
+            const auto readCooked = [&](std::wstring_view suffix, const std::string& source, std::vector<uint8_t>& bytes) {
                 auto cookedPath = *path;
                 cookedPath += suffix;
                 std::ifstream cooked(NativeFilePath(cookedPath), std::ios::binary | std::ios::ate);
@@ -1487,18 +1488,29 @@ Result<ResolvedMaterialAsset> ResolveMaterial(const std::filesystem::path& proje
                 }
                 const auto length = cooked.tellg();
                 if (length < 4 || length > 16 * 1024 * 1024) {
-                    throw std::runtime_error("invalid cooked graph size");
+                    return;
                 }
                 bytes.resize(static_cast<size_t>(length));
                 cooked.seekg(0);
                 if (!cooked.read(reinterpret_cast<char*>(bytes.data()), length)) {
-                    throw std::runtime_error("could not read cooked graph");
+                    bytes.clear();
+                    return;
+                }
+                // 旧パッケージのDXILは変更せず、証明のない場合は再生成ソースを使う。
+                auto stamp = cookedPath;
+                stamp += L".sha256";
+                std::ifstream inputHash(NativeFilePath(stamp), std::ios::binary);
+                std::string expected(64, '0');
+                const auto actual = Sha256Bytes(source + std::string(bytes.begin(), bytes.end()));
+                if(!std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()).starts_with("DXBC") ||
+                    !inputHash.read(expected.data(), 64) || !actual || *actual != expected) {
+                    bytes.clear();
                 }
             };
             if (!draft && !drafts) {
-                readCooked(L".graph.ps.dxil", program->cookedPixel);
+                readCooked(L".graph.ps.dxil", program->pixelSource, program->cookedPixel);
                 if (!program->dynamicSwitchSource.empty()) {
-                    readCooked(L".graph.dynamic.ps.dxil", program->cookedDynamicSwitch);
+                    readCooked(L".graph.dynamic.ps.dxil", program->dynamicSwitchSource, program->cookedDynamicSwitch);
                 }
             }
             result.graphProgram = std::move(program);

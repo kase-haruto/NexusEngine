@@ -298,7 +298,7 @@ Json MakeParameterGraph() {
     return {{"nodes", std::move(nodes)}, {"outputs", std::move(outputs)}};
 }
 
-void ExtractMaterialFunction(Json& graph, const std::vector<int>& selection, int next,
+std::filesystem::path ExtractMaterialFunction(Json& graph, const std::vector<int>& selection, int next,
     const std::filesystem::path& project, const std::filesystem::path& engine,
     const std::filesystem::path& materialFile, const std::array<float, 2>& origin, const AssetCatalog& catalog) {
     std::set<int> selected(selection.begin(), selection.end());
@@ -386,11 +386,20 @@ void ExtractMaterialFunction(Json& graph, const std::vector<int>& selection, int
     const auto saved = WriteFileAtomically(file, definition.dump(2) + "\n");
     if (!saved) throw std::runtime_error(saved.error().GetMessageText());
     const auto identity = catalog.StableReference(file);
-    if (!identity) throw std::runtime_error(identity.error().GetMessageText());
+    if (!identity) {
+        // 今回作成したファイルだけを取り消す。削除できなければ場所も表示する。
+        std::error_code error;
+        std::filesystem::remove(file, error);
+        if (error) {
+            throw std::runtime_error(identity.error().GetMessageText() + " Cleanup failed: " + AssetCatalog::Utf8(file));
+        }
+        throw std::runtime_error(identity.error().GetMessageText());
+    }
     for (auto& node : nodes) {
         if (node.value("function", std::string{}) == reference) node["function"] = *identity;
     }
     graph = std::move(changed);
+    return file;
 }
 
 // グラフ表示の有無を問わず、同じ編集処理を左右のパネルやメニューから使用する。

@@ -138,7 +138,7 @@ function Copy-Tree([string]$Source,[string]$Relative,[bool]$ManagedContent=$fals
  [IO.Directory]::CreateDirectory((Resolve-In $staging $Relative)) | Out-Null
  foreach($item in Get-ChildItem -Force -LiteralPath $Source) {
   if($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Package cannot traverse reparse points.' }
-  if(-not $item.PSIsContainer -and ($item.Name.EndsWith('.graph.ps.dxil',[StringComparison]::OrdinalIgnoreCase) -or
+  if(-not $item.PSIsContainer -and ($item.Name -like '*.graph*.ps.dxil.sha256' -or $item.Name.EndsWith('.graph.ps.dxil',[StringComparison]::OrdinalIgnoreCase) -or
    $item.Name.EndsWith('.graph.dynamic.ps.dxil',[StringComparison]::OrdinalIgnoreCase) -or
    $item.Extension -ieq '.nxmattemplate' -or $item.Name.EndsWith('.nxmattemplate.nxmeta',[StringComparison]::OrdinalIgnoreCase))) { continue }
   if($item.PSIsContainer) { Copy-Tree $item.FullName ($Relative+'/'+$item.Name) $ManagedContent }
@@ -228,9 +228,13 @@ function Cook-MaterialGraphs {
     if($process.ExitCode -ne 0) { throw "Material Graph compilation failed: $($file.FullName)" }
     $relative=$file.FullName.Substring($staging.Length+1).Replace([char]92,[char]47)
     Copy-File $temporary ($relative+'.graph.ps.dxil')
+    $stamp=$temporary+'.sha256'
+    if(Test-Path -LiteralPath $stamp -PathType Leaf) { Copy-File $stamp ($relative+'.graph.ps.dxil.sha256'); Remove-Item -LiteralPath $stamp -Force }
     Remove-Item -LiteralPath $temporary -Force
     if(Test-Path -LiteralPath ($temporary+'.dynamic') -PathType Leaf) {
      Copy-File ($temporary+'.dynamic') ($relative+'.graph.dynamic.ps.dxil')
+     $stamp=($temporary+'.dynamic')+'.sha256'
+     if(Test-Path -LiteralPath $stamp -PathType Leaf) { Copy-File $stamp ($relative+'.graph.dynamic.ps.dxil.sha256'); Remove-Item -LiteralPath $stamp -Force }
      Remove-Item -LiteralPath ($temporary+'.dynamic') -Force
     }
   }
