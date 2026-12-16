@@ -303,7 +303,7 @@ Result<std::filesystem::path> ResolveAssetReference(const std::filesystem::path&
     std::string id;
     {
         auto owner = Cache(std::filesystem::weakly_canonical(root));
-    auto& cache = *owner;
+        auto& cache = *owner;
         std::lock_guard lock(cache.mutex);
         const auto snapshot = Snapshot(cache, std::filesystem::weakly_canonical(root));
         if(!snapshot) {

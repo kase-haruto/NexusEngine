@@ -47,6 +47,22 @@ void RunContentBrowserExtendedTests() {
     std::filesystem::create_directories(assets);
     std::filesystem::create_directories(external);
     {
+        // 同一サイズ・同一更新時刻でも外部同期された台帳の新しい参照先を使う。
+        const auto registryRoot = root / "Registry";
+        const auto registry = registryRoot / ".nexusassets.json";
+        const std::string prefix = "{\"version\":1,\"assets\":{\"" + *uuid + "\":\"";
+        Put(registryRoot / "a.txt", "a");
+        Put(registryRoot / "b.txt", "b");
+        Put(registry, prefix + "a.txt\"}}");
+        const auto stamp = std::filesystem::last_write_time(registry);
+        const auto first = ResolveAssetIdentity(registryRoot, "asset://" + *uuid);
+        assert(first && first->filename() == "a.txt");
+        Put(registry, prefix + "b.txt\"}}");
+        std::filesystem::last_write_time(registry, stamp);
+        const auto second = ResolveAssetIdentity(registryRoot, "asset://" + *uuid);
+        assert(second && second->filename() == "b.txt");
+    }
+    {
         const auto engine = root / "EngineContent";
         const auto texture = engine / "Textures/Develop/Test.png";
         Put(texture, "test texture");
@@ -128,6 +144,8 @@ void RunContentBrowserExtendedTests() {
         PrimitiveRenderItem partial{};
         partial.meshAsset = kStartupModelAssetReference;
         partial.submeshMaterials.emplace_back(SubmeshKey{0, 1}, variantRef->reference);
+        // 消えた範囲の材質は存在しなくても有効な範囲へ影響しない。
+        partial.submeshMaterials.emplace_back(SubmeshKey{0, 99}, "Missing.nxmat");
         const auto partRange = parts.Resolve(ModelAssetLibrary::Request::FromItem(partial));
         assert(partRange && parts.FindRange(partial) && partRange->resolvedSubmeshes);
         const auto& partSnapshot = parts.Snapshot();
@@ -136,6 +154,14 @@ void RunContentBrowserExtendedTests() {
         assert(spans[0].materialSlot == partRange->materialBegin && spans[1].materialSlot != spans[0].materialSlot);
         const auto& appliedPart = partSnapshot.materials[spans[1].materialSlot];
         assert(appliedPart.metallicFactor == .4f && !appliedPart.normalImageData.empty());
+        const auto beforeDraft = parts.Revision();
+        auto unrelated = std::make_shared<MaterialDrafts>(*service.appliedMaterialDrafts);
+        (*unrelated)[assets / "Other.nxmat"] = sceneDraft;
+        parts.SetMaterialDrafts(unrelated);
+        assert(parts.Resolve(ModelAssetLibrary::Request::FromItem(partial)));
+        assert(parts.Revision() == beforeDraft);
+        parts.SetMaterialDrafts(nullptr);
+        assert(parts.Revision() != beforeDraft);
         service.ApplyMaterialDraft(*base, std::nullopt);
         assert(!service.appliedMaterialDrafts);
 
@@ -155,7 +181,11 @@ void RunContentBrowserExtendedTests() {
         const auto graphFile = assets / "Graph.nxmat";
         const std::string graph = R"({"version":1,"template":"Unlit","parameters":{"alphaMode":"Mask","alphaCutoff":0.3},"graph":{"nodes":[{"id":1,"type":"Color","value":[1,0.5,0,1]},{"id":2,"type":"Scalar","value":0.5},{"id":3,"type":"Multiply","a":1,"b":2}],"outputs":{"baseColor":3,"roughness":2}}})";
         assert(SaveMaterialAsset(assets, engine, graphFile, graph));
+        // 古いキャッシュを隣に残しても生成ソースを優先する。
+        Put(assets / "Graph.nxmat.graph.ps.dxil", "DXBCstale");
+        Put(assets / "Graph.nxmat.graph.ps.dxil.sha256", std::string(64, '0'));
         const auto graphAsset = LoadMaterialAsset(assets, engine, "Graph.nxmat");
+        assert(graphAsset && graphAsset->graphProgram && graphAsset->graphProgram->cookedPixel.empty());
         assert(graphAsset && graphAsset->unlit && graphAsset->alphaCutoff == .3f && !graphAsset->alphaBlend);
         assert(graphAsset->surface.baseColor[1] == .25f && graphAsset->surface.roughness == .5f);
         const std::string parameterGraph = R"({"version":1,"template":"StandardPBR","parameters":{"roughness":0.3},"graph":{"nodes":[{"id":1,"type":"Parameter","property":"roughness"},{"id":2,"type":"Parameter","property":"roughness"},{"id":3,"type":"Add","a":1,"b":2}],"outputs":{"roughness":3,"metallic":1}}})";
