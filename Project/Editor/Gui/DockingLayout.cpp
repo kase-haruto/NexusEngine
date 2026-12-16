@@ -35,6 +35,9 @@ void DockingLayout::Draw(const std::string& editor, const std::string& suffix) {
             for (const auto* id : {"ContentBrowser", "OutputLog", "Terminal"}) {
                 ImGui::DockBuilderDockWindow(("###" + std::string(id) + suffix).c_str(), bottom);
             }
+            if (editor == "InputConfiguration") {
+                ImGui::DockBuilderDockWindow(("###Viewport" + suffix).c_str(), bottom);
+            }
             if (editor == "Prefab") {
                 ImGuiID left, right;
                 ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, .2f, &left, &center);

@@ -678,6 +678,12 @@ xcopy /E /I /Y "$(ProjectDir)EngineContent" "$(OutDir)EngineContent"</Command>
     <ClCompile Include="Editor\Gui\ReflectedPropertyEditor.cpp" />
     <ClCompile Include="Editor\Services\CollisionLayerEditor.cpp" />
     <ClCompile Include="Editor\Gui\Panels\InputConfigurationPanel.cpp" />
+    <ClCompile Include="Editor\Gui\Panels\InputWorkspaceWidgets.cpp" />
+    <ClCompile Include="Editor\Gui\Panels\InputWorkspaceNavigation.cpp" />
+    <ClCompile Include="Editor\Gui\Panels\InputWorkspaceAction.cpp" />
+    <ClCompile Include="Editor\Gui\Panels\InputWorkspaceContext.cpp" />
+    <ClCompile Include="Editor\Gui\Panels\InputWorkspaceBinding.cpp" />
+    <ClCompile Include="Editor\Gui\Panels\InputWorkspacePreview.cpp" />
     <ClCompile Include="Editor\Gui\Properties\PropertyCategoryRegistry.cpp" />
     <ClCompile Include="Editor\Gui\Properties\PropertyPages.cpp" />
     <ClCompile Include="Editor\Gui\Properties\MaterialPage.cpp" />
