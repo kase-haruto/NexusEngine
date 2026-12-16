@@ -3,6 +3,7 @@
 #include "ThirdParty/imgui/imgui.h"
 #include "Runtime/Reflection/GamePropertyMetadata.h"
 #include <cstring>
+#include "Runtime/Reflection/ManagedScriptMetadata.h"
 
 namespace NexusEngine {
 namespace {
@@ -167,7 +168,12 @@ UI::ItemResult PropertyDrawerRegistry::Draw(const UI::ItemOptions& options, Prop
         if (!options.visible || !encoded) {
             return result;
         }
-        auto data = Json::parse(*encoded);
+        auto checked = *encoded;
+        if (!ManagedScriptMetadata::CheckEditorValue(*property.managedShape, checked)) {
+            ImGui::TextWrapped("Invalid serialized field. Check the field type and string length (16384 bytes maximum).");
+            return result;
+        }
+        auto data = Json::parse(checked, nullptr, false);
         ImGui::PushID(static_cast<int>(options.id.value));
         ImGui::BeginDisabled(!options.enabled);
         ImGui::BeginGroup();

@@ -31,8 +31,12 @@ namespace NexusEngine {
 		return Synchronize(deltaTime, false);
 	}
 	Result<void> ScriptSystem::FixedUpdate(Scene& scene, float deltaTime) {
-        if(&scene != scene_) {
-            return std::unexpected(Error(ErrorCategory::Scene, 234, "FixedUpdate received another World."));
+        // Detach後もSchedulerの呼び出しは残り得る。
+        if(!scene_) {
+            return {};
+        }
+        if(&scene != scene_ || !std::isfinite(deltaTime) || deltaTime < 0) {
+            return std::unexpected(Error(ErrorCategory::Scene, 234, "FixedUpdate received another World or invalid deltaTime."));
         }
         return Synchronize(deltaTime, false, true);
     }
@@ -68,7 +72,13 @@ namespace NexusEngine {
 			});
 			if(!valid) return std::unexpected(Error(ErrorCategory::Scene, 234, "ScriptComponent requires valid types/attachments and an updated Bound Gameplay Bootstrap for multiple Scripts."));
 			// 同じEntityでは保存された主Script・追加Scriptの順序を維持する。
-            std::ranges::stable_sort(snapshots_, [](const auto& left, const auto& right) { return left.entity.index < right.entity.index; });
+            if(!std::ranges::is_sorted(snapshots_, {}, [](const auto& item) {
+                return item.entity.index;
+            })) {
+                std::ranges::stable_sort(snapshots_, {}, [](const auto& item) {
+                    return item.entity.index;
+                });
+            }
 			for(const auto& item : snapshots_) bindings_.push_back({{world_, item.entity.index, item.entity.generation},
 																	{item.type.data(), static_cast<uint32_t>(item.type.size())},
 																	item.attachment,

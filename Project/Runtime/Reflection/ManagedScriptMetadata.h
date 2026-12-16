@@ -13,6 +13,8 @@ namespace NexusEngine {
  *---------------------------------------------------------------------------------------*/
 class ManagedScriptMetadata final {
 public:
+    // ImGuiのスタックを変更する前に保存値と入れ子の型をまとめて確認する。
+    static bool CheckEditorValue(const ManagedValueShape& shape, std::string& encoded);
     /** \brief 上限・重複・対応型を検証し、Editor所有Catalogを生成する */
     [[nodiscard]] static Result<std::shared_ptr<const ManagedScriptMetadata>> Load(const std::filesystem::path& file);
     /** \brief 既存IDとの衝突を検査して共通Reflectionへ登録する。Workspace初期化thread専用 */
