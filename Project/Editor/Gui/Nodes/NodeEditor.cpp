@@ -9,6 +9,18 @@ namespace NexusEngine::UI {
 struct NodeEditor::Impl {
     ImNodesContext* context = nullptr;
     ImNodesContext* previous = nullptr;
+    NodeTheme theme;
+    float zoom = 1;
+    ImGuiTextFilter search;
+    struct Group {
+        std::vector<int> members;
+        std::array<char, 96> title = {"Comment"};
+    };
+    std::vector<Group> groups;
+    std::vector<int> align;
+    int axis = 0;
+    int hoveredWire = 0;
+    bool hasHoveredWire = false;
     ImGuiStyle gui;
     ImNodesStyle nodes;
     std::vector<int> errors; //< 描画済み領域に診断枠を追加するノードだけ保持
@@ -58,17 +70,19 @@ void NodeEditor::BeginCanvas(float zoom, bool detachLinksWithPinDrag) {
     auto& style = ImNodes::GetStyle();
     // 小目盛と主目盛の強さを分け、テーマ変更後も背景とノードの境界を保つ。
     style.Flags |= ImNodesStyleFlags_GridLinesPrimary;
-    style.GridSpacing = 18.f * zoom;
-    style.NodeCornerRounding = 5.f;
-    style.PinCircleRadius = 4.f;
-    style.Colors[ImNodesCol_GridBackground] = ImGui::GetColorU32(ImGuiCol_WindowBg);
-    style.Colors[ImNodesCol_NodeBackground] = ImGui::GetColorU32(ImGuiCol_FrameBg);
-    style.Colors[ImNodesCol_NodeBackgroundHovered] = style.Colors[ImNodesCol_NodeBackground];
-    style.Colors[ImNodesCol_NodeBackgroundSelected] = style.Colors[ImNodesCol_NodeBackground];
-    for(auto index : {ImNodesCol_GridLine, ImNodesCol_GridLinePrimary}) {
-        auto color = ImGui::ColorConvertU32ToFloat4(style.Colors[index]);
-        color.w *= .55f;
-        style.Colors[index] = ImGui::ColorConvertFloat4ToU32(color);
+    const auto& theme = impl_->theme;
+    impl_->zoom = zoom;
+    style.GridSpacing = theme.spacing * zoom;
+    style.NodeCornerRounding = theme.rounding;
+    style.PinCircleRadius = theme.radius;
+    style.PinTriangleSideLength = theme.triangle;
+    style.LinkThickness = theme.wire;
+    style.Colors[ImNodesCol_GridBackground] = theme.grid;
+    style.Colors[ImNodesCol_GridLine] = theme.minor;
+    style.Colors[ImNodesCol_GridLinePrimary] = theme.major;
+    style.Colors[ImNodesCol_NodeOutline] = theme.outline;
+    for (auto index : {ImNodesCol_NodeBackground, ImNodesCol_NodeBackgroundHovered, ImNodesCol_NodeBackgroundSelected}) {
+        style.Colors[index] = theme.surface;
     }
     style.NodeCornerRounding *= zoom;
     style.NodePadding = {style.NodePadding.x*zoom, style.NodePadding.y*zoom};
@@ -93,7 +107,49 @@ void NodeEditor::BeginCanvas(float zoom, bool detachLinksWithPinDrag) {
     impl_->canvas = true;
 }
 void NodeEditor::EndCanvas() {
+    auto& context = *impl_->context;
+    auto* background = context.CanvasDrawList;
+    const auto& theme = impl_->theme;
+    // チャンネル0はグリッドとリンクの間。コメントはノードのヒットテストを遮らない。
+    background->ChannelsSetCurrent(0);
+    for (const auto& group : impl_->groups) {
+        ImRect rect(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
+        for (const int index : context.NodeIdxSubmissionOrder) {
+            const auto& node = context.EditorCtx->Nodes.Pool[index];
+            if (std::ranges::find(group.members, node.Id) != group.members.end()) {
+                rect.Add(node.Rect);
+            }
+        }
+        if (rect.IsInverted()) {
+            continue;
+        }
+        rect.Expand(theme.commentMargin * impl_->zoom);
+        rect.Min.y -= ImGui::GetTextLineHeightWithSpacing();
+        rect.Max.x = (std::max)(rect.Max.x, rect.Min.x + ImGui::CalcTextSize(group.title.data()).x + theme.commentMargin);
+        background->AddRectFilled(rect.Min, rect.Max, ImGui::GetColorU32(theme.comment, .12f), theme.rounding);
+        background->AddRect(rect.Min, rect.Max, ImGui::GetColorU32(theme.comment, .65f), theme.rounding);
+        background->AddText(rect.Min + ImVec2(6, 3), theme.comment, group.title.data());
+    }
     ImNodes::EndNodeEditor();
+    impl_->hasHoveredWire = ImNodes::IsLinkHovered(&impl_->hoveredWire);
+    // メニューは描画後に開くため、次の座標同期直前に一度だけ整列を反映する。
+    if (!impl_->align.empty()) {
+        float anchor = (std::numeric_limits<float>::max)();
+        std::vector<int> targets;
+        for (const int index : context.NodeIdxSubmissionOrder) {
+            const auto& node = context.EditorCtx->Nodes.Pool[index];
+            if (node.Draggable && std::ranges::find(impl_->align, node.Id) != impl_->align.end()) {
+                targets.push_back(node.Id);
+                anchor = (std::min)(anchor, NodePosition(node.Id)[impl_->axis]);
+            }
+        }
+        for (int id : targets) {
+            auto position = NodePosition(id);
+            position[impl_->axis] = anchor;
+            SetNodePosition(id, position);
+        }
+        impl_->align.clear();
+    }
     // EndNodeEditorで確定したピン座標を使うため、ノードの移動にも矢印が追従する。
     auto& editor = *impl_->context->EditorCtx;
     auto* draw = impl_->context->CanvasDrawList;
@@ -135,7 +191,7 @@ void NodeEditor::EndCanvas() {
             const auto index = editor.Nodes.IdMap.GetInt(static_cast<ImGuiID>(id), -1);
             if (index >= 0) {
                 const auto& rect = editor.Nodes.Pool[index].Rect;
-                draw->AddRect(rect.Min, rect.Max, ImGui::GetColorU32(ImGuiCol_NavCursor),
+                draw->AddRect(rect.Min, rect.Max, theme.selection,
                     ImNodes::GetStyle().NodeCornerRounding, 2.f);
             }
         }
@@ -144,7 +200,7 @@ void NodeEditor::EndCanvas() {
             if (index >= 0) {
                 const auto& rect = editor.Nodes.Pool[index].Rect;
                 constexpr ImVec2 inset{3.f, 3.f};
-                draw->AddRect(rect.Min + inset, rect.Max - inset, IM_COL32(232, 100, 95, 255),
+                draw->AddRect(rect.Min + inset, rect.Max - inset, theme.error,
                     ImNodes::GetStyle().NodeCornerRounding);
             }
         }
@@ -157,6 +213,241 @@ void NodeEditor::EndCanvas() {
     ImNodes::GetStyle() = impl_->nodes;
     impl_->canvas = false;
 }
+NodeTheme& NodeEditor::Theme() {
+    return impl_->theme;
+}
+
+void NodeEditor::DrawNode(const NodeDef& def) {
+    auto& context = *impl_->context;
+    const auto& theme = impl_->theme;
+    const auto header = def.error ? theme.error : theme.Header(def.category);
+    // 本体とタイトルを同じ背景チャンネルに描く。前景のテキストや選択順は ImNodes に任せる。
+    for (auto index : {ImNodesCol_NodeBackground, ImNodesCol_NodeBackgroundHovered, ImNodesCol_NodeBackgroundSelected}) {
+        ImNodes::PushColorStyle(index, 0);
+    }
+    PushTitleColor(0);
+    BeginNode(def.id, def.error);
+    PopTitleColor();
+    for (int i = 0; i < 3; ++i) {
+        ImNodes::PopColorStyle();
+    }
+    SetDraggable(def.id, def.draggable);
+    ImGui::PushStyleColor(ImGuiCol_Text, theme.text);
+    BeginTitle();
+    ImGui::TextUnformatted(def.title.c_str());
+    if (def.error && !def.diagnostic.empty()) {
+        ImGui::SetItemTooltip("%s", def.diagnostic.c_str());
+    }
+    float width = (std::max)(ImGui::GetItemRectSize().x, theme.minimumWidth * impl_->zoom);
+    EndTitle();
+    const auto drawPins = [&](PinDirection direction) {
+        for (const auto& pin : def.pins) {
+            if (pin.direction != direction) {
+                continue;
+            }
+            const auto style = theme.Pin(pin.type);
+            const auto shape = style.shape == PinShape::Triangle ?
+                (pin.connected ? ImNodesPinShape_TriangleFilled : ImNodesPinShape_Triangle) :
+                (pin.connected ? ImNodesPinShape_CircleFilled : ImNodesPinShape_Circle);
+            ImNodes::PushColorStyle(ImNodesCol_Pin, style.color);
+            ImNodes::PushColorStyle(ImNodesCol_PinHovered, theme.white);
+            if (direction == PinDirection::Input) {
+                ImNodes::BeginInputAttribute(pin.id, shape);
+                ImGui::TextUnformatted(pin.name.c_str());
+                if (pin.ShowsDefault()) {
+                    ImGui::SameLine();
+                    pin.drawDefault();
+                }
+                EndInput();
+                width = (std::max)(width, ImGui::GetItemRectSize().x);
+            } else {
+                ImNodes::BeginOutputAttribute(pin.id, shape);
+                const float gap = width - ImGui::CalcTextSize(pin.name.c_str()).x;
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (std::max)(0.f, gap));
+                ImGui::TextUnformatted(pin.name.c_str());
+                EndOutput();
+            }
+            ImNodes::PopColorStyle();
+            ImNodes::PopColorStyle();
+        }
+    };
+    drawPins(PinDirection::Input);
+    if (def.body) {
+        BeginStatic(def.bodyId);
+        def.body();
+        EndStatic();
+        width = (std::max)(width, ImGui::GetItemRectSize().x);
+    }
+    drawPins(PinDirection::Output);
+    ImGui::PopStyleColor();
+    EndNode();
+
+    // EndNode で確定した実寸を使い、前フレームの幅を次のレイアウトに戻さない。
+    const auto& node = context.EditorCtx->Nodes.Pool[context.CurrentNodeIdx];
+    const auto& rect = node.Rect;
+    auto* draw = context.CanvasDrawList;
+    const int foreground = draw->_Splitter._Current;
+    draw->ChannelsSetCurrent(foreground - 1);
+    const float shift = theme.shadowOffset * impl_->zoom;
+    const ImVec2 offset(shift * .6f, shift);
+    const float radius = node.LayoutStyle.CornerRounding;
+    draw->AddRectFilled(rect.Min + offset, rect.Max + offset, theme.shadow, radius);
+    draw->AddRectFilled(rect.Min, rect.Max, theme.surface, radius);
+    const ImVec2 end(rect.Max.x, node.TitleBarContentRect.Max.y + node.LayoutStyle.Padding.y);
+    const int start = draw->VtxBuffer.Size;
+    draw->AddRectFilled(rect.Min, end, header, radius, ImDrawFlags_RoundCornersTop);
+    const auto shade = ImGui::ColorConvertU32ToFloat4(header);
+    const auto tint = [&](float factor) {
+        return ImGui::ColorConvertFloat4ToU32({shade.x * factor, shade.y * factor, shade.z * factor, 1});
+    };
+    ImGui::ShadeVertsLinearColorGradientKeepAlpha(draw, start, draw->VtxBuffer.Size, rect.Min,
+        {rect.Min.x, end.y}, tint(.75f), tint(.32f));
+    draw->ChannelsSetCurrent(foreground);
+}
+
+void NodeEditor::DrawWire(const WireDef& wire) {
+    const auto& theme = impl_->theme;
+    const auto color = wire.active ? theme.selection : theme.Pin(wire.type).color;
+    const auto base = ImGui::ColorConvertU32ToFloat4(color);
+    const auto highlight = ImGui::ColorConvertFloat4ToU32({.4f + .6f * base.x, .4f + .6f * base.y, .4f + .6f * base.z, 1});
+    ImNodes::PushColorStyle(ImNodesCol_LinkHovered, highlight);
+    ImNodes::PushColorStyle(ImNodesCol_LinkSelected, highlight);
+    Link(wire.id, wire.output, wire.input, color, wire.directed);
+    ImNodes::PopColorStyle();
+    ImNodes::PopColorStyle();
+    auto& context = *impl_->context;
+    const auto& editor = *context.EditorCtx;
+    const auto index = editor.Links.IdMap.GetInt(wire.id, -1);
+    if (index < 0 || (!editor.SelectedLinkIndices.contains(index) &&
+        !(impl_->hasHoveredWire && impl_->hoveredWire == wire.id))) {
+        return;
+    }
+    // ImNodes の線幅は全体設定のため、強調する線だけ同じ制御点で下描きする。
+    const auto& link = editor.Links.Pool[index];
+    const auto point = [&](int pinIndex, bool output) {
+        const auto& pin = editor.Pins.Pool[pinIndex];
+        const auto& rect = editor.Nodes.Pool[pin.ParentNodeIdx].Rect;
+        return ImVec2(output ? rect.Max.x : rect.Min.x, pin.AttributeRect.GetCenter().y);
+    };
+    const auto a = point(link.StartPinIdx, true);
+    const auto b = point(link.EndPinIdx, false);
+    const ImVec2 bend(.25f * std::hypot(b.x - a.x, b.y - a.y), 0);
+    auto* draw = context.CanvasDrawList;
+    const int channel = draw->_Splitter._Current;
+    draw->ChannelsSetCurrent(0);
+    draw->AddBezierCubic(a, a + bend, b - bend, b, highlight, (theme.wire + theme.emphasis) * impl_->zoom);
+    draw->ChannelsSetCurrent(channel);
+}
+
+bool NodeEditor::DroppedPin(int& pin) const {
+    int target = 0;
+    return ImNodes::IsLinkDropped(&pin, false) && !ImNodes::IsPinHovered(&target) &&
+        !HoveredNode(target) && impl_->context->CanvasRectScreenSpace.Contains(ImGui::GetMousePos());
+}
+
+void NodeEditor::ConnectionFeedback(const std::function<bool(int,int)>& accepts) const {
+    const auto& editor = *impl_->context->EditorCtx;
+    const auto& action = editor.ClickInteraction;
+    int target = 0;
+    if (action.Type == ImNodesClickInteractionType_LinkCreation && ImNodes::IsPinHovered(&target)) {
+        const auto& pin = editor.Pins.Pool[action.LinkCreation.StartPinIdx];
+        if (pin.Id != target) {
+            const bool valid = pin.Type == ImNodesAttributeType_Output ? accepts(pin.Id, target) : accepts(target, pin.Id);
+            ImGui::SetTooltip("%s", valid ? "Connect" : "Incompatible");
+        }
+    }
+}
+
+int NodeEditor::Palette(const std::vector<PaletteEntry>& entries) {
+    auto& search = impl_->search;
+    if (ImGui::IsWindowAppearing()) {
+        search.Clear();
+        ImGui::SetKeyboardFocusHere();
+    }
+    search.Draw("##Search nodes", ImGui::GetFontSize() * 15);
+    std::map<std::string, std::vector<const PaletteEntry*>> categories;
+    for (const auto& item : entries) {
+        const auto label = item.name + " " + item.category + " " + item.aliases;
+        if (search.PassFilter(label.c_str())) {
+            categories[item.category].push_back(&item);
+        }
+    }
+    int result = -1;
+    if (ImGui::BeginChild("Node palette", {ImGui::GetFontSize() * 16,
+        ImGui::GetTextLineHeightWithSpacing() * (std::min)(12.f, 2.f + static_cast<float>(entries.size()))})) {
+        for (const auto& [category, items] : categories) {
+            if (search.IsActive()) {
+                ImGui::SetNextItemOpen(true);
+            }
+            if (ImGui::CollapsingHeader(category.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                for (const auto* item : items) {
+                    ImGui::PushID(item->key);
+                    if (ImGui::Selectable(item->name.c_str())) {
+                        result = item->key;
+                    }
+                    ImGui::PopID();
+                }
+            }
+        }
+        if (categories.empty()) {
+            ImGui::TextDisabled("No matching nodes");
+        }
+    }
+    ImGui::EndChild();
+    if (result >= 0) {
+        ImGui::CloseCurrentPopup();
+    }
+    return result;
+}
+
+void NodeEditor::ClearGroups() {
+    impl_->groups.clear();
+    impl_->align.clear();
+}
+
+void NodeEditor::Align(const std::vector<int>& nodes, Alignment alignment) {
+    impl_->axis = alignment == Alignment::Left ? 0 : 1;
+    impl_->align = nodes;
+}
+
+void NodeEditor::AddComment(const std::vector<int>& nodes, std::string_view title) {
+    if (nodes.empty()) {
+        return;
+    }
+    auto& group = impl_->groups.emplace_back();
+    group.members = nodes;
+    const auto length = (std::min)(title.size(), group.title.size() - 1);
+    std::copy_n(title.begin(), length, group.title.begin());
+    group.title[length] = 0;
+}
+
+void NodeEditor::GroupMenu(const std::vector<int>& nodes) {
+    if (ImGui::MenuItem("Align left", nullptr, false, nodes.size() > 1)) {
+        Align(nodes, Alignment::Left);
+    }
+    if (ImGui::MenuItem("Align top", nullptr, false, nodes.size() > 1)) {
+        Align(nodes, Alignment::Top);
+    }
+    if (ImGui::MenuItem("Comment selection", nullptr, false, !nodes.empty())) {
+        AddComment(nodes, "Comment");
+    }
+    if (!impl_->groups.empty() && ImGui::BeginMenu("Comments")) {
+        for (size_t i = 0; i < impl_->groups.size(); ++i) {
+            auto& group = impl_->groups[i];
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::InputText("##Title", group.title.data(), group.title.size());
+            ImGui::SameLine();
+            const bool remove = ImGui::SmallButton("Remove");
+            ImGui::PopID();
+            if (remove) {
+                impl_->groups.erase(impl_->groups.begin() + i);
+                break;
+            }
+        }
+        ImGui::EndMenu();
+    }
+}
+
 void NodeEditor::BeginNode(int id, bool error) {
     ImNodes::BeginNode(id);
     if (error) {
@@ -236,7 +527,7 @@ bool NodeEditor::LinkDestroyed(int& id) const {
 bool NodeEditor::ContextClick(std::array<float, 2> origin, float zoom, ContextHit& hit) const {
     if (!ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) ||
         !impl_->context->CanvasRectScreenSpace.Contains(ImGui::GetMousePos()) || !ImGui::IsMouseReleased(ImGuiMouseButton_Right) ||
-        ImGui::IsAnyItemActive()) {
+        ImGui::IsMouseDragPastThreshold(ImGuiMouseButton_Right) || ImGui::IsAnyItemActive()) {
         return false;
     }
     const auto mouse = ImGui::GetMousePos();

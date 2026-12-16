@@ -225,6 +225,7 @@
     <ClCompile Include="..\Editor\Gui\Panels\AnimationStudioTracks.cpp" />
   </ItemGroup>
 <ItemGroup><ClCompile Include="..\Editor\Gui\Nodes\NodeEditor.cpp" /></ItemGroup>
+<ItemGroup><ClCompile Include="..\Editor\Gui\Nodes\NodePresentation.cpp" /></ItemGroup>
 <ItemGroup>
     <ClCompile Include="..\Runtime\Scene\Components\AnimatorComponent.cpp" />
     <ClCompile Include="..\Runtime\Scene\Components\TimelinePlayerComponent.cpp" />

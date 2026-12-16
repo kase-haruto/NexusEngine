@@ -195,6 +195,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\Editor\Gui\Nodes\NodeEditor.cpp" />
+    <ClCompile Include="..\Editor\Gui\Nodes\NodePresentation.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\Editor\Services\CurveEditDocument.cpp" />

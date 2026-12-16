@@ -1,4 +1,5 @@
 #pragma once
+#include "NodePresentation.h"
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -21,6 +22,18 @@ public:
     void EndSession();
     void BeginCanvas(float zoom = 1, bool detachLinksWithPinDrag = true);
     void EndCanvas();
+    NodeTheme& Theme();
+    void DrawNode(const NodeDef& node);
+    void DrawWire(const WireDef& wire);
+    // キャンバス終了後に呼ぶ。接続の成立判定やデータの変更は行わない。
+    bool DroppedPin(int& pin) const;
+    void ConnectionFeedback(const std::function<bool(int, int)>& accepts) const;
+    int Palette(const std::vector<PaletteEntry>& entries);
+    enum class Alignment { Left, Top };
+    void Align(const std::vector<int>& nodes, Alignment alignment);
+    void AddComment(const std::vector<int>& nodes, std::string_view title);
+    void GroupMenu(const std::vector<int>& nodes);
+    void ClearGroups();
     // 色とピン形状は呼び出し元のデータ型に従い、描画は両エディターで共有する。
     void BeginNode(int id, bool error = false);
     void EndNode();

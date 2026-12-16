@@ -1,4 +1,5 @@
 #include "MaterialAsset.h"
+#include "MaterialGraphDefaults.h"
 #include "Platform/FileSystem/AssetIdentity.h"
 #include "Platform/FileSystem/AtomicFile.h"
 #include "ThirdParty/nlohmann/json.hpp"
@@ -1998,6 +1999,28 @@ Result<ResolvedMaterialAsset> ResolveMaterial(const std::filesystem::path& proje
         return std::unexpected(InvalidMaterial(reference, exception.what()));
     }
 }
+}
+
+std::optional<MaterialOperandDefault> MaterialGraphDefault(std::string_view type, unsigned slot) {
+    // 評価とシェーダー生成が参照する演算定義から取得し、エディターに数値を複製しない。
+    for (const auto& op : kGraphMath) {
+        if (op.operation.name == type && slot < op.operation.pinCount) {
+            return MaterialOperandDefault{1, {op.defaults[slot]}};
+        }
+    }
+    for (const auto& op : kGraphVectorMath) {
+        if (op.operation.name == type && slot < op.operation.pinCount) {
+            return MaterialOperandDefault{3, {}};
+        }
+    }
+    if (type == "Combine" && slot < 4) {
+        return MaterialOperandDefault{1, {}};
+    }
+    if (type == "TilingOffset" && (slot == 1 || slot == 2)) {
+        const float value = slot == 1 ? 1.f : 0.f;
+        return MaterialOperandDefault{2, {value, value}};
+    }
+    return std::nullopt;
 }
 
 std::span<const MaterialGraphOperation> MaterialGraphOperations() {

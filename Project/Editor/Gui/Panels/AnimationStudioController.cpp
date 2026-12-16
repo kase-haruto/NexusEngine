@@ -11,6 +11,7 @@
 #include "Editor/Services/PropertyEditService.h"
 #include "Runtime/Scene/Components/AnimatorComponent.h"
 #include "ThirdParty/imgui/imgui.h"
+#include "ThirdParty/imgui/misc/cpp/imgui_stdlib.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -510,6 +511,9 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
     }
     if(graphReference_ != document_.reference) {
         graphReference_ = document_.reference;
+        pendingState_.reset();
+        nodeEditor_.ClearGroups();
+        dragPin_ = 0;
         nodeEditor_.ClearSelection();
         nodeEditor_.SetPanning({180,0});
         nodeZoom_ = 1;
@@ -519,6 +523,10 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
     std::vector<std::string> names;
     for(const auto& state : controller.states) {
         names.push_back(state.name);
+    }
+    if (names.size() < graphStateNames_.size()) {
+        // 削除で配列由来のノードIDが詰まるため、別ステートへコメントを引き継がない。
+        nodeEditor_.ClearGroups();
     }
     if(names != graphStateNames_) {
         nodeEditor_.ClearSelection();
@@ -594,6 +602,18 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
     bool hovered = false;
     std::vector<UI::NodeEditor::Layout> layouts{{1,{-160,20}},{2,{-160,140}}};
     {
+        auto& theme = nodeEditor_.Theme();
+        if (theme.types.empty()) {
+            theme.types["Exec"] = {theme.white, UI::PinShape::Triangle};
+            theme.categories = {{"State", theme.blue}, {"Entry", theme.gold}, {"Active", theme.green},
+                {"Next", theme.gold}, {"Any State", theme.cyan}};
+        }
+        std::set<std::string> sources, destinations;
+        destinations.insert(controller.entry);
+        for (const auto& edge : controller.transitions) {
+            sources.insert(edge.from);
+            destinations.insert(edge.to);
+        }
         // 接続済みの出力ピンからも、新しい遷移のドラッグを開始できるようにする。
         UI::NodeEditorCanvas canvas(nodeEditor_, drawZoom, false);
         const auto available = ImGui::GetWindowSize();
@@ -601,80 +621,69 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
         for(int special : {1,2}) {
             const auto position = special == 1 ? std::array<float,2>{-160,20} : std::array<float,2>{-160,140};
             nodeEditor_.SetNodePosition(special,{position[0]*drawZoom,position[1]*drawZoom});
-            nodeEditor_.PushTitleColor(special == 1 ? IM_COL32(48,105,65,255) : IM_COL32(37,99,110,255));
-            nodeEditor_.BeginNode(special);
-            nodeEditor_.SetDraggable(special,false);
-            nodeEditor_.BeginTitle();
-            ImGui::TextUnformatted(special == 1 ? "Entry" : "Any State");
-            nodeEditor_.EndTitle();
-            nodeEditor_.BeginOutput(special*3+1);
-            ImGui::TextUnformatted(special == 1 ? "Start" : "Transition");
-            nodeEditor_.EndOutput();
-            nodeEditor_.EndNode();
-            nodeEditor_.PopTitleColor();
+            const auto name = special == 1 ? "Entry" : "Any State";
+            UI::NodeDef def{special, name, name};
+            def.draggable = false;
+            const bool linked = special == 1 ?
+                std::ranges::find(controller.states, controller.entry, &AnimatorState::name) != controller.states.end() :
+                sources.contains(name);
+            def.pins.push_back({special * 3 + 1, special == 1 ? "Start" : "Transition", "Exec",
+                UI::PinDirection::Output, linked});
+            nodeEditor_.DrawNode(def);
         }
         for(size_t index = 0; index < controller.states.size(); ++index) {
             auto& state = controller.states[index];
             const int id = static_cast<int>(index)+10;
             layouts.push_back({id,state.position});
             nodeEditor_.SetNodePosition(id,{state.position[0]*drawZoom,state.position[1]*drawZoom});
-            const uint32_t color = state.name == currentState ? IM_COL32(40,115,70,255) :
-                state.name == nextState ? IM_COL32(130,83,35,255) :
-                state.name == controller.entry ? IM_COL32(105,70,35,255) : IM_COL32(35,72,100,255);
-            nodeEditor_.PushTitleColor(color);
-            nodeEditor_.BeginNode(id);
-            ImGui::PushID(id);
-            nodeEditor_.BeginTitle();
-            ImGui::TextUnformatted(state.name.c_str());
-            nodeEditor_.EndTitle();
-            nodeEditor_.BeginInput(id*3);
-            ImGui::TextUnformatted("State");
-            nodeEditor_.EndInput();
-            nodeEditor_.BeginStatic(id*3+2);
-            if(state.name == currentState) {
-                ImGui::TextUnformatted("Active");
-                if(progress >= 0) {
-                    ImGui::ProgressBar(progress, {110 * drawZoom, 0});
-                }
-            }
-            if(state.name == nextState) {
-                ImGui::ProgressBar(blend, {120 * drawZoom, 0});
-            }
-            if(drawZoom >= .65f) {
-                const auto oldName = state.name;
-                ImGui::SetNextItemWidth(160 * drawZoom);
-                if(AnimationStudioWidgets::TextField("##StateName", state.name)) {
-                    if(controller.entry == oldName) {
-                        controller.entry = state.name;
-                    }
-                    for(auto& transition : controller.transitions) {
-                        if(transition.from == oldName) {
-                            transition.from = state.name;
-                        }
-                        if(transition.to == oldName) {
-                            transition.to = state.name;
+            const auto category = state.name == currentState ? "Active" : state.name == nextState ? "Next" :
+                state.name == controller.entry ? "Entry" : "State";
+            UI::NodeDef def{id, state.name, category};
+            def.pins = {{id * 3, "State", "Exec", UI::PinDirection::Input, destinations.contains(state.name)},
+                {id * 3 + 1, "Transition", "Exec", UI::PinDirection::Output, sources.contains(state.name)}};
+            if (drawZoom >= .65f || state.name == currentState || state.name == nextState) {
+                def.bodyId = id * 3 + 2;
+                def.body = [&] {
+                    if(state.name == currentState) {
+                        ImGui::TextUnformatted("Active");
+                        if(progress >= 0) {
+                            ImGui::ProgressBar(progress, {110 * drawZoom, 0});
                         }
                     }
-                    changed = true;
-                }
-                ImGui::SetItemTooltip("State name");
-                if(state.blend == "Clip") {
-                    ImGui::SetNextItemWidth(160 * drawZoom);
-                    changed |= widgets_.AssetField(context, document_, "Clip", state.asset, ".nxanim");
-                } else {
-                    ImGui::TextUnformatted(state.blend.c_str());
-                }
-                ImGui::SetNextItemWidth(96 * drawZoom);
-                changed |= ImGui::DragFloat("Speed", &state.speed, .01f, 0, 100, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-                changed |= ImGui::Checkbox("Loop", &state.loop);
+                    if(state.name == nextState) {
+                        ImGui::ProgressBar(blend, {120 * drawZoom, 0});
+                    }
+                    if(drawZoom >= .65f) {
+                        const auto oldName = state.name;
+                        ImGui::SetNextItemWidth(160 * drawZoom);
+                        if(AnimationStudioWidgets::TextField("##StateName", state.name)) {
+                            if(controller.entry == oldName) {
+                                controller.entry = state.name;
+                            }
+                            for(auto& transition : controller.transitions) {
+                                if(transition.from == oldName) {
+                                    transition.from = state.name;
+                                }
+                                if(transition.to == oldName) {
+                                    transition.to = state.name;
+                                }
+                            }
+                            changed = true;
+                        }
+                        ImGui::SetItemTooltip("State name");
+                        if(state.blend == "Clip") {
+                            ImGui::SetNextItemWidth(160 * drawZoom);
+                            changed |= widgets_.AssetField(context, document_, "Clip", state.asset, ".nxanim");
+                        } else {
+                            ImGui::TextUnformatted(state.blend.c_str());
+                        }
+                        ImGui::SetNextItemWidth(96 * drawZoom);
+                        changed |= ImGui::DragFloat("Speed", &state.speed, .01f, 0, 100, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        changed |= ImGui::Checkbox("Loop", &state.loop);
+                    }
+                };
             }
-            nodeEditor_.EndStatic();
-            nodeEditor_.BeginOutput(id*3+1);
-            ImGui::TextUnformatted("Transition");
-            nodeEditor_.EndOutput();
-            ImGui::PopID();
-            nodeEditor_.EndNode();
-            nodeEditor_.PopTitleColor();
+            nodeEditor_.DrawNode(def);
         }
         const auto stateId = [&](const std::string& name) {
             const auto found = std::ranges::find(controller.states,name,&AnimatorState::name);
@@ -682,7 +691,7 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
         };
         const int entry = stateId(controller.entry);
         if(entry >= 10) {
-            nodeEditor_.Link(1,4,entry*3);
+            nodeEditor_.DrawWire({1, 4, entry * 3, "Exec"});
         }
         for(size_t index = 0; index < controller.transitions.size(); ++index) {
             const auto& transition = controller.transitions[index];
@@ -690,7 +699,7 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
             const int to = stateId(transition.to);
             if(from >= 0 && to >= 10) {
                 const bool active = transition.from == currentState && transition.to == nextState;
-                nodeEditor_.Link(static_cast<int>(index)+10,from*3+1,to*3,active ? IM_COL32(250,180,63,255) : 0, true);
+                nodeEditor_.DrawWire({static_cast<int>(index) + 10, from * 3 + 1, to * 3, "Exec", true, active});
             }
         }
         nodeEditor_.MiniMap();
@@ -698,12 +707,17 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
         canvas.Close();
     }
     int start = 0, end = 0, destroyed = 0;
-    if(nodeEditor_.LinkCreated(start,end)) {
-        if(start%3 == 0) {
-            std::swap(start,end);
+    nodeEditor_.ConnectionFeedback([](int output, int input) {
+        return output % 3 == 1 && input % 3 == 0 && input / 3 >= 10 && output / 3 != input / 3;
+    });
+    const auto connect = [&](int outputPin, int inputPin) {
+        int startPin = outputPin;
+        int endPin = inputPin;
+        if(startPin%3 == 0) {
+            std::swap(startPin,endPin);
         }
-        const int from = start/3, to = end/3;
-        if(start%3 == 1 && end%3 == 0 && to >= 10 && to-10 < static_cast<int>(controller.states.size()) && from != to) {
+        const int from = startPin/3, to = endPin/3;
+        if(startPin%3 == 1 && endPin%3 == 0 && to >= 10 && to-10 < static_cast<int>(controller.states.size()) && from != to) {
             if(from == 1) {
                 controller.entry = controller.states[to-10].name;
                 changed = true;
@@ -716,6 +730,9 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
                 changed = true;
             }
         }
+    };
+    if (nodeEditor_.LinkCreated(start, end)) {
+        connect(start, end);
     }
     if(nodeEditor_.LinkDestroyed(destroyed) && destroyed >= 10 && destroyed-10 < static_cast<int>(controller.transitions.size())) {
         controller.transitions.erase(controller.transitions.begin()+destroyed-10);
@@ -795,7 +812,16 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
             changed = true;
         }
     }
-    if(hovered && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete,false)) {
+    UI::NodeActions actions;
+    const auto selectedStates = [&] {
+        auto ids = nodeEditor_.SelectedNodes();
+        std::erase_if(ids, [&](int id) {
+            return id < 10 || id - 10 >= static_cast<int>(controller.states.size());
+        });
+        return ids;
+    };
+    actions.Shortcuts(hovered, !selectedStates().empty(), !stateClipboard_.empty());
+    if (actions.remove) {
         std::set<std::string> removed;
         for(int id : nodes) {
             if(id >= 10 && id-10 < static_cast<int>(controller.states.size())) {
@@ -824,31 +850,51 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
         nodeEditor_.ClearSelection();
     }
     UI::NodeEditor::ContextHit hit{};
-    if (nodeEditor_.ContextClick({origin.x, origin.y}, drawZoom, hit)) {
+    int dropped = 0;
+    const auto cursor = ImGui::GetMousePos();
+    const auto pan = nodeEditor_.Panning();
+    std::array destination{(cursor.x - origin.x - pan[0]) / drawZoom, (cursor.y - origin.y - pan[1]) / drawZoom};
+    if (nodeEditor_.ContextClick({origin.x, origin.y}, drawZoom, hit) || nodeEditor_.DroppedPin(dropped)) {
+        dragPin_ = dropped;
+        if (dropped) {
+            hit = {UI::NodeEditor::ContextTarget::Canvas, 0, destination};
+        }
         // ステートのピンを右クリックした場合も所属ステートの操作を維持する。
         const int node = hit.target == UI::NodeEditor::ContextTarget::Node ? hit.id :
             hit.target == UI::NodeEditor::ContextTarget::Pin ? hit.id / 3 : 0;
         contextState_ = node >= 10 ? node - 10 : -1;
         contextTransition_ = hit.target == UI::NodeEditor::ContextTarget::Link && hit.id >= 10 ? hit.id - 10 : -1;
+        if (contextState_ >= 0 && !nodeEditor_.NodeSelected(node)) {
+            nodeEditor_.ClearSelection();
+            nodeEditor_.SelectNode(node);
+        }
         contextGraphPosition_ = hit.position;
         ImGui::OpenPopup("Controller Context");
     }
     bool openTransition = false;
+    bool openStateName = false;
+    const auto uniqueName = [&](const std::string& prefix) {
+        size_t suffix = 1;
+        std::string name;
+        do {
+            name = prefix + std::to_string(suffix++);
+        } while(std::ranges::find(controller.states, name, &AnimatorState::name) != controller.states.end());
+        return name;
+    };
+    const auto addState = [&](AnimatorState state) {
+        if(controller.states.empty()) {
+            controller.entry = state.name;
+        }
+        controller.states.push_back(std::move(state));
+        controllerSelection_ = true;
+        parametersTab_ = false;
+        document_.selected = static_cast<int>(controller.states.size()) - 1;
+        document_.selectedTransition = -1;
+        nodeEditor_.ClearSelection();
+        changed = true;
+    };
     if(ImGui::BeginPopup("Controller Context")) {
-        const auto addState = [&](AnimatorState state, const std::string& prefix) {
-            size_t suffix = 1;
-            do {
-                state.name = prefix + std::to_string(suffix++);
-            } while(std::ranges::any_of(controller.states, [&](const auto& candidate) { return candidate.name == state.name; }));
-            state.position = contextGraphPosition_;
-            controller.states.push_back(std::move(state));
-            controllerSelection_ = true;
-            parametersTab_ = false;
-            document_.selected = static_cast<int>(controller.states.size()) - 1;
-            document_.selectedTransition = -1;
-            nodeEditor_.ClearSelection();
-            changed = true;
-        };
+        destination = contextGraphPosition_;
         if(contextState_ >= 0 && contextState_ < static_cast<int>(controller.states.size())) {
             const auto state = controller.states[contextState_];
             if(ImGui::MenuItem("State Details")) {
@@ -864,9 +910,8 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
                 controller.entry = state.name;
                 changed = true;
             }
-            if(ImGui::MenuItem("Duplicate State", nullptr, false, controller.states.size() < 1024)) {
-                contextGraphPosition_ = {state.position[0] + 40, state.position[1] + 40};
-                addState(state, state.name + "_Copy");
+            if (ImGui::MenuItem("Duplicate State", "Ctrl+D", false, controller.states.size() < 1024)) {
+                actions.duplicate = true;
             }
             if(ImGui::MenuItem("Delete State", nullptr, false, controller.states.size() > 1)) {
                 controller.states.erase(controller.states.begin() + contextState_);
@@ -892,12 +937,18 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
                 changed = true;
             }
         } else {
-            if(ImGui::MenuItem("Add State", nullptr, false, controller.states.size() < 1024)) {
+            const bool quickAdd = !dragPin_ && ImGui::MenuItem("Add State", nullptr, false, controller.states.size() < 1024);
+            const bool fromPalette = controller.states.size() < 1024 &&
+                nodeEditor_.Palette({{0, "State", "Animation", "clip transition motion ステート"}}) == 0;
+            if (quickAdd || fromPalette) {
                 AnimatorState state;
                 if(!controller.states.empty()) {
                     state.asset = controller.states.front().asset;
                 }
-                addState(std::move(state), "State");
+                state.name = uniqueName("State");
+                state.position = contextGraphPosition_;
+                pendingState_ = std::move(state);
+                openStateName = true;
             }
             if(ImGui::MenuItem("Parameters")) {
                 controllerDetailsOpen_ = parameterDetailsOpen_ = true;
@@ -906,6 +957,93 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
             if(ImGui::MenuItem("Frame All")) {
                 frameAll = true;
             }
+        }
+        const auto selection = selectedStates();
+        actions.copy |= ImGui::MenuItem("Copy", "Ctrl+C", false, !selection.empty());
+        actions.paste |= ImGui::MenuItem("Paste", "Ctrl+V", false, !stateClipboard_.empty());
+        nodeEditor_.GroupMenu(selection);
+        ImGui::EndPopup();
+    }
+    // 遷移の参照はステート名なので、複製した全ステートの名前を確定してから張り直す。
+    std::vector<AnimatorState> states;
+    std::vector<AnimatorTransition> transitions;
+    if (actions.copy || actions.duplicate) {
+        std::set<std::string> included;
+        for (int id : selectedStates()) {
+            states.push_back(controller.states[id - 10]);
+            included.insert(states.back().name);
+        }
+        for (const auto& edge : controller.transitions) {
+            if (included.contains(edge.from) && included.contains(edge.to)) {
+                transitions.push_back(edge);
+            }
+        }
+        if (actions.copy) {
+            stateClipboard_ = states;
+            transitionClipboard_ = transitions;
+        }
+    }
+    if (actions.paste) {
+        states = stateClipboard_;
+        transitions = transitionClipboard_;
+    }
+    if ((actions.duplicate || actions.paste) && controller.states.size() + states.size() <= 1024) {
+        std::map<std::string, std::string> renamed;
+        for (auto state : states) {
+            const auto name = uniqueName(state.name + "_Copy");
+            renamed[state.name] = name;
+            state.name = name;
+            for (size_t axis = 0; axis < 2; ++axis) {
+                state.position[axis] += actions.paste ? destination[axis] - states.front().position[axis] : 40.f;
+            }
+            addState(std::move(state));
+        }
+        for (auto& edge : transitions) {
+            edge.from = renamed.at(edge.from);
+            edge.to = renamed.at(edge.to);
+            controller.transitions.push_back(std::move(edge));
+        }
+    }
+    // メニュー終了後にキャンバスのID階層で開き、名前が確定した時点で追加を履歴に残す。
+    const auto stateNamePopup = context.text.Label("animation.state.name", "ControllerStateName");
+    if(openStateName) {
+        ImGui::OpenPopup(stateNamePopup.c_str());
+    }
+    if(ImGui::BeginPopupModal(stateNamePopup.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if(pendingState_) {
+            if(ImGui::IsWindowAppearing()) {
+                ImGui::SetKeyboardFocusHere();
+            }
+            const bool enter = ImGui::InputText("##StateName", &pendingState_->name,
+                ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+            constexpr std::string_view whitespace = " \t\r\n";
+            const auto first = pendingState_->name.find_first_not_of(whitespace);
+            const auto name = first == std::string::npos ? std::string{} :
+                pendingState_->name.substr(first, pendingState_->name.find_last_not_of(whitespace) - first + 1);
+            const bool valid = !name.empty() && name != "Any State" && controller.states.size() < 1024 &&
+                std::ranges::find(controller.states, name, &AnimatorState::name) == controller.states.end();
+            if(!name.empty() && !valid) {
+                ImGui::TextDisabled("%s", context.text.Text("animation.state.invalidName").c_str());
+            }
+            ImGui::BeginDisabled(!valid);
+            const bool apply = ImGui::Button(context.text.Text("cb.apply").c_str());
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            const bool cancel = ImGui::Button(context.text.Text("cancel").c_str()) || ImGui::IsKeyPressed(ImGuiKey_Escape);
+            if(!cancel && valid && (enter || apply)) {
+                pendingState_->name = name;
+                addState(std::move(*pendingState_));
+                if (dragPin_) {
+                    const int added = (document_.selected + 10) * 3;
+                    connect(dragPin_, dragPin_ % 3 == 1 ? added : added + 1);
+                }
+            }
+            if(cancel || (valid && (enter || apply))) {
+                pendingState_.reset();
+                ImGui::CloseCurrentPopup();
+            }
+        } else {
+            ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }

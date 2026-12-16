@@ -533,8 +533,19 @@ void RunAnimationStudioTests() {
         frame();
         io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
         frame();
-        StudioExpect(std::get<AnimatorDocument>(document.value).states.size() == count + 1,
-            "The canvas context menu did not add a State.");
+        frame();
+        StudioExpect(!popups.empty() && ImGui::IsAnyItemActive() &&
+            std::get<AnimatorDocument>(document.value).states.size() == count,
+            "Add State did not focus the naming dialog before changing the graph.");
+        io.AddInputCharactersUTF8("Walk");
+        frame();
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+        frame();
+        io.AddKeyEvent(ImGuiKey_Enter, false);
+        frame();
+        const auto& namedStates = std::get<AnimatorDocument>(document.value).states;
+        StudioExpect(namedStates.size() == count + 1 && namedStates.back().name == "Walk",
+            "Enter did not add a State with its edited name.");
         // 狭い表示からDetailsを横に開き、同じStateのBlendグラフを描画する。
         auto& editedController = std::get<AnimatorDocument>(document.value);
         auto& selectedState = editedController.states.back();

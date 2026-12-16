@@ -1090,46 +1090,46 @@ void MaterialEditorLayoutAndDraftTests() {
     int width, height;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
     io.Fonts->SetTexID(2);
-    const auto frame = [&](const char* focus, const char* expected) {
+    // 現行の分割ペインを実際の描画フレームで調べる。非表示になった子ウィンドウは対象外。
+    const auto frame = [&](bool isInstance, float widthPixels) {
         ImGui::NewFrame();
-        ImGui::SetNextWindowSize({1100, 800}, ImGuiCond_Always);
+        ImGui::SetNextWindowSize({widthPixels, 800}, ImGuiCond_Always);
         assert(ImGui::Begin("Material Editor Test"));
-        ImGui::PushID("MaterialDocument");
-        const auto tableId = ImGui::GetID("MaterialLayout");
-        ImGui::PopID();
         panel.Draw(context);
-        const auto* table = ImGui::TableFindByID(tableId);
-        assert(table && table->ColumnsCount == 2 && (table->Flags & ImGuiTableFlags_Resizable));
-        assert(GImGui->TabBars.GetMapSize() == 1);
-        auto* tabs = GImGui->TabBars.GetByIndex(0);
-        if (focus) {
-            const auto tab = std::ranges::find_if(tabs->Tabs, [&](auto& item) {
-                return std::string_view(ImGui::TabBarGetTabName(tabs, &item)) == focus;
-            });
-            assert(tab != tabs->Tabs.end());
-            ImGui::TabBarQueueFocus(tabs, tab);
-        }
-        if (expected) {
-            auto* selected = ImGui::TabBarFindTabByID(tabs, tabs->SelectedTabId);
-            const char* name = selected ? ImGui::TabBarGetTabName(tabs, selected) : "(none)";
-            if (std::string_view(name) != expected) {
-                std::cerr << "Expected material tab " << expected << ", selected " << name << '\n';
+        const auto pane = [](std::string_view suffix) -> ImGuiWindow* {
+            for (auto* window : GImGui->Windows) {
+                const std::string_view name(window->Name);
+                if (window->Active && name.starts_with("Material Editor Test/") && name.contains(suffix)) {
+                    return window;
+                }
             }
-            assert(std::string_view(name) == expected);
+            return nullptr;
+        };
+        const auto* center = pane("/MaterialGraphPane_");
+        assert(center && center->Size.x > 0);
+        assert(bool(pane("/MaterialGraphCanvas_")) == !isInstance);
+        if (widthPixels >= 1000) {
+            const auto* preview = pane("/MaterialPreviewSettings_");
+            const auto* details = pane("/MaterialDetailsPane_");
+            assert(preview && preview->Pos.x + preview->Size.x <= center->Pos.x);
+            assert(bool(details) == !isInstance);
+            assert(!details || center->Pos.x + center->Size.x <= details->Pos.x);
+        } else {
+            assert(!pane("/MaterialDetailsPane_"));
         }
+        assert(!browser.MaterialDirty(browser.materialEditorFile));
         ImGui::End();
         ImGui::Render();
     };
-    // 実際のImGuiフレームでGraphとInstanceを開き、無操作でアセットを書き換えないことを確認する。
     browser.materialEditorFile = *base;
-    frame(nullptr, nullptr);
-    frame("Graph", nullptr);
-    frame(nullptr, "Graph");
+    frame(false, 1100);
+    frame(false, 400);
+    frame(false, 1100);
     assert(browser.materialPreviewDraft && browser.materialPreviewDraft->surface.roughness == .25f);
     browser.materialEditorFile = *instance;
-    frame(nullptr, nullptr);
-    frame(nullptr, nullptr);
-    frame(nullptr, "Instance");
+    frame(true, 1100);
+    frame(true, 400);
+    frame(true, 1100);
     assert(browser.materialPreviewDraft && browser.materialPreviewDraft->surface.roughness == .25f);
     ImGui::DestroyContext();
     std::ifstream saved(*base);
@@ -1763,6 +1763,11 @@ int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    if (argc == 2 && std::string_view(argv[1]) == "--node-editor") {
+        NexusEngine::Tests::RunNodeEditorTests();
+        PostProcessGraphTests();
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--enhanced-input") {
         InputConfigurationPanelIntegration();
         return 0;

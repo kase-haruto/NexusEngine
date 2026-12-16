@@ -49,12 +49,23 @@ namespace NexusEngine {
     }
     void PostProcessGraphPanel::Draw(const EditorContext& context) {
         UI::NodeEditorSession session(editor_);
+        auto& theme = editor_.Theme();
+        if (theme.types.empty()) {
+            theme.types["HDR"] = {theme.cyan};
+            theme.types["Color"] = {theme.cyan};
+            theme.categories = {{"Pass", theme.slate}, {"Output", theme.red}, {"Scene", theme.blue}};
+        }
         auto& graph = document_.Graph(); const auto before = graph;
         const bool editable=!context.session.IsPlaying();
         bool changed = false, remove = false, frameAll = false, resetZoom = false;
         const auto& text = context.text;
+        constexpr std::array kinds{PostProcessNodeKind::Bloom, PostProcessNodeKind::ToneMapping, PostProcessNodeKind::Vignette,
+            PostProcessNodeKind::Shader, PostProcessNodeKind::Fxaa};
         const auto addNode=[&](PostProcessNodeKind kind,const std::array<float,2>& position) {
             int id=1; for(const auto& node:graph.nodes) id=std::max(id,node.id+1);
+            if (!editable || graph.nodes.size() >= 1024 || id > 1000000) {
+                return;
+            }
             PostProcessNode node; node.id=id; node.kind=kind; node.position=position;
             if(kind==PostProcessNodeKind::Vignette) node.effect.parameters[0]=0.5f;
             graph.nodes.push_back(std::move(node)); changed=true;
@@ -69,8 +80,7 @@ namespace NexusEngine {
         };
         if(ImGui::Button(text.Text("graph.add").c_str())) ImGui::OpenPopup("AddNode");
         if(ImGui::BeginPopup("AddNode")) {
-            for(auto kind : {PostProcessNodeKind::Bloom,PostProcessNodeKind::ToneMapping,PostProcessNodeKind::Vignette,
-                            PostProcessNodeKind::Shader,PostProcessNodeKind::Fxaa}) {
+            for(auto kind : kinds) {
                 if(ImGui::MenuItem(text.Text(Name(kind)).c_str())) {
                     const auto pan=editor_.Panning();
                     addNode(kind,{(80-pan[0])/zoom_,(80-pan[1])/zoom_});
@@ -85,9 +95,9 @@ namespace NexusEngine {
         if(ImGui::Button(text.Text("graph.save").c_str())) { auto saved=document_.Save(); if(!saved) document_.Applied(saved); }
         ImGui::SameLine(); if(ImGui::Button(text.Text("graph.reloadShaders").c_str())) document_.reloadRequested=true;
         ImGui::SameLine(); if(ImGui::Button(text.Text("graph.load").c_str())) {
-            auto loaded=document_.Load(); document_.Applied(loaded); if(loaded) { positioned_.clear(); undo_.clear(); redo_.clear(); }
+            auto loaded=document_.Load(); document_.Applied(loaded); if(loaded) { editor_.ClearGroups(); positioned_.clear(); undo_.clear(); redo_.clear(); }
         }
-        ImGui::SameLine(); if(ImGui::Button(text.Text("graph.reset").c_str())) { graph=PostProcessGraph::Default(); positioned_.clear(); changed=true; }
+        ImGui::SameLine(); if(ImGui::Button(text.Text("graph.reset").c_str())) { editor_.ClearGroups(); graph=PostProcessGraph::Default(); positioned_.clear(); changed=true; }
         ImGui::SameLine(); ImGui::BeginDisabled(undo_.empty());
         if(ImGui::Button(text.Text("graph.undo").c_str())) {
             undo();
@@ -112,57 +122,71 @@ namespace NexusEngine {
         UI::NodeEditorCanvas canvas(editor_, drawZoom);
         auto origin=ImGui::GetCursorScreenPos(), size=ImGui::GetWindowSize();
         canvasOrigin_={origin.x,origin.y}; canvasSize_={size.x,size.y};
+        std::set<int> sources, destinations;
+        for (const auto& link : graph.links) {
+            sources.insert(link.from);
+            destinations.insert(link.to);
+        }
         for(auto& node : graph.nodes) {
             if(positioned_.insert(node.id).second) editor_.SetNodePosition(node.id,{node.position[0]*drawZoom,node.position[1]*drawZoom});
-            const bool hdr = PostProcessGraph::OutputsHdr(node.kind);
-            editor_.PushTitleColor(hdr ? IM_COL32(105,70,35,255) : IM_COL32(35,72,100,255));
-            editor_.BeginNode(node.id); ImGui::PushID(node.id);
-            editor_.SetDraggable(node.id,editable);
-            editor_.BeginTitle(); ImGui::TextUnformatted(text.Text(Name(node.kind)).c_str()); editor_.EndTitle();
-            if(node.kind != PostProcessNodeKind::Scene) {
-                editor_.BeginInput(node.id*3);
-                ImGui::TextUnformatted(PostProcessGraph::InputsHdr(node.kind)?"HDR":"Color"); editor_.EndInput();
+            const auto category = node.kind == PostProcessNodeKind::Scene ? "Scene" :
+                node.kind == PostProcessNodeKind::Output ? "Output" : "Pass";
+            UI::NodeDef def{node.id, text.Text(Name(node.kind)), category};
+            def.draggable = editable;
+            if (node.kind != PostProcessNodeKind::Scene) {
+                const auto input = PostProcessGraph::InputsHdr(node.kind) ? "HDR" : "Color";
+                def.pins.push_back({node.id * 3, input, input, UI::PinDirection::Input, destinations.contains(node.id)});
             }
-            // An empty ImGui group can inherit the title's previous-frame rectangle.
-            // With imnodes' padded title this feeds its old width back into node sizing.
-            // Source/output nodes have no controls, so do not emit an empty attribute.
-            if(node.kind!=PostProcessNodeKind::Scene && node.kind!=PostProcessNodeKind::Output) {
-            editor_.BeginStatic(node.id*3+2); ImGui::PushItemWidth(195*drawZoom);
-            if(node.kind!=PostProcessNodeKind::Scene && node.kind!=PostProcessNodeKind::Output && node.kind!=PostProcessNodeKind::ToneMapping)
-                changed |= ImGui::Checkbox(text.Text("graph.enabled").c_str(),&node.enabled);
-            auto& s=graph.settings;
-            switch(node.kind) {
-            case PostProcessNodeKind::Bloom:
-                changed|=ImGui::SliderFloat(text.Text("graph.intensity").c_str(),&s.bloomIntensity,0,2);
-                changed|=ImGui::DragFloat(text.Text("graph.threshold").c_str(),&s.bloomThreshold,.05f,0,65504);
-                changed|=ImGui::SliderFloat(text.Text("graph.knee").c_str(),&s.bloomSoftKnee,0,1); break;
-            case PostProcessNodeKind::ToneMapping: {
-                int mapper=int(s.GetEffectiveToneMapper());
-                if(ImGui::Combo(text.Text("graph.mapper").c_str(),&mapper,"Linear Clamp\0ACES Fitted\0PBR Neutral\0")) { s.toneMapper=static_cast<ToneMapper>(mapper); s.filmicEnabled=true; changed=true; }
-                changed|=ImGui::SliderFloat(text.Text("graph.exposure").c_str(),&s.exposureEV,-20,20);
-                changed|=ImGui::SliderFloat(text.Text("graph.saturation").c_str(),&s.saturation,0,4);
-                changed|=ImGui::SliderFloat(text.Text("graph.contrast").c_str(),&s.contrast,.01f,4);
-                changed|=ImGui::SliderFloat(text.Text("graph.gamma").c_str(),&s.gamma,.01f,4); break;
+            if (node.kind != PostProcessNodeKind::Output) {
+                const auto output = PostProcessGraph::OutputsHdr(node.kind) ? "HDR" : "Color";
+                def.pins.push_back({node.id * 3 + 1, output, output, UI::PinDirection::Output, sources.contains(node.id)});
             }
-            case PostProcessNodeKind::Vignette:
-                changed|=ImGui::SliderFloat(text.Text("graph.strength").c_str(),&node.effect.parameters[0],0,1); break;
-            case PostProcessNodeKind::Shader: {
-                std::string path=ConvertString(node.effect.shaderPath.wstring()), entry=ConvertString(node.effect.entryPoint);
-                if(EditText(text.Text("graph.path").c_str(),path)) { node.effect.shaderPath=ConvertString(path); changed=true; }
-                if(EditText(text.Text("graph.entry").c_str(),entry)) { node.effect.entryPoint=ConvertString(entry); changed=true; }
-                for(int row=0;row<4;++row) { ImGui::PushID(row); changed|=ImGui::DragFloat4("float4",node.effect.parameters.data()+row*4,.01f); ImGui::PopID(); }
-                break;
+            if (node.kind != PostProcessNodeKind::Scene && node.kind != PostProcessNodeKind::Output) {
+                def.bodyId = node.id * 3 + 2;
+                def.body = [&] {
+                    ImGui::BeginDisabled(!editable);
+                    ImGui::PushItemWidth(195 * drawZoom);
+                    if (node.kind != PostProcessNodeKind::ToneMapping) {
+                        changed |= ImGui::Checkbox(text.Text("graph.enabled").c_str(), &node.enabled);
+                    }
+                    auto& s=graph.settings;
+                    switch(node.kind) {
+                    case PostProcessNodeKind::Bloom:
+                        changed|=ImGui::SliderFloat(text.Text("graph.intensity").c_str(),&s.bloomIntensity,0,2);
+                        changed|=ImGui::DragFloat(text.Text("graph.threshold").c_str(),&s.bloomThreshold,.05f,0,65504);
+                        changed|=ImGui::SliderFloat(text.Text("graph.knee").c_str(),&s.bloomSoftKnee,0,1); break;
+                    case PostProcessNodeKind::ToneMapping: {
+                        int mapper=int(s.GetEffectiveToneMapper());
+                        if(ImGui::Combo(text.Text("graph.mapper").c_str(),&mapper,"Linear Clamp\0ACES Fitted\0PBR Neutral\0")) { s.toneMapper=static_cast<ToneMapper>(mapper); s.filmicEnabled=true; changed=true; }
+                        changed|=ImGui::SliderFloat(text.Text("graph.exposure").c_str(),&s.exposureEV,-20,20);
+                        changed|=ImGui::SliderFloat(text.Text("graph.saturation").c_str(),&s.saturation,0,4);
+                        changed|=ImGui::SliderFloat(text.Text("graph.contrast").c_str(),&s.contrast,.01f,4);
+                        changed|=ImGui::SliderFloat(text.Text("graph.gamma").c_str(),&s.gamma,.01f,4); break;
+                    }
+                    case PostProcessNodeKind::Vignette:
+                        changed|=ImGui::SliderFloat(text.Text("graph.strength").c_str(),&node.effect.parameters[0],0,1); break;
+                    case PostProcessNodeKind::Shader: {
+                        std::string path=ConvertString(node.effect.shaderPath.wstring()), entry=ConvertString(node.effect.entryPoint);
+                        if(EditText(text.Text("graph.path").c_str(),path)) { node.effect.shaderPath=ConvertString(path); changed=true; }
+                        if(EditText(text.Text("graph.entry").c_str(),entry)) { node.effect.entryPoint=ConvertString(entry); changed=true; }
+                        for(int row=0;row<4;++row) { ImGui::PushID(row); changed|=ImGui::DragFloat4("float4",node.effect.parameters.data()+row*4,.01f); ImGui::PopID(); }
+                        break;
+                    }
+                    default: break;
+                    }
+                    ImGui::PopItemWidth();
+                    ImGui::EndDisabled();
+                };
             }
-            default: break;
-            }
-            ImGui::PopItemWidth(); editor_.EndStatic();
-            }
-            if(node.kind != PostProcessNodeKind::Output) {
-                editor_.BeginOutput(node.id*3+1); ImGui::TextUnformatted(hdr?"HDR":"Color"); editor_.EndOutput();
-            }
-            ImGui::PopID(); editor_.EndNode(); editor_.PopTitleColor();
+            editor_.DrawNode(def);
         }
-        for(const auto& link:graph.links) editor_.Link(link.to,link.from*3+1,link.to*3);
+        for (const auto& link : graph.links) {
+            const auto* source = graph.Find(link.from);
+            if (source && graph.Find(link.to)) {
+                editor_.DrawWire({link.to, link.from * 3 + 1, link.to * 3,
+                    PostProcessGraph::OutputsHdr(source->kind) ? "HDR" : "Color"});
+            }
+        }
         editor_.MiniMap(0.15f);
         canvasHovered=ImGui::IsWindowHovered() && !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId);
         canvas.Close();
@@ -183,45 +207,145 @@ namespace NexusEngine {
             }
             if(ImGui::IsKeyPressed(ImGuiKey_S,false)) { auto saved=document_.Save(); if(!saved) document_.Applied(saved); }
         }
-        if(canvasHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !ImGui::IsAnyItemActive()) {
-            const auto mouse = ImGui::GetMousePos();
-            const auto pan = editor_.Panning();
-            contextPosition_={(mouse.x-canvasOrigin_[0]-pan[0])/drawZoom,(mouse.y-canvasOrigin_[1]-pan[1])/drawZoom};
-            contextNode_=0; int link=0;
-            if(editor_.HoveredNode(contextNode_)) {
-                if(!editor_.NodeSelected(contextNode_)) { editor_.ClearSelection(); editor_.SelectNode(contextNode_); }
-            } else if(editor_.HoveredLink(link)) {
-                if(!editor_.LinkSelected(link)) { editor_.ClearSelection(); editor_.SelectLink(link); }
+        editor_.ConnectionFeedback([&](int from, int to) {
+            auto probe = graph;
+            return editable && from % 3 == 1 && to % 3 == 0 && probe.Connect(from / 3, to / 3).has_value();
+        });
+        UI::NodeEditor::ContextHit hit{};
+        const auto mouse = ImGui::GetMousePos();
+        const auto pan = editor_.Panning();
+        const std::array cursor{(mouse.x - canvasOrigin_[0] - pan[0]) / drawZoom,
+            (mouse.y - canvasOrigin_[1] - pan[1]) / drawZoom};
+        int dropped = 0;
+        if (editor_.ContextClick(canvasOrigin_, drawZoom, hit) || (editable && editor_.DroppedPin(dropped))) {
+            dragPin_ = dropped;
+            contextPosition_ = cursor;
+            contextNode_ = hit.target == UI::NodeEditor::ContextTarget::Node ? hit.id :
+                hit.target == UI::NodeEditor::ContextTarget::Pin ? hit.id / 3 : 0;
+            if (contextNode_ && !editor_.NodeSelected(contextNode_)) {
+                editor_.ClearSelection();
+                editor_.SelectNode(contextNode_);
+            } else if (hit.target == UI::NodeEditor::ContextTarget::Link && !editor_.LinkSelected(hit.id)) {
+                editor_.ClearSelection();
+                editor_.SelectLink(hit.id);
             }
             ImGui::OpenPopup("GraphContext");
         }
+        UI::NodeActions actions;
+        auto selectedNodes = editor_.SelectedNodes();
+        std::erase_if(selectedNodes, [&](int id) {
+            const auto* node = graph.Find(id);
+            return !node || node->kind == PostProcessNodeKind::Scene || node->kind == PostProcessNodeKind::Output;
+        });
+        auto destination = cursor;
+        actions.Shortcuts(editable && document_.capturesKeyboard, !selectedNodes.empty(), !clipboard_.nodes.empty());
         if(ImGui::BeginPopup("GraphContext")) {
+            destination = contextPosition_;
             ImGui::BeginDisabled(!editable);
-            if(ImGui::BeginMenu(text.Text("graph.add").c_str())) {
-                for(auto kind:{PostProcessNodeKind::Bloom,PostProcessNodeKind::ToneMapping,PostProcessNodeKind::Vignette,PostProcessNodeKind::Shader,PostProcessNodeKind::Fxaa})
-                    if(ImGui::MenuItem(text.Text(Name(kind)).c_str())) addNode(kind,contextPosition_);
+            if (!dragPin_ && ImGui::BeginMenu(text.Text("graph.add").c_str())) {
+                for (auto kind : kinds) {
+                    if (ImGui::MenuItem(text.Text(Name(kind)).c_str())) {
+                        addNode(kind, contextPosition_);
+                    }
+                }
                 ImGui::EndMenu();
             }
-            auto* clicked=graph.Find(contextNode_);
-            const bool canDelete=!editor_.SelectedLinks().empty() || [&] {
-                auto selection = editor_.SelectedNodes();
-                for(int id:selection) { const auto* n=graph.Find(id); if(n && n->kind!=PostProcessNodeKind::Scene && n->kind!=PostProcessNodeKind::Output) return true; }
-                return false;
-            }();
-            if(ImGui::MenuItem(text.Text("graph.remove").c_str(),"Delete",false,canDelete)) remove=true;
-            const bool connected=clicked && std::any_of(graph.links.begin(),graph.links.end(),[&](auto l){return l.from==contextNode_||l.to==contextNode_;});
-            if(ImGui::MenuItem(text.Text("graph.disconnect").c_str(),nullptr,false,connected)) {
-                std::erase_if(graph.links,[&](auto l){return l.from==contextNode_||l.to==contextNode_;}); changed=true;
+            if (!dragPin_) {
+                const bool canDelete = !editor_.SelectedLinks().empty() || !selectedNodes.empty();
+                if (ImGui::MenuItem(text.Text("graph.remove").c_str(), "Delete", false, canDelete)) {
+                    remove = true;
+                }
+                const auto touchesNode = [&](const auto& edge) {
+                    return edge.from == contextNode_ || edge.to == contextNode_;
+                };
+                const bool connected = graph.Find(contextNode_) && std::ranges::any_of(graph.links, touchesNode);
+                if (ImGui::MenuItem(text.Text("graph.disconnect").c_str(), nullptr, false, connected)) {
+                    std::erase_if(graph.links, touchesNode);
+                    changed = true;
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem(text.Text("graph.undo").c_str(), "Ctrl+Z", false, !undo_.empty())) {
+                    undo();
+                }
+                if (ImGui::MenuItem(text.Text("graph.redo").c_str(), "Ctrl+Shift+Z", false, !redo_.empty())) {
+                    redo();
+                }
+                actions.Menu(!selectedNodes.empty(), !clipboard_.nodes.empty(), true, false);
+                editor_.GroupMenu(editor_.SelectedNodes());
             }
+            std::vector<UI::PaletteEntry> entries;
+            for (const auto kind : kinds) {
+                if (dragPin_) {
+                    const auto* endpoint = graph.Find(dragPin_ / 3);
+                    if (!endpoint || (dragPin_ % 3 == 1 ?
+                        PostProcessGraph::OutputsHdr(endpoint->kind) != PostProcessGraph::InputsHdr(kind) :
+                        PostProcessGraph::InputsHdr(endpoint->kind) != PostProcessGraph::OutputsHdr(kind))) {
+                        continue;
+                    }
+                }
+                entries.push_back({static_cast<int>(kind), text.Text(Name(kind)), "Pass", Name(kind)});
+            }
+            const int choice = editor_.Palette(entries);
+            if (choice >= 0) {
+                const auto count = graph.nodes.size();
+                addNode(static_cast<PostProcessNodeKind>(choice), contextPosition_);
+                if (dragPin_ && graph.nodes.size() > count) {
+                    const int added = graph.nodes.back().id;
+                    auto result = dragPin_ % 3 == 1 ? graph.Connect(dragPin_ / 3, added) : graph.Connect(added, dragPin_ / 3);
+                    if (!result) {
+                        graph.nodes.pop_back();
+                        document_.Applied(result);
+                    }
+                }
+            }
+            ImGui::EndDisabled();
             ImGui::Separator();
-            if(ImGui::MenuItem(text.Text("graph.undo").c_str(),"Ctrl+Z",false,!undo_.empty())) undo();
-            if(ImGui::MenuItem(text.Text("graph.redo").c_str(),"Ctrl+Shift+Z",false,!redo_.empty())) redo();
-            ImGui::EndDisabled(); ImGui::Separator();
             if(ImGui::MenuItem(text.Text("graph.frameAll").c_str())) frameAll=true;
             if(ImGui::MenuItem(text.Text("graph.resetZoom").c_str())) resetZoom=true;
             ImGui::EndPopup();
         }
-        remove |= document_.capturesKeyboard && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete,false);
+        remove |= actions.remove;
+        // クリップボードはパネル内で完結し、選択範囲内の配線だけ新IDへ張り直す。
+        PostProcessGraph snapshot;
+        if (actions.copy || actions.duplicate) {
+            for (int id : selectedNodes) {
+                snapshot.nodes.push_back(*graph.Find(id));
+            }
+            for (const auto& link : graph.links) {
+                if (snapshot.Find(link.from) && snapshot.Find(link.to)) {
+                    snapshot.links.push_back(link);
+                }
+            }
+            if (actions.copy) {
+                clipboard_ = snapshot;
+            }
+        }
+        if (editable && (actions.paste || actions.duplicate)) {
+            const auto& source = actions.paste ? clipboard_ : snapshot;
+            auto candidate = graph;
+            std::map<int, int> ids;
+            int next = 1;
+            for (const auto& node : graph.nodes) {
+                next = (std::max)(next, node.id + 1);
+            }
+            for (auto node : source.nodes) {
+                ids[node.id] = next;
+                node.id = next++;
+                for (size_t axis = 0; axis < 2; ++axis) {
+                    node.position[axis] += actions.paste ? destination[axis] - source.nodes.front().position[axis] : 40.f;
+                }
+                candidate.nodes.push_back(std::move(node));
+            }
+            for (const auto& link : source.links) {
+                candidate.links.push_back({ids.at(link.from), ids.at(link.to)});
+            }
+            if (auto result = candidate.ValidateLinks(); !result) {
+                document_.Applied(result);
+            } else if (!ids.empty()) {
+                graph = std::move(candidate);
+                changed = true;
+            }
+        }
         if(editable && remove) {
             auto selected = editor_.SelectedNodes();
             for(int id:selected) {
@@ -242,10 +366,12 @@ namespace NexusEngine {
         }
         if(frameAll) FrameAll();
         else if(resetZoom) SetZoom(1,{canvasSize_[0]*0.5f,canvasSize_[1]*0.5f});
-        else if(canvasHovered && !ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
-            !ImGui::IsMouseDown(ImGuiMouseButton_Middle) && !ImGui::IsMouseDown(ImGuiMouseButton_Right) && ImGui::GetIO().MouseWheel!=0) {
-            const auto mouse=ImGui::GetMousePos();
-            SetZoom(zoom_*std::pow(1.15f,std::clamp(ImGui::GetIO().MouseWheel,-20.0f,20.0f)),{mouse.x-canvasOrigin_[0],mouse.y-canvasOrigin_[1]});
+        else if (canvasHovered) {
+            const auto result = editor_.ZoomFromWheel(drawZoom, canvasOrigin_);
+            if (result != drawZoom) {
+                zoom_ = result;
+                positioned_.clear();
+            }
         }
         if(changed) { undo_.push_back(before); if(undo_.size()>64) undo_.erase(undo_.begin()); redo_.clear(); document_.Changed(); }
     }

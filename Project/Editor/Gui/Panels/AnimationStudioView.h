@@ -154,6 +154,10 @@ private:
     int draggedMotion_ = -1; //< Blendキャンバスでドラッグ中のMotion
     bool parameterDetailsOpen_ = false; //< グラフの操作からParametersを展開する
     int contextState_ = -1, contextTransition_ = -1; //< 右クリック時点のグラフ上の対象
+    int dragPin_ = 0;
+    std::vector<AnimatorState> stateClipboard_;
+    std::vector<AnimatorTransition> transitionClipboard_;
+    std::optional<AnimatorState> pendingState_; //< 名前の確定までグラフに追加しないステート
     std::array<float, 2> contextGraphPosition_{}; //< ノードの配置先となる論理座標
     std::string graphReference_; //< グラフのアセット参照
     std::vector<std::string> graphStateNames_; //< 選択同期に使う状態名

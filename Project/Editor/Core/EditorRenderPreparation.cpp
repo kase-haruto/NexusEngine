@@ -144,7 +144,9 @@ PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::s
                 EffectiveAnimationClipKind(*previewClip) != AnimationClipKind::Keyframe;
             const bool saved = app.animationSavedRevision_ != studio.savedRevision;
             const bool rigSaved = app.rigSavedRevision_ != app.workspace_->AnimationRig().SavedRevision();
-            if(saved || rigSaved || (nativePreview && app.animationStudioRevision_ != studio.revision) || (app.animationPreviewWasActive_ && !nativePreview)) {
+            // 停止時に破棄したClip overrideは、同じドラフトを再開する場合も登録し直す。
+            const bool previewToggled = app.animationPreviewWasActive_ != nativePreview;
+            if(saved || rigSaved || previewToggled || (nativePreview && app.animationStudioRevision_ != studio.revision)) {
                 app.modelLibrary_->InvalidateAnimations();
                 if(nativePreview) {
                     auto applied = app.modelLibrary_->PreviewAnimation(AnimationStudioDocument::PreviewClipReference(),
