@@ -53,14 +53,14 @@ internal static class EngineReleaseProcess
     }
 
     public static async Task<int> RunAsync(string repository, string script, Action<string, bool> output,
-        params string[] arguments)
+        CancellationToken cancellation, params string[] arguments)
     {
         var powershell = Environment.GetEnvironmentVariable("PATH")?.Split(Path.PathSeparator)
             .Where(path => Path.IsPathFullyQualified(path))
             .Select(path => Path.Combine(path, "pwsh.exe"))
             .FirstOrDefault(File.Exists);
         // PowerShell on Windows falls back to the system OEM code page when started without a console.
-        var encoding = CodePagesEncodingProvider.Instance.GetEncoding((int)GetOEMCP()) ?? Encoding.UTF8;
+        var encoding = powershell is not null ? Encoding.UTF8 : CodePagesEncodingProvider.Instance.GetEncoding((int)GetOEMCP()) ?? Encoding.UTF8;
         var startInfo = new ProcessStartInfo
         {
             FileName = powershell ?? Path.Combine(Environment.SystemDirectory, "WindowsPowerShell/v1.0/powershell.exe"),
@@ -80,15 +80,28 @@ internal static class EngineReleaseProcess
         startInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
         startInfo.Environment["GCM_INTERACTIVE"] = "Never";
         startInfo.Environment["CI"] = "1";
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        timeout.CancelAfter(TimeSpan.FromHours(2));
+        timeout.Token.ThrowIfCancellationRequested();
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("PowerShell を起動できませんでした。");
         // Drain both pipes concurrently, including lines buffered when the child exits.
-        await Task.WhenAll(ReadAsync(process.StandardOutput, false), ReadAsync(process.StandardError, true),
-            process.WaitForExitAsync()).ConfigureAwait(false);
+        try
+        {
+            await Task.WhenAll(ReadAsync(process.StandardOutput, false), ReadAsync(process.StandardError, true),
+                process.WaitForExitAsync(timeout.Token)).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) when (process.HasExited) { }
+            if (!cancellation.IsCancellationRequested) throw new TimeoutException("配布処理が制限時間（2時間）を超えました。公開状態を確認してください。");
+            throw;
+        }
         return process.ExitCode;
 
         async Task ReadAsync(StreamReader reader, bool error)
         {
-            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            while (await reader.ReadLineAsync(timeout.Token).ConfigureAwait(false) is { } line)
                 output(line, error);
         }
     }

@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory=$true)][string]$ProjectFile,
     [Parameter(Mandatory=$true)][string]$EngineManifest,
     [ValidateSet('Editor','Runtime')][string]$Kind = 'Editor',
