@@ -32,6 +32,11 @@ for (const icon of icons) {
     assert.equal(bytes.readUInt32BE(16), icon.width);
     assert.equal(bytes.readUInt32BE(20), icon.height);
 }
+const releases = Object.values(json('Website/published-assets.json'));
+for (const version of ['1.3.4', '1.4.3']) {
+    const item = releases.find(value => value.version === version);
+    assert(item?.changes && !item.changes.includes('Ã') && !item.changes.endsWith('のインストーラー'), version);
+}
 const state = json('Website/deployment-status.json');
 assert.equal(state.latest_sdk_publication.version, state.latest_sdk_version);
 assert.equal(state.latest_sdk_publication.public_sdk_versions, state.public_sdk_versions);

@@ -77,7 +77,7 @@
 
 上表の実ファイルを同じ名前で置き換えるだけで反映します。一覧の寸法と各領域の配置を維持してください。PNGの追加・変更・削除は既存のOS通知と非同期decodeで実行中にも反映します。通知が利用できない場合や退役画像の上限に達した場合は再起動してください。
 
-今回はPNGに色を含め、`IconSources.json`の`monochrome`をfalseにしています。テーマ色で描画したい場合は`IconTheme.json`に`{"search": true}`のように実ファイルの拡張子なしの名前を指定します。色をそのまま使う場合はfalseです。このJSONも実行中に再読込します。
+単独のカラーPNGでは monochrome は false です。アトラスは白いマスクと IconSources.json の色を組み合わせます。IconTheme.json の変更は実行中にも再読込します。
 
 GPU資源はImGuiRendererが所有し、Panelでは画像パスやDescriptorを扱いません。差し替えた旧Texture／SRVはGPU idle後のShutdownまで保持します。登録128画像・退役128画像の上限を維持し、UIごとの重複ロードは行いません。
 
@@ -89,4 +89,4 @@ GPU資源はImGuiRendererが所有し、Panelでは画像パスやDescriptorを�
 
 固定commit: `10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7`。
 
-各SVGのURL、Symbol名、色、出力サイズ、SHA-256は`IconSources.json`へ記録。Apache-2.0のライセンス本文は`MaterialSymbols.LICENSE.txt`を同梱しています。今回適用した画像は56枚、対応IDの画像未配置は0件です。
+各SVGのURL、Symbol名、色、出力サイズ、SHA-256は`IconSources.json`へ記録。Apache-2.0のライセンス本文は`MaterialSymbols.LICENSE.txt`を同梱しています。自作の SVG は同じ一覧で NexusEngine と区別しています。
