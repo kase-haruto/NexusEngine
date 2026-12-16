@@ -613,10 +613,6 @@ void EnhancedInputRuntime::Advance(const InputFrame& input) noexcept {
                 }
                 continue;
             }
-            ownerContext[actionIndex] = index;
-            if(action.consumeInput) {
-                nextConsumed[source] = true;
-            }
             // 切断は中立入力とは区別する。唯一の入力元が切断された場合は解放Triggerの代わりに取消へ進む。
             const auto device = mapping.binding.source;
             const bool gamepad = device >= InputBindingSource::GamepadButton && device <= InputBindingSource::RightTrigger;
@@ -647,6 +643,11 @@ void EnhancedInputRuntime::Advance(const InputFrame& input) noexcept {
                     trace->state = InputDebugFrame::MappingState::Suppressed;
                 }
                 continue;
+            }
+            // 利用可能な入力元だけが下位Contextを遮断する。
+            ownerContext[actionIndex] = index;
+            if(action.consumeInput) {
+                nextConsumed[source] = true;
             }
             available[actionIndex] = true;
             const std::array<float, 3> contribution{
