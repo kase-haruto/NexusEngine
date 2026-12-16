@@ -38,7 +38,7 @@ namespace NexusEngine {
         if (content && content->retryPreview) {
             content->retryPreview = false;
             content->previewFailure.clear();
-            previewInitializationFailed_ = false;
+            previewState_.previewInitializationFailed_ = false;
             reloadMaterialSources_ = true;
             assetBuildCancellation_.request_stop();
             ++assetRequestRevision_;
@@ -69,7 +69,7 @@ namespace NexusEngine {
 			if (content) {
                 content->previewFailure.clear();
             }
-            previewInitializationFailed_ = false;
+            previewState_.previewInitializationFailed_ = false;
             requestedAssets_ = requests;
             requestedMaterialDrafts_ = drafts;
             ++assetRequestRevision_;
@@ -128,14 +128,14 @@ namespace NexusEngine {
 							auto released = graphicsSystem_->ReleaseCameraPreviewRenderer(); if(!released) return released;
 							cameraPreviewRenderer_.reset();
 						}
-						previewInitializationFailed_ = false; editPose_.reset();
+						previewState_.previewInitializationFailed_ = false; editPose_.reset();
 						if(workspace_) workspace_->ViewportEditor().SetModel(*modelAsset_, modelPose_);
 						++renderScene_.ddgi.revision;
 					}
 					modelLibrary_ = std::move(prepared.library);
                     reloadMaterialSources_ = false;
 					uploadedAssetRevision_ = modelLibrary_->Revision();
-					if(cameraPreviewRenderer_) previewAssetRevision_ = uploadedAssetRevision_;
+					if(cameraPreviewRenderer_) previewState_.previewAssetRevision_ = uploadedAssetRevision_;
 					resolvedAssetRequestRevision_ = assetRequestRevision_;
 					session_.Diagnostics().Resolve("assets");
 					const auto& profile = materialRenderer_->GetInitializationProfile();
@@ -220,9 +220,9 @@ namespace NexusEngine {
 			try { built = previewBuild_.get(); }
 			catch(const std::exception& exception) { built = std::unexpected(Error(ErrorCategory::Resource, 131, exception.what())); }
 			if(requested && buildingPreviewAssetRevision_ == uploadedAssetRevision_) {
-				previewAssetRevision_ = uploadedAssetRevision_;
+				previewState_.previewAssetRevision_ = uploadedAssetRevision_;
 				if(!built) {
-					previewInitializationFailed_ = true;
+					previewState_.previewInitializationFailed_ = true;
                     if (workspace_ && workspace_->ContentServices()) {
                         workspace_->ContentServices()->previewFailure = built.error().GetMessageText();
                     }
@@ -240,13 +240,13 @@ namespace NexusEngine {
 						auto adopted = graphicsSystem_->AdoptPreparedCameraPreviewRenderer(renderer.get()); if(!adopted) return adopted;
 						cameraPreviewRenderer_ = std::move(renderer);
 					}
-					previewInitializationFailed_ = false;
+					previewState_.previewInitializationFailed_ = false;
 					session_.Diagnostics().Resolve("preview.renderer");
 				}
 			}
 		}
-		if(requested && !previewBuild_.valid() && !assetBuild_.valid() && !previewInitializationFailed_ &&
-			(!cameraPreviewRenderer_ || previewAssetRevision_ != uploadedAssetRevision_)) {
+		if(requested && !previewBuild_.valid() && !assetBuild_.valid() && !previewState_.previewInitializationFailed_ &&
+			(!cameraPreviewRenderer_ || previewState_.previewAssetRevision_ != uploadedAssetRevision_)) {
 			buildingPreviewAssetRevision_ = uploadedAssetRevision_;
 			previewBuild_ = std::async(std::launch::async, [asset = modelAsset_, reuse = materialRenderer_->CaptureModelResources(), graphics = graphicsSystem_]() -> Result<std::unique_ptr<PreparedAssets>> {
 				auto prepared = std::make_unique<PreparedAssets>();

@@ -149,6 +149,7 @@ namespace NexusEngine {
           AnimationRigDocument rigDocument_; //< Rig/Layer draftと共通履歴
           bool rigExitRequested_ = false, rigExitApproved_ = false;
           std::optional<std::filesystem::path> pendingCurve_;           //< 内容を破棄せずpanelへ開く要求を渡す
+          bool switchNotified_ = false;
           std::optional<std::filesystem::path> pendingPrefab_; //< Panel描画を終えてから開くPrefab
           // 空キーをSceneに予約し、無名の新規Sceneもファイルに書かずに退避する。
           struct ParkedWorld {
@@ -185,6 +186,8 @@ namespace NexusEngine {
           bool studioTab_ = false, exitAfterMaterials_ = false;
           std::vector<std::string> studioTabs_;
           void DrawWorkspaceBar();
+          void RestoreWorkspacePanels(const std::filesystem::path& previous, const std::string& previousSuffix);
+          bool WorldSwitchBlocked() const;
           PanelRegistry panels_;                 //< Panel所有
           MainMenuBar menu_;                     //< メニュー描画
           DockingLayout layout_;                 //< 配置永続化
