@@ -127,6 +127,33 @@ internal sealed unsafe class ScriptRuntime
         }
         return success;
     }
+    /// <summary>完了した物理stepの非消費snapshotを一度だけ取得。途中の解除・無効化も各配送直前に再検証する。</summary>
+    internal bool DispatchContacts()
+    {
+        if (stopping || cleanupFailed) return false;
+        if (instances.Count == 0) return true;
+        var listeners = instances.Values.Where(i => i.Active && !i.Removed && !i.Faulted)
+            .ToLookup(i => i.Owner);
+        foreach (var contact in world.GetPhysicsContacts(out _))
+        {
+            Deliver(contact.First, new Collision(contact, true));
+            if (contact.Second != contact.First)
+                Deliver(contact.Second, new Collision(contact, false));
+        }
+        return !cleanupFailed;
+
+        void Deliver(Entity owner, Collision collision)
+        {
+            foreach (var item in listeners[owner.Handle])
+            {
+                if (cleanupFailed || item.Removed || item.Faulted || !item.Active ||
+                    !Current(item, out var state) || state.Enabled == 0) continue;
+                Invoke(item, () => item.Behaviour!.DispatchContact(collision));
+                Reconcile(item);
+            }
+        }
+    }
+
     /// <summary>Nativeの反復終了後に一括同期する。callbackによる自己破棄・型置換もHandleで再検証する。</summary>
     internal bool Tick(Span<ScriptBinding> bindings, float deltaTime, bool initializeOnly, bool fixedOnly = false)
     {

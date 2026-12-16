@@ -400,6 +400,18 @@ void RegisterSceneTypes(TypeRegistry& registry) {
         });
     materialSlots.hiddenInInspector = true;
     primitive.properties.push_back(std::move(materialSlots));
+    auto submeshAssets = Property<PrimitiveRenderComponent, std::string>("submeshMaterials", "material.assetSlotName",
+        PropertyKind::String, [](const auto& component) { return SerializeSubmeshMaterials(component.submeshMaterials); },
+        [](auto& component, const auto& serialized) {
+            auto slots = ParseSubmeshMaterials(serialized);
+            if (!slots) {
+                return false;
+            }
+            component.submeshMaterials = std::move(*slots);
+            return true;
+        });
+    submeshAssets.hiddenInInspector = true;
+    primitive.properties.push_back(std::move(submeshAssets));
     primitive.properties.push_back(MaterialProperty("materialEnabled", "material.override", PropertyKind::Bool, &MaterialOverride::enabled));
     primitive.properties.push_back(MaterialProperty("materialSlot", "material.slot", PropertyKind::Int, &MaterialOverride::slot));
     primitive.properties.push_back(MaterialProperty("materialBaseColor", "material.baseColor", PropertyKind::Color, &MaterialOverride::baseColor));

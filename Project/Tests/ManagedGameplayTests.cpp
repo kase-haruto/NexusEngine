@@ -1,10 +1,17 @@
 #include "Runtime/Application/GameRuntime.h"
+#include "Runtime/Reflection/ManagedScriptMetadata.h"
+#include "Runtime/Scene/Components/ColliderComponent.h"
+#include "Runtime/Scene/Components/RigidBodyComponent.h"
+#include "Runtime/Level/LevelSerializer.h"
+#include <sstream>
 #include "Runtime/Gameplay/GameApiBridge.h"
 #include "Runtime/Scripting/CSharpRuntime.h"
 #include "Runtime/Scripting/ScriptSystem.h"
 #include "Runtime/Project/ProjectJson.h"
 #include "Runtime/Scene/Components/ScriptComponent.h"
 #include "Editor/Core/EditorSession.h"
+#include "Editor/Gui/PropertyDrawerRegistry.h"
+#include "ThirdParty/imgui/imgui_internal.h"
 #include "Foundation/Logging/BufferedLogSink.h"
 #include "Foundation/Logging/Logger.h"
 #include "Platform/FileSystem/AtomicFile.h"
@@ -36,6 +43,127 @@ void Start(GameRuntime& runtime, const char* type) { auto result = runtime.Start
 size_t Count(const BufferedLogBuffer& logs, const char* message) {
     const auto values = logs.Snapshot(); return static_cast<size_t>(std::ranges::count_if(values, [&](const auto& record) { return record.message == message; }));
 }
+// 実際のDetails用DrawerにImGuiのナビゲーション操作を送り、各操作の確定単位も確認する。
+void CollectionControls(const PropertyDescriptor& property, Entity entity) {
+    PropertyDrawerRegistry drawers;
+    drawers.RegisterDefaults();
+    LocalizationService text;
+    UI::ItemOptions options;
+    options.id = UI::ItemId::FromString(property.id);
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = {640, 480};
+    unsigned char* pixels;
+    int width, height;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    io.Fonts->SetTexID(1);
+    const auto frame = [&](const char* next, int index, bool changed) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize({500, 450});
+        ImGui::Begin("Collection");
+        auto value = property.get(entity).value();
+        ImGui::SetNextItemOpen(true);
+        const auto result = drawers.Draw(options, value, property, text);
+        if (next) {
+            ImGui::PushID(static_cast<int>(options.id.value));
+            ImGui::PushID("##items");
+            if (index >= 0) {
+                ImGui::PushID(index);
+            }
+            ImGui::ActivateItemByID(ImGui::GetID(next));
+            if (index >= 0) {
+                ImGui::PopID();
+            }
+            ImGui::PopID();
+            ImGui::PopID();
+        }
+        ImGui::End();
+        ImGui::Render();
+        Require(result.Changed() == changed, "Collection button did not edit exactly once.");
+        if (changed) {
+            Require(result.EditFinished() && property.set(entity, value), "Collection edit did not commit.");
+        }
+    };
+    frame("##down", 0, false);
+    frame("+##add", -1, true);
+    frame("-##remove", 2, true);
+    frame(nullptr, -1, true);
+    ImGui::DestroyContext();
+}
+
+// 実Exporterの出力からDetailsのaccessorを作り、旧IDの状態と同じLevelに保存してCLRで復元する。
+void ScriptApiTests(const CSharpRuntimeSettings& settings, BufferedLogBuffer& logs) {
+    auto metadata = ManagedScriptMetadata::Load(settings.gameAssembly.parent_path() / "GameScripts.metadata.json");
+    if (!metadata) {
+        throw std::runtime_error(metadata.error().GetMessageText());
+    }
+    TypeRegistry registry;
+    Require((*metadata)->Register(registry), "Cannot register managed API metadata.");
+    const auto* type = registry.Find("ManagedScript:fixture.fields");
+    Require(type != nullptr, "Missing field fixture.");
+    const auto property = [&](std::string_view key) -> const PropertyDescriptor& {
+        const auto it = std::ranges::find(type->properties, key, &PropertyDescriptor::id);
+        Require(it != type->properties.end(), "Stored property ID changed.");
+        return *it;
+    };
+    Require(property("Original").labelKey == "Original" && property("Title").labelKey == "Title" &&
+        property("history").labelKey == "history" && property("mode").labelKey == "mode" &&
+        property("jumpPower").labelKey == "ジャンプ力", "Incorrect label fallback.");
+    auto level = ScriptLevel("fixture.fields");
+    auto entity = Find(*level, "Scripted");
+    entity.GetComponent<ScriptComponent>()->propertyState =
+        R"({"schemaVersion":1,"types":{"fixture.fields":{"version":1,"values":{"jump":{"Float":7},"unknown":{"String":"keep"}}}}})";
+    Require(std::get<float>(*property("jumpPower").get(entity)) == 7, "Field alias lost.");
+    Require(property("mode").enumValues.size() == 2 && property("mode").set(entity, EnumValue{9}), "Enum edit failed.");
+    CollectionControls(property("history"), entity);
+    CollectionControls(property("Tags"), entity);
+    Require(std::get<std::string>(*property("history").get(entity)) == "[-2,9]" &&
+        std::get<std::string>(*property("Tags").get(entity)) == R"(["日本語","a"])", "List or array edit failed.");
+    Require(!property("Tags").set(entity, std::string("[null]")) &&
+        !property("history").set(entity, std::string("[1.5]")) &&
+        !property("Weights").set(entity, ProjectJson::Json(std::vector<float>(257)).dump()),
+        "Invalid collection accepted.");
+    Require(property("Factor").set(entity, std::string("1.0000000000000002")), "Double edit failed.");
+    std::stringstream archive;
+    Require(LevelSerializer::Save(archive, *level).has_value(), "Field save failed.");
+    auto restored = std::make_unique<Level>();
+    Require(LevelSerializer::Load(archive, *restored).has_value(), "Field reload failed.");
+    GameRuntime runtime;
+    Require(runtime.SetCSharpRuntime(settings), "Cannot configure API probe.");
+    Require(runtime.Start(std::move(restored)).has_value(), "Field probe did not start.");
+    Require(Count(logs, "Fields.Restored") == 1, "Field restoration or local transform failed.");
+    const auto& state = Find(*runtime.GetLevel(), "Scripted").GetComponent<ScriptComponent>()->propertyState;
+    Require(state.contains("keep") && state.contains("jumpPower"), "Alias capture lost unknown data.");
+    runtime.Stop();
+
+    // 物理stepを2回進めた後、stepのないframeでStayが再送されないことも確認する。
+    for (bool sensor : {false, true}) {
+        logs.Clear();
+        auto scene = ScriptLevel("Fixture.ContactProbe");
+        auto platform = Find(*scene, "Scripted");
+        platform.AddComponent<ColliderComponent>()->sensor = sensor;
+        auto& disabled = platform.GetComponent<ScriptComponent>()->additional.emplace_back();
+        disabled.scriptType = "Fixture.ContactProbe";
+        disabled.enabled = false;
+        auto unrelated = scene->CreateEntity("Unrelated");
+        unrelated.AddComponent<ScriptComponent>()->scriptType = "Fixture.ContactProbe";
+        auto body = scene->CreateEntity("Body");
+        body.AddComponent<RigidBodyComponent>()->gravityScale = 0;
+        body.GetComponent<TransformComponent>()->translation.y = .99f;
+        Require(runtime.Start(std::move(scene)).has_value(), "Contact probe start failed.");
+        Require(runtime.Update(2.f / 60).has_value() && runtime.Update(0).has_value(), "Contact steps failed.");
+        Require(Count(logs, sensor ? "Trigger.Enter" : "Collision.Enter") == 1 &&
+            Count(logs, sensor ? "Trigger.Stay" : "Collision.Stay") == 1, "Enter/Stay routing failed.");
+        Require(runtime.GetLevel()->DestroyEntity(Find(*runtime.GetLevel(), "Body")), "Contact removal failed.");
+        Require(runtime.Update(1.f / 60).has_value() &&
+            Count(logs, sensor ? "Trigger.Exit" : "Collision.Exit") == 1, "Destroyed peer Exit failed.");
+        runtime.Stop();
+    }
+    logs.Clear();
+    std::cout << "PASS: managed fields, local proxy, contact callbacks and Level round-trip.\n";
+}
+
 /** \brief Hosting開始前のWorld対応検証。誤WorldではSDKやファイルの読込にも進ませない */
 void ValidateStartupOwnership() {
     Level first, second; Require(first.LoadEmpty().has_value() && second.LoadEmpty().has_value(), "Cannot create validation Worlds.");
@@ -187,6 +315,18 @@ int main(int argc, char** argv) {
         auto stopper = std::make_unique<StopSink>(); auto* stopObserver = stopper.get();
         Require(Logger::Get().AddSink(std::move(logSink)) && Logger::Get().AddSink(std::move(stopper)), "Cannot observe script lifecycle.");
         struct RemoveSinks { const ILogSink* first; const ILogSink* second; ~RemoveSinks() { static_cast<void>(Logger::Get().RemoveSink(second)); static_cast<void>(Logger::Get().RemoveSink(first)); } } remove{logObserver, stopObserver};
+        if (argc == 5 && std::string_view(argv[1]) == "--mono-script-api") {
+            CSharpRuntimeSettings mono;
+            mono.monoRoot = std::filesystem::absolute(argv[2]);
+            mono.bootstrapAssembly = std::filesystem::absolute(argv[3]);
+            mono.gameAssembly = std::filesystem::absolute(argv[4]);
+            ScriptApiTests(mono, *logs);
+            return 0;
+        }
+        ScriptApiTests(settings, *logs);
+        if (argc == 2 && std::string_view(argv[1]) == "--script-api") {
+            return 0;
+        }
         if(argc == 2 && std::string_view(argv[1]) == "--runtime-details") {
             GameRuntime runtime;
             Require(runtime.SetCSharpRuntime(settings), "Cannot configure managed Details fixture.");

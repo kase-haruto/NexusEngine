@@ -162,7 +162,7 @@ try {
     & $monoDeployment -MonoRoot $MonoRoot -OutputDirectory (Join-Path $sdk 'ThirdParty/Mono/Runtime')
     foreach($file in @('Build/Nexus.ManagedGameplay.targets', 'Managed/Directory.Build.props',
         'Managed/Nexus.Managed/Nexus.Managed.csproj', 'Managed/Nexus.Managed/Interop.cs', 'Managed/Nexus.Managed/Entity.cs', 'Managed/Nexus.Managed/GameWorld.cs', 'Managed/Nexus.Managed/ScriptBehaviour.cs',
-        'Managed/Nexus.Managed/ExposeAttribute.cs', 'Managed/Nexus.Managed/ScriptMetadata.cs',
+        'Managed/Nexus.Managed/ExposeAttribute.cs', 'Managed/Nexus.Managed/ScriptMetadata.cs', 'Managed/Nexus.Managed/ScriptValueShape.cs',
         'Managed/Nexus.Managed/GameCollider.cs', 'Managed/Nexus.Managed/GameReferences.cs', 'Managed/Nexus.Managed/GameTime.cs',
         'Managed/Nexus.Managed/GameMath.cs', 'Managed/Nexus.Managed/GameDebug.cs',
         'Managed/Nexus.Managed/GameServices.cs', 'Managed/Nexus.Managed/GameComponents.cs', 'Managed/Nexus.Managed/GameAnimation.cs', 'Managed/Nexus.Managed/GameScripts.cs', 'Managed/Nexus.Managed/GamePhysics.cs', 'Managed/Nexus.Managed/GameInput.cs', 'Managed/Nexus.Managed/GameAudio.cs', 'Managed/Nexus.Managed/GameWorldControl.cs', 'Managed/Nexus.Managed/NativeBindings.cs',

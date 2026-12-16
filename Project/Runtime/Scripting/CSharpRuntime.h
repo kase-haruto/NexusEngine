@@ -15,6 +15,7 @@ class GameApiBridge;
 class CSharpRuntime final {
 public:
     [[nodiscard]] Result<void> RefreshProperties();
+    [[nodiscard]] Result<void> DispatchContacts();
     CSharpRuntime() = default;
     ~CSharpRuntime();
     CSharpRuntime(const CSharpRuntime&) = delete;

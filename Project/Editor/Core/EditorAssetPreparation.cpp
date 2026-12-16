@@ -51,8 +51,8 @@ namespace NexusEngine {
 		for(auto& request : requests) if(request.shape != PrimitiveShape::Asset) request.mesh.clear();
 		for(auto& request : required) if(request.shape != PrimitiveShape::Asset) request.mesh.clear();
 		std::ranges::sort(requests, [](const auto& a, const auto& b) {
-			return std::tie(a.shape, a.mesh, a.texture, a.materialAsset, a.materialSlotName, a.animationAsset, a.blendAnimationAsset, a.layers, a.textureMaps, a.textureMapsSlot, a.baseTextureSlot) <
-                std::tie(b.shape, b.mesh, b.texture, b.materialAsset, b.materialSlotName, b.animationAsset, b.blendAnimationAsset, b.layers, b.textureMaps, b.textureMapsSlot, b.baseTextureSlot);
+			return std::tie(a.shape, a.mesh, a.texture, a.materialAsset, a.materialSlotName, a.animationAsset, a.blendAnimationAsset, a.layers, a.textureMaps, a.textureMapsSlot, a.baseTextureSlot, a.submeshMaterials) <
+                std::tie(b.shape, b.mesh, b.texture, b.materialAsset, b.materialSlotName, b.animationAsset, b.blendAnimationAsset, b.layers, b.textureMaps, b.textureMapsSlot, b.baseTextureSlot, b.submeshMaterials);
 		});
 		requests.erase(std::unique(requests.begin(), requests.end()), requests.end());
         const auto now = std::chrono::steady_clock::now();

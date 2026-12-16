@@ -97,6 +97,16 @@ public static class GameMath
         Require(IsFinite(degrees), nameof(degrees));
         return Quaternion.CreateFromYawPitchRoll(degrees.Y * Deg2Rad, degrees.X * Deg2Rad, degrees.Z * Deg2Rad);
     }
+    /// <summary>EulerDegreesの逆変換。pitch ±90度ではrollを0にしてyawへ集約する。</summary>
+    public static Vector3 ToEulerDegrees(Quaternion rotation)
+    {
+        var matrix = Matrix4x4.CreateFromQuaternion(NormalizeRotation(rotation));
+        double cosPitch = Math.Sqrt(matrix.M31 * matrix.M31 + matrix.M33 * matrix.M33);
+        var pitch = (float)Math.Atan2(-matrix.M32, cosPitch);
+        if (cosPitch < 1e-6)
+            return new Vector3(pitch, Atan2(-matrix.M13, matrix.M11), 0) * Rad2Deg;
+        return new Vector3(pitch, Atan2(matrix.M31, matrix.M33), Atan2(matrix.M12, matrix.M22)) * Rad2Deg;
+    }
     /// <summary>ローカル+Zをforwardへ向ける。ゼロ方向や平行なupは曖昧なので拒否する。</summary>
     public static Quaternion LookRotation(Vector3 forward, Vector3 up)
     {

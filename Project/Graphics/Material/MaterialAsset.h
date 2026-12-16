@@ -73,6 +73,8 @@ struct ResolvedMaterialAsset {
     float projectionSharpness = 4;
     bool objectAligned = false;
 };
+// キーはモデル内の追加Slot。描画フレームの寿命までGraphを保持する。
+using ResolvedSubmeshMaterials = std::map<uint32_t, ResolvedMaterialAsset>;
 /** Material AssetとInstanceをCPUデータとして読み、親をルート規則に従って解決する。 */
 /** 値グラフを型付きのHLSL library exportへ変換する。 */
 Result<std::string> GenerateMaterialGraphHlsl(std::string_view contents,

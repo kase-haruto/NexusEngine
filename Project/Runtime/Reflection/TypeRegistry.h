@@ -16,6 +16,7 @@ enum class PropertyKind { Bool, Int, Float, String, Vector2, Vector3, Vector4, E
  * - Runtime Componentの型と値アクセスを登録するUI非依存Reflection
  * - 生のComponentポインタを保持せず、アクセスのたびにEntityから解決する
  *---------------------------------------------------------------------------------------*/
+struct ManagedValueShape;
 struct PropertyDescriptor {
     std::string id; //< 通信やUndoにも使える安定プロパティID
     std::string labelKey; //< 表示metadata。Runtimeは翻訳を行わない
@@ -32,6 +33,7 @@ struct PropertyDescriptor {
     bool readOnlyInInspector = false; //< Detailsだけ変更を禁止する
     std::string inspectorTooltip, inspectorHeader; //< Details専用の表示文字列
     float inspectorSpace = 0.f; //< 行の直前に追加する余白
+    std::shared_ptr<const ManagedValueShape> managedShape; //< CLRを参照せず、複合値の編集に必要な型情報だけを保持する
     std::optional<std::array<double, 2>> inspectorRange; //< 数値スライダーの両端
 };
 /* 表示用の値ヒントだけを保持する。Runtimeは翻訳・画像解決・ImGuiを参照しない。 */

@@ -116,6 +116,26 @@ void RunContentBrowserExtendedTests() {
         const auto& slot = library.Snapshot().materials[prepared->materialBegin];
         assert(slot.textureChannels == 7 && renderItem.assetProjection[2] == 1.f);
         assert(!slot.normalImageData.empty() && !slot.metallicRoughnessImageData.empty() && !slot.occlusionImageData.empty());
+        // 同一モデル・同一Slotでも、指定された範囲だけ独立した材質とTextureを持つ。
+        auto partSource = std::make_shared<ModelAssetData>();
+        partSource->materials.resize(1);
+        partSource->meshes.resize(1);
+        partSource->meshes[0].submeshes = {{0, 3, 0, 0}, {3, 3, 0, 0}};
+        partSource->nodes.resize(1);
+        partSource->nodes[0].meshIndices = {0};
+        ModelAssetLibrary parts(partSource, assets, {}, engine);
+        parts.SetMaterialDrafts(service.appliedMaterialDrafts);
+        PrimitiveRenderItem partial{};
+        partial.meshAsset = kStartupModelAssetReference;
+        partial.submeshMaterials.emplace_back(SubmeshKey{0, 1}, variantRef->reference);
+        const auto partRange = parts.Resolve(ModelAssetLibrary::Request::FromItem(partial));
+        assert(partRange && parts.FindRange(partial) && partRange->resolvedSubmeshes);
+        const auto& partSnapshot = parts.Snapshot();
+        const auto& spans = partSnapshot.meshes[partRange->meshBegin].submeshes;
+        assert(partSnapshot.meshes[0].submeshes[1].materialSlot == 0);
+        assert(spans[0].materialSlot == partRange->materialBegin && spans[1].materialSlot != spans[0].materialSlot);
+        const auto& appliedPart = partSnapshot.materials[spans[1].materialSlot];
+        assert(appliedPart.metallicFactor == .4f && !appliedPart.normalImageData.empty());
         service.ApplyMaterialDraft(*base, std::nullopt);
         assert(!service.appliedMaterialDrafts);
 

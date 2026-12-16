@@ -186,7 +186,7 @@ public:
         const float scale = ImGui::GetFontSize()/18;
         const bool collapsed = ImGui::GetStateStorage()->GetBool(ImGui::GetID("ViewportHeaderCollapsed"));
         // 子Windowの境界は整数pixelへ丸められる。DPI倍率が端数でも最後の組を折り返さない余白を確保する。
-        return std::ceil((style.padding*2+style.detailArrowWidth+(collapsed ? 0 : (style.button+style.detailArrowWidth)*4+style.spacing*4))*scale) + 2;
+        return std::ceil((style.padding*2+style.detailArrowWidth+(collapsed ? 0 : (style.button+style.detailArrowWidth)*4+style.button+style.spacing*5))*scale) + 2;
     }
     /** \brief 設定UIを小幅の子Windowへ構成し、その入力領域を返す */
     template<class DrawSettings>

@@ -30,6 +30,8 @@ public:
         uint32_t begin = 0, end = 0, materialBegin = 0, animationBegin = 0, animationCount = 0;
         std::map<std::string, uint32_t> animationAssets;
         std::vector<std::string> nodePaths; //< maskを当該モデルのnode範囲へ安全に解決する
+        uint32_t meshBegin = 0;
+        std::shared_ptr<const ResolvedSubmeshMaterials> resolvedSubmeshes;
         void ResolveAnimation(PrimitiveRenderItem& item) const;
     };
     /** 時刻や重みを含めず、実際に準備が必要な資源だけを要求する。 */
@@ -42,6 +44,7 @@ public:
         MaterialTextureMaps textureMaps;
         uint32_t textureMapsSlot = UINT32_MAX;
         uint32_t baseTextureSlot = UINT32_MAX;
+        SubmeshMaterials submeshMaterials;
         static Request FromItem(const PrimitiveRenderItem& item);
         bool operator==(const Request&) const = default;
     };
@@ -110,7 +113,7 @@ private:
     std::map<std::string, ResolvedMaterialAsset> materials_; //< 準備済み共有パラメータ。GPU世代の公開と同時に切り替える
     std::map<std::filesystem::path, std::filesystem::file_time_type> materialSources_;
     std::map<std::string, uint64_t> textureIds_; //< 同じ画像を複数材質へ割り当てる際の共有識別子
-    using RangeKey = std::tuple<std::string, std::string, uint32_t, MaterialTextureMaps, uint32_t>;
+    using RangeKey = std::tuple<std::string, std::string, uint32_t, MaterialTextureMaps, uint32_t, SubmeshMaterials>;
     Result<Range> ResolveVariant(const RangeKey& key);
     std::map<RangeKey, Range> ranges_; //< 永続参照から実行時範囲への対応
     size_t revision_ = 1; //< Monotonic even when a replacement has the same number of variants

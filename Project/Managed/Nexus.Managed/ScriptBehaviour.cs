@@ -27,6 +27,7 @@ public abstract class ScriptBehaviour
     public Entity Entity => entity ?? throw new InvalidOperationException("ScriptBehaviour is not attached.");
     /// <summary>このエンティティが属するゲーム World です。</summary>
     public GameWorld World => Entity.World;
+    public LocalTransformProxy Local => Entity.Local;
     public GameDebug Debug => World.Debug;
     public bool Enabled {
         get => World.TryScript(Entity.Handle, attachment, out var state) ? state.Enabled != 0 : throw new InvalidOperationException("Script attachment is no longer valid.");
@@ -40,6 +41,25 @@ public abstract class ScriptBehaviour
     protected virtual void OnUpdate(float deltaTime) { }
     /// <summary>物理stepの直前に固定秒間隔で呼ぶ。一frameに0回～複数回実行する。</summary>
     protected virtual void OnFixedUpdate(float fixedDeltaTime) { }
+    protected virtual void OnCollisionEnter(Collision collision) { }
+    protected virtual void OnCollisionStay(Collision collision) { }
+    protected virtual void OnCollisionExit(Collision collision) { }
+    protected virtual void OnTriggerEnter(Collision collision) { }
+    protected virtual void OnTriggerStay(Collision collision) { }
+    protected virtual void OnTriggerExit(Collision collision) { }
+
+    internal void DispatchContact(Collision hit)
+    {
+        switch (hit.IsSensor, hit.Kind)
+        {
+            case (false, PhysicsContactKind.Enter): OnCollisionEnter(hit); break;
+            case (false, PhysicsContactKind.Stay): OnCollisionStay(hit); break;
+            case (false, PhysicsContactKind.Exit): OnCollisionExit(hit); break;
+            case (true, PhysicsContactKind.Enter): OnTriggerEnter(hit); break;
+            case (true, PhysicsContactKind.Stay): OnTriggerStay(hit); break;
+            case (true, PhysicsContactKind.Exit): OnTriggerExit(hit); break;
+        }
+    }
     public GameTime Time => World.Time;
     /// <summary>このScriptの破棄・Reloadで自動取消。無効化中も時計が進めば実行する。</summary>
     protected GameTimer After(double seconds, Action callback, bool unscaled = false) => TrackResource(World.After(seconds, callback, unscaled));

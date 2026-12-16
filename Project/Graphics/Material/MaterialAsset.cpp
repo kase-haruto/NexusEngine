@@ -79,6 +79,38 @@ void DynamicMaterialValues::Apply(std::array<float, 4>& color, std::array<float,
     emission[3] = occlusionStrength.value_or(emission[3]);
 }
 
+// 同じSlotを共有する別の範囲も区別する。履歴とLevelで同じ形式を使う。
+std::string SerializeSubmeshMaterials(const SubmeshMaterials& materials) {
+    auto entries = nlohmann::json::array();
+    for (const auto& [key, asset] : materials) {
+        entries.push_back({key.first, key.second, asset});
+    }
+    return entries.dump();
+}
+
+std::optional<SubmeshMaterials> ParseSubmeshMaterials(std::string_view source) {
+    const auto entries = nlohmann::json::parse(source, nullptr, false);
+    if (!entries.is_array()) {
+        return {};
+    }
+    SubmeshMaterials result;
+    for (const auto& row : entries) {
+        if (!row.is_array() || row.size() != 3 || !row[0].is_number_unsigned() ||
+            !row[1].is_number_unsigned() || row[0].get<uint64_t>() >= UINT32_MAX ||
+            row[1].get<uint64_t>() >= UINT32_MAX || !row[2].is_string()) {
+            return {};
+        }
+        const auto asset = row[2].get<std::string>();
+        const SubmeshKey key{row[0].get<uint32_t>(), row[1].get<uint32_t>()};
+        if (asset.empty() || asset.find_first_of("\r\n\0", 0, 3) != std::string::npos ||
+            (!result.empty() && result.back().first >= key)) {
+            return {};
+        }
+        result.emplace_back(key, asset);
+    }
+    return result;
+}
+
 std::string SerializeMaterialSlots(const MaterialSlotValues& slots) {
     auto document = nlohmann::json::object();
     for (const auto& [name, value] : slots) {

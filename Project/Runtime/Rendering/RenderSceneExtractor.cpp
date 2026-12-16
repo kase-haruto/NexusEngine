@@ -221,6 +221,7 @@ namespace NexusEngine {
                     if(primitive.shape == PrimitiveShape::Asset && primitive.meshAsset.empty()) item.nodeEnd = 0;
                     item.baseColorTexture = primitive.baseColorTexture;
                     item.materialAsset = primitive.materialAsset;
+                    item.submeshMaterials = primitive.submeshMaterials;
                     item.materialSlotName = primitive.materialSlotName;
                     item.material = primitive.material;
                     item.namedMaterialOverrides = primitive.materialSlotOverrides;

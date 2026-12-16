@@ -13,6 +13,109 @@ namespace NexusEngine {
 namespace {
 using ProjectJson::Json;
 using namespace GamePropertyMetadata;
+// 新しいkindは既存のPropertyValue ABIを広げず、enum以外を損失のないJSON値として履歴に渡す。
+// 定義と保存値の両方を検証する。空配列でも要素型の不正を見逃さない。
+void ValidateShape(const Json& shape, unsigned depth = 0) {
+    if (depth > 5) {
+        throw std::runtime_error("Serialized field nesting limit.");
+    }
+    ProjectJson::Keys(shape, {"kind", "choices", "fields", "element", "id", "label", "aliases"});
+    const auto kind = Id(ProjectJson::Text(shape, "kind"));
+    if (kind == "Enum") {
+        const auto& choices = shape.at("choices");
+        if (!choices.is_array() || choices.empty() || choices.size() > 256) {
+            throw std::runtime_error("Invalid enum options.");
+        }
+        for (const auto& choice : choices) {
+            if (!choice.is_array() || choice.size() != 2) {
+                throw std::runtime_error("Invalid enum option.");
+            }
+            Value("Int", choice.at(0));
+            Id(choice.at(1).get<std::string>());
+        }
+    } else if (kind.starts_with("Array:") || kind.starts_with("List:")) {
+        const auto& item = shape.at("element");
+        const auto name = ProjectJson::Text(item, "kind");
+        if (name != kind.substr(kind.find(':') + 1) ||
+            (name != "Int" && name != "Float" && name != "Double" && name != "Bool" &&
+             name != "String" && name != "Enum" && name != "Vector2" && name != "Vector3" && name != "Vector4")) {
+            throw std::runtime_error("Invalid serialized element type.");
+        }
+        ValidateShape(item, depth + 1);
+    } else if (kind.starts_with("Record:")) {
+        const auto& fields = shape.at("fields");
+        if (depth > 4 || !fields.is_array() || fields.empty() || fields.size() > 64) {
+            throw std::runtime_error("Invalid serialized record.");
+        }
+        std::set<std::string> names;
+        for (const auto& field : fields) {
+            Id(ProjectJson::Text(field, "label"));
+            for (const auto& name : Names(field.at("aliases"), Id(ProjectJson::Text(field, "id")))) {
+                if (name == "@enabled" || !names.insert(name).second) {
+                    throw std::runtime_error("Duplicate or reserved nested ID.");
+                }
+            }
+            ValidateShape(field, depth + 1);
+        }
+    } else if (kind != "Double") {
+        if (depth == 0) {
+            throw std::runtime_error("Unexpected extended property type.");
+        }
+        Kind(kind);
+    }
+}
+
+// 旧フィールド名を読むときも未知のキーを落とさず、編集結果は正規IDへ書き込む。
+void CheckValue(const Json& shape, Json& data, const Json* defaults = nullptr) {
+    const auto& kind = shape.at("kind").get_ref<const std::string&>();
+    if (kind == "Double") {
+        if (!data.is_number() || !std::isfinite(data.get<double>())) {
+            throw std::runtime_error("Invalid Double value.");
+        }
+    } else if (kind.starts_with("Array:") || kind.starts_with("List:")) {
+        if (!data.is_array() || data.size() > 256) {
+            throw std::runtime_error("Invalid collection length.");
+        }
+        for (auto& item : data) {
+            CheckValue(shape.at("element"), item);
+        }
+    } else if (kind.starts_with("Record:")) {
+        if (!data.is_object()) {
+            throw std::runtime_error("Expected a serialized object.");
+        }
+        for (const auto& field : shape.at("fields")) {
+            const auto id = field.at("id").get<std::string>();
+            for (const auto& alias : field.at("aliases")) {
+                const auto old = alias.get<std::string>();
+                if (!data.contains(id) && data.contains(old)) {
+                    data[id] = data.at(old);
+                }
+            }
+            if (!data.contains(id) && defaults) {
+                data[id] = defaults->at(id);
+            }
+            CheckValue(field, data.at(id), defaults ? &defaults->at(id) : nullptr);
+        }
+    } else {
+        Value(kind == "Enum" ? "Int" : kind, data);
+    }
+}
+
+PropertyValue ReadValue(const PropertyMetadata& property, Json data) {
+    if (!property.managedShape) {
+        return Value(property.kind, data);
+    }
+    if (property.kind == "Enum") {
+        return EnumValue{std::get<int>(Value("Int", data))};
+    }
+    Json defaults;
+    if (property.kind.starts_with("Record:") && std::holds_alternative<std::string>(property.initial)) {
+        defaults = Json::parse(std::get<std::string>(property.initial));
+    }
+    CheckValue(property.managedShape->definition, data, defaults.is_object() ? &defaults : nullptr);
+    return data.dump();
+}
+
 /** \brief Entityから現在Componentを解決し、別Scriptの保存値を編集させない */
 ScriptAttachment* Component(Entity entity, const TypeMetadata& type,PersistentId instance={}) {
     auto* component = entity.GetComponent<ScriptComponent>();
@@ -35,7 +138,7 @@ std::optional<PropertyValue> Get(Entity entity, const TypeMetadata& type, const 
             if(!types.contains(name)) continue;
             const auto& values = types.at(name).at("values");
             for(const auto& key : property.names) if(values.contains(key) && values.at(key).contains(property.kind))
-                return Value(property.kind, values.at(key).at(property.kind));
+                return ReadValue(property, values.at(key).at(property.kind));
         }
         return property.initial;
     } catch(...) { return {}; }
@@ -47,9 +150,20 @@ bool Set(Entity entity, const TypeMetadata& type, const PropertyMetadata& proper
         Json value;
         std::visit([&](const auto& item) {
             using T = std::decay_t<decltype(item)>;
-            if constexpr(!std::is_same_v<T, EnumValue>) value = item;
+            if constexpr (std::is_same_v<T, EnumValue>) {
+                value = item.value;
+            } else {
+                value = item;
+            }
         }, input);
-        static_cast<void>(Value(property.kind, value));
+        if (property.managedShape && property.kind != "Enum") {
+            auto parsed = ProjectJson::Parse(std::get<std::string>(input));
+            if (!parsed) {
+                return false;
+            }
+            value = std::move(*parsed);
+        }
+        static_cast<void>(ReadValue(property, value));
         auto root = State(component->propertyState);
         CompatibleState(root, type);
         auto& scope = root["types"][type.id];
@@ -70,7 +184,7 @@ Result<std::shared_ptr<const ManagedScriptMetadata>> ManagedScriptMetadata::Load
     auto json = ProjectJson::Read(file); if(!json) return std::unexpected(json.error());
     try {
         ProjectJson::Keys(*json, {"schemaVersion", "types"});
-        if(!json->at("schemaVersion").is_number_integer() || json->at("schemaVersion") != 1 || !json->at("types").is_array() || json->at("types").size() > 256) throw std::runtime_error("Invalid metadata schema.");
+        if(!json->at("schemaVersion").is_number_integer() || (json->at("schemaVersion") != 1 && json->at("schemaVersion") != 2) || !json->at("types").is_array() || json->at("types").size() > 256) throw std::runtime_error("Invalid metadata schema.");
         auto result = std::make_shared<ManagedScriptMetadata>();
         std::set<std::string> typeNames;
         for(const auto& source : json->at("types")) {
@@ -85,13 +199,25 @@ Result<std::shared_ptr<const ManagedScriptMetadata>> ManagedScriptMetadata::Load
             if(!properties.is_array() || properties.size() > 256) throw std::runtime_error("Invalid properties.");
             std::set<std::string> propertyNames;
             for(const auto& field : properties) {
-                ProjectJson::Keys(field, {"id", "label", "aliases", "kind", "default", "hidden", "readOnly", "tooltip", "header", "space", "range"});
+                ProjectJson::Keys(field, {"id", "label", "aliases", "kind", "default", "hidden", "readOnly", "tooltip", "header", "space", "range", "shape"});
                 PropertyMetadata property;
                 property.id = Id(ProjectJson::Text(field, "id")); property.label = Id(ProjectJson::Text(field, "label"));
                 if(property.id == "@enabled") throw std::runtime_error("Reserved Script property ID.");
                 property.names = Names(field.at("aliases"), property.id);
                 for(const auto& name : property.names) if(!propertyNames.insert(name).second) throw std::runtime_error("Duplicate Property ID / alias.");
-                property.kind = ProjectJson::Text(field, "kind"); property.valueKind = Kind(property.kind); property.initial = Value(property.kind, field.at("default"));
+                property.kind = Id(ProjectJson::Text(field, "kind"));
+                if (field.contains("shape")) {
+                    const auto& shape = field.at("shape");
+                    if (json->at("schemaVersion") != 2 || shape.at("kind") != property.kind) {
+                        throw std::runtime_error("Invalid extended metadata version or kind.");
+                    }
+                    ValidateShape(shape);
+                    property.managedShape = std::make_shared<ManagedValueShape>(shape);
+                    property.valueKind = property.kind == "Enum" ? PropertyKind::Enum : PropertyKind::String;
+                } else {
+                    property.valueKind = Kind(property.kind);
+                }
+                property.initial = ReadValue(property, field.at("default"));
                 property.hiddenInInspector = field.value("hidden", false);
                 property.readOnlyInInspector = field.value("readOnly", false);
                 if(field.contains("tooltip")) {
@@ -201,6 +327,12 @@ Result<std::shared_ptr<const ManagedScriptMetadata>> ManagedScriptMetadata::Load
                 descriptor.properties.back().getInstance=[type,index](Entity entity,PersistentId id) { return Get(entity,*type,type->properties[index],id); };
                 descriptor.properties.back().setInstance=[type,index](Entity entity,PersistentId id,const PropertyValue& value) { return Set(entity,*type,type->properties[index],value,id); };
                 auto& inspector = descriptor.properties.back();
+                inspector.managedShape = property.managedShape;
+                if (property.kind == "Enum") {
+                    for (const auto& choice : property.managedShape->definition.at("choices")) {
+                        inspector.enumValues.emplace_back(choice.at(0).get<int>(), choice.at(1).get<std::string>());
+                    }
+                }
                 inspector.hiddenInInspector = property.hiddenInInspector;
                 inspector.readOnlyInInspector = property.readOnlyInInspector;
                 inspector.inspectorTooltip = property.inspectorTooltip;

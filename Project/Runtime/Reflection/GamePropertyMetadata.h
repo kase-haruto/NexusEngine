@@ -8,6 +8,13 @@
 #include <set>
 #include <stdexcept>
 
+namespace NexusEngine {
+// 型の検証は読み込み時に済ませ、Detailsと保存用accessorで同じ不変の定義を共有する。
+struct ManagedValueShape {
+    ProjectJson::Json definition;
+};
+}
+
 // C# / Native Componentの値Metadataで同じ保存形式・型・互換性検査を利用する。
 namespace NexusEngine::GamePropertyMetadata {
 using ProjectJson::Json;
@@ -25,6 +32,7 @@ struct PropertyMetadata {
     bool readOnlyInInspector = false; //< Detailsだけ変更を禁止する
     std::string inspectorTooltip, inspectorHeader; //< Details専用の表示文字列
     float inspectorSpace = 0.f; //< 行の直前に追加する余白
+    std::shared_ptr<const ManagedValueShape> managedShape;
     std::optional<std::array<double, 2>> inspectorRange; //< 数値スライダーの両端
 };
 ComponentEditorMetadata EditorMetadata(const Json& source, bool managed);
