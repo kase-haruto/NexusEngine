@@ -173,6 +173,7 @@ try {
         Copy-Tree (Join-Path $sdkSource $directory) (Join-Path $staging "Data/$directory") { $true }
     }
     # 配布版に対応したAPI契約・既知の制約をSDKと一緒に保持する。利用者が別版の資料を参照するのを防ぐ。
+    Copy-File (Join-Path $sourceRoot 'LICENSE') (Join-Path $sdk 'LICENSE')
     Copy-Tree (Join-Path $sdkSource 'Docs') (Join-Path $sdk 'Docs') { param($item) $item.Extension -ieq '.md' }
     Copy-Tree (Join-Path $sdkSource 'EngineContent') (Join-Path $staging 'Data/EngineContent') { $true }
     Copy-Tree (Join-Path $sdkSource 'Resources/Editor') (Join-Path $staging 'Data/Resources/Editor') { $true }

@@ -96,7 +96,7 @@ try {
         foreach ($launcher in $launchers.releases) {
             if ($launcher.id -ne 'nexus-launcher' -or $launcher.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $launcher.bytes -le 0) { throw 'Invalid published Launcher entry.' }
             $key = "launcher/$($launcher.sha256)/launcherSetup.exe"
-            $publishedMap | Add-Member -Force NoteProperty $key ([pscustomobject]@{url=$launcher.url;sha256=$launcher.sha256;bytes=$launcher.bytes;version=$launcher.version;changes=$launcher.changes})
+            $publishedMap | Add-Member -Force NoteProperty $key ([pscustomobject]@{url=$launcher.url;sha256=$launcher.sha256;bytes=$launcher.bytes;version=$launcher.version;changes=$(if ($publishedMap.PSObject.Properties[$key] -and $publishedMap.$key.PSObject.Properties["changes"] -and $publishedMap.$key.changes) { $publishedMap.$key.changes } else { $launcher.changes })})
         }
         Write-ReleaseJson 'Project/Website/published-assets.json' $publishedMap
         foreach ($old in $imports) {
@@ -130,7 +130,8 @@ try {
     Write-ReleaseJson $tempCatalog $merged
     if (Test-Path -LiteralPath $catalogPath) { [IO.File]::Replace($tempCatalog, $catalogPath, (Join-Path $work 'releases.before.json')) } else { [IO.File]::Move($tempCatalog, $catalogPath) }
     $verification = Join-Path $repository ($policy.paths.verificationNotesPattern.Replace('<version>', $Version))
-    $report = "# SDK $Version verification`n`nInstalled SDK integrity, template build/launch and the Level migration regression test passed.`n`nSHA-256: $($entry.sha256)`nBytes: $($entry.bytes)`nLog: $work/release.log`n`nGPU interactive operations and change-specific manual checks are not covered by this pipeline.`n"
+    $relativeWork = $work.Substring($repository.TrimEnd([char]92,[char]47).Length + 1).Replace([char]92,[char]47)
+    $report = "# SDK $Version verification`n`nInstalled SDK integrity, template build/launch and the Level migration regression test passed.`n`nSHA-256: $($entry.sha256)`nBytes: $($entry.bytes)`nLog: $relativeWork/release.log`n`nGPU interactive operations and change-specific manual checks are not covered by this pipeline.`n"
     [IO.File]::WriteAllText($verification, $report + "`nPublication pending.`n", [Text.UTF8Encoding]::new($false))
     if ($PrepareOnly) { Write-Output "Prepared and verified locally: $packages"; return }
     Invoke-ReleaseStep 'Publish GitHub assets, website and verify public downloads' $policy.paths.websitePublisher.Replace('.cmd','.ps1') @('-SiteOrigin',$origin,'-ReleaseRoot',$releaseRoot,'-PublishVersion',$Version)
@@ -139,10 +140,12 @@ try {
     $live = Invoke-RestMethod -Uri "$origin/releases.json?verify=$([guid]::NewGuid().ToString('N'))" -TimeoutSec 30
     $liveEntry = @($live.releases | Where-Object { $_.id -eq $entry.id -and $_.version -eq $Version -and $_.configuration -eq 'Release' })
     if ($liveEntry.Count -ne 1 -or $liveEntry[0].sha256 -ne $entry.sha256 -or $liveEntry[0].bytes -ne $entry.bytes) { throw 'The live catalog does not match the new package.' }
-    [IO.File]::WriteAllText($verification, $report + "`nPublished and public downloads verified: $origin`n", [Text.UTF8Encoding]::new($false))
-    $state | Add-Member -Force NoteProperty verified_versions @($Version)
+    [IO.File]::WriteAllText($verification, $report + "`nPublication check for this SDK only (not a full catalog audit): $origin`n", [Text.UTF8Encoding]::new($false))
+    $history = @()
+    if ($state.PSObject.Properties['verified_versions']) { $history = @($state.verified_versions) }
+    $state | Add-Member -Force NoteProperty verified_versions @(($history + @($Version)) | Select-Object -Unique)
     $state | Add-Member -Force NoteProperty verified_at (Get-Date -Format 'yyyy-MM-dd')
-    $state | Add-Member -Force NoteProperty verification_log "$work/release.log"
+    $state | Add-Member -Force NoteProperty verification_log "$relativeWork/release.log"
     $state | Add-Member -Force NoteProperty verification_document ($policy.paths.verificationNotesPattern.Replace('<version>', $Version))
     $state | Add-Member -Force NoteProperty sdk_build_id (Read-ReleaseJson $manifest).buildId
     $state | Add-Member -Force NoteProperty release_url ($liveEntry[0].url -replace '/download/([^/]+)/.*$', '/tag/$1')
@@ -159,7 +162,13 @@ try {
     $state | Add-Member -Force NoteProperty deployment_version $null
     $liveSnapshot = Join-Path $work 'public-releases.json'
     Write-ReleaseJson $liveSnapshot $live
-    $state | Add-Member -Force NoteProperty final_site_verification $liveSnapshot
+    $state | Add-Member -Force NoteProperty final_site_verification "$relativeWork/public-releases.json"
+    $state | Add-Member -Force NoteProperty latest_sdk_publication ([pscustomobject]@{
+        version=$Version; verified_at=$state.verified_at; verification_document=$state.verification_document
+        public_sdk_versions=$state.public_sdk_versions; sdk_build_id=$state.sdk_build_id
+        release_url=$state.release_url; package_bytes=$entry.bytes; package_sha256=$entry.sha256
+        deployment_version=$state.deployment_version
+    })
     Write-ReleaseJson $statePath $state
     Write-Host "`nPublished and verified: $Version — $origin" -ForegroundColor Green
 } finally {
