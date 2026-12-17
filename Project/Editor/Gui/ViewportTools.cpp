@@ -206,6 +206,7 @@ std::optional<float> HitTriangle(Vector3 origin, Vector3 direction, Vector3 a, V
 }
 }
 void ViewportTools::SetModel(const ModelAssetData& model, const ModelInstance& pose) {
+    triangleBlocks_.assign(model.meshes.size(), {});
     model_ = &model; pose_ = &pose; bounds_.assign(model.meshes.size(), {});
     for(size_t i = 0; i < model.meshes.size(); ++i) {
         const auto& mesh = model.meshes[i];
@@ -215,6 +216,30 @@ void ViewportTools::SetModel(const ModelAssetData& model, const ModelInstance& p
             const auto p = Vertex(mesh,static_cast<uint32_t>(vertex));
             bound.low = {std::min(bound.low.x,p.x), std::min(bound.low.y,p.y), std::min(bound.low.z,p.z)};
             bound.high = {std::max(bound.high.x,p.x), std::max(bound.high.y,p.y), std::max(bound.high.z,p.z)};
+        }
+        // 同じインデックス範囲もsubmeshごとに頂点offsetが異なり得る。
+        const size_t count = mesh.indexData.size() / (mesh.indexFormat == IndexFormat::UInt16 ? 2 : 4);
+        for(const auto& sub : mesh.submeshes) {
+            if(sub.firstIndex > count || sub.indexCount > count - sub.firstIndex) {
+                continue;
+            }
+            for(size_t j = 0; j < sub.indexCount; ++j) {
+                if(j % 192 == 0) {
+                    triangleBlocks_[i].emplace_back();
+                }
+                const auto v = static_cast<int64_t>(Index(mesh, sub.firstIndex + j)) + sub.vertexOffset;
+                if(v < 0 || static_cast<size_t>(v) >= mesh.vertexData.size() / mesh.vertexStride) {
+                    continue;
+                }
+                auto& block = triangleBlocks_[i].back();
+                const auto p = Vertex(mesh, static_cast<uint32_t>(v));
+                if(!block.valid) {
+                    block = {p, p, true};
+                } else {
+                    block.low = {std::min(block.low.x,p.x), std::min(block.low.y,p.y), std::min(block.low.z,p.z)};
+                    block.high = {std::max(block.high.x,p.x), std::max(block.high.y,p.y), std::max(block.high.z,p.z)};
+                }
+            }
         }
     }
 }
@@ -294,15 +319,23 @@ bool ViewportTools::Pick(float x, float y, bool toggle, bool additive) {
             auto entity = level->GetScene()->GetEntity(hit->entity);
             if (const auto* owner = entity.GetComponent<PersistentIdComponent>()) {
                 properties_.Commit();
-                session_.Selection().Select(owner->value);
+                if (!additive || toggle || !session_.Selection().Contains(owner->value)) {
+                    session_.Selection().Select(owner->value, toggle || additive);
+                }
+                if (!session_.Selection().Contains(owner->value) || session_.Selection().All().size() != 1) {
+                    selectedPart_.reset();
+                    return true;
+                }
                 partOwner_ = owner->value;
                 partGeneration_ = session_.Generation();
                 selectedPart_ = hit->part;
                 return true;
             }
         }
-        selectedPart_.reset();
-        session_.Selection().Clear();
+        if (!toggle && !additive) {
+            selectedPart_.reset();
+            session_.Selection().Clear();
+        }
         return false;
     }
     const auto id = HitTest(x, y);
@@ -422,11 +455,22 @@ std::optional<ViewportTools::SurfaceHit> ViewportTools::QuerySurface(float x, fl
             const size_t count = mesh.indexData.size()/(mesh.indexFormat == IndexFormat::UInt16 ? 2 : 4);
             const size_t vertices = mesh.vertexData.size()/mesh.vertexStride;
             const auto vertex = [&](uint32_t index) { return skinned ? deformed[meshIndex][index] : Vertex(mesh,index); };
+            size_t blockIndex = 0;
             for (uint32_t part = 0; part < mesh.submeshes.size(); ++part) {
                 const auto& sub = mesh.submeshes[part];
                 if(sub.firstIndex > count || sub.indexCount > count-sub.firstIndex) continue;
                 const size_t end = static_cast<size_t>(sub.firstIndex)+sub.indexCount;
+                const auto firstBlock = blockIndex;
+                blockIndex += (static_cast<size_t>(sub.indexCount) + 191) / 192;
                 for(size_t triangle = sub.firstIndex; triangle+2 < end; triangle += 3) {
+                    // 変形後の頂点には静的な境界を使わない。
+                    if(!skinned && (triangle - sub.firstIndex) % 192 == 0) {
+                        const auto& block = triangleBlocks_[meshIndex][firstBlock + (triangle - sub.firstIndex) / 192];
+                        if(!block.valid || !HitBox(origin, ray, block.low, block.high, closest)) {
+                            triangle += 189;
+                            continue;
+                        }
+                    }
                     const int64_t a = static_cast<int64_t>(Index(mesh,triangle))+sub.vertexOffset;
                     const int64_t b = static_cast<int64_t>(Index(mesh,triangle+1))+sub.vertexOffset;
                     const int64_t c = static_cast<int64_t>(Index(mesh,triangle+2))+sub.vertexOffset;

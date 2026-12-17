@@ -1,3 +1,4 @@
+#include <map>
 #include "RayTracingScene.h"
 
 #include <algorithm>
@@ -221,6 +222,8 @@ namespace NexusEngine {
 		frame.references.reserve(instances.size());
 		frame.current.reserve(instances.size());
         frame.deformed.resize(instances.size());
+        // 同じフレーム内の同一形状とポーズだけを共有。共有先のslotには保持せず次フレームの上書きを防ぐ。
+        std::map<const MeshResource*, std::vector<size_t>> poses;
         bool geometryChanged = false;
 		for(const auto& instance : instances) {
             if(!instance.mesh) {
@@ -232,16 +235,33 @@ namespace NexusEngine {
 			const bool deformed = !instance.jointPalette.empty() || instance.deformation.jointCount ||
                 (instance.deformation.targetCount && instance.deformation.weightCount);
             auto& slot = frame.deformed[frame.current.size()];
-            if(!deformed) {
+            std::shared_ptr<Blas> shared;
+            if(deformed) {
+                auto& candidates = poses[instance.mesh];
+                for(const auto index : candidates) {
+                    const auto& previous = instances[index];
+                    if(previous.deformationSource == instance.deformationSource &&
+                        previous.deformation.jointCount == instance.deformation.jointCount &&
+                        std::ranges::equal(previous.jointPalette, instance.jointPalette, {}, &Matrix4x4::elements, &Matrix4x4::elements) &&
+                        std::ranges::equal(previous.morphWeights, instance.morphWeights)) {
+                        shared = frame.references[index];
+                        break;
+                    }
+                }
+                if(!shared) {
+                    candidates.push_back(frame.current.size());
+                }
+            }
+            if(!deformed || shared) {
                 slot.reset();
             }
             // 他のフレームが使うBLASは書き換えない。このスロットはFence待機済み。
-            auto blas = deformed && slot && slot->generation == instance.mesh->GetGeometryGeneration()
+            auto blas = shared ? Result<std::shared_ptr<Blas>>{shared} : deformed && slot && slot->generation == instance.mesh->GetGeometryGeneration()
                 ? Result<std::shared_ptr<Blas>>{slot} : GetOrCreateBlas(*instance.mesh, deformed);
             if(!blas) {
                 return std::unexpected(std::move(blas.error()));
             }
-            if(deformed) {
+            if(deformed && !shared) {
                 auto& geometry = **blas;
                 // 停止中も毎フレームポーズは渡される。同じ頂点を再生成せず、BLASとTLASを再利用する。
                 const bool samePose = geometry.built &&

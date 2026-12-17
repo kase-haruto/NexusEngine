@@ -1,4 +1,5 @@
 #include "Editor/Gui/Nodes/NodeEditor.h"
+#include "Graphics/Material/MaterialGraphDefaults.h"
 #include "Editor/Gui/Widgets/PreviewOrbit.h"
 #include "ThirdParty/imnodes/imnodes.h"
 #include <cmath>
@@ -81,6 +82,32 @@ void RunNodeEditorTests() {
     io.Fonts->SetTexID(1);
     {
         UI::NodeEditor first, second;
+        const auto multiplier = MaterialGraphDefault("Multiply", 1);
+        const auto vector = MaterialGraphDefault("Dot", 0);
+        ExpectNodes(multiplier && multiplier->width == 1 && multiplier->values[0] == 1 &&
+            vector && vector->width == 3 && !MaterialGraphDefault("TextureSample", 0),
+            "Operand controls must follow the graph evaluator.");
+        first.AddComment({1, 2}, "Group");
+        auto& theme = first.Theme();
+        theme.types["flow"] = {theme.white, UI::PinShape::Triangle};
+        theme.categories["custom"] = theme.purple;
+        ExpectNodes(theme.Pin("flow").shape == UI::PinShape::Triangle && theme.Header("custom") == theme.purple,
+            "Node theme registration failed.");
+        ExpectNodes(second.Theme().Pin("flow").color == theme.neutral && second.Theme().Header("custom") == theme.slate,
+            "Theme registration leaked across canvases.");
+        int values = 0, bodies = 0;
+        UI::NodeDef def{2, "Descriptor", "custom"};
+        def.pins = {{6, "Value", "flow"}, {7, "Out", "flow", UI::PinDirection::Output}};
+        def.pins.front().drawDefault = [&] {
+            ++values;
+            ImGui::TextUnformatted("0");
+        };
+        def.pins.back().drawDefault = def.pins.front().drawDefault;
+        def.bodyId = 8;
+        def.body = [&] {
+            ++bodies;
+            ImGui::TextUnformatted("Custom");
+        };
         for(int frame = 0; frame < 3; ++frame) {
             ImGui::NewFrame();
             ImGui::SetNextWindowSize({1200,800});
@@ -94,7 +121,16 @@ void RunNodeEditorTests() {
                     UI::NodeEditorCanvas canvas(first,.5f);
                     first.SetNodePosition(1,{20,20});
                     DrawNode(first);
+                    first.SetNodePosition(2, {180, 45});
+                    first.Align({1, 2}, UI::NodeEditor::Alignment::Top);
+                    def.pins.front().connected = frame > 0;
+                    first.DrawNode(def);
+                    if (frame > 0) {
+                        first.DrawWire({9, 4, 6, "flow", true});
+                    }
+                    ExpectNodes(values == 1 && bodies == frame + 1, "Default editor visibility or body lifetime is wrong.");
                     canvas.Close();
+                    ExpectNodes(first.NodePosition(2)[1] == 20, "Alignment was lost before document sync.");
                     ImGui::EndChild();
                 }
                 ExpectNodes(ImGui::GetStyle().WindowPadding.x == padding.x,"Node zoom leaked into ImGui style.");

@@ -113,7 +113,20 @@ int wmain(int argc, wchar_t** argv) {
             return failStartup(compiled.error().GetMessageText());
         }
         const std::string bytes(reinterpret_cast<const char*>(compiled->data()), compiled->size());
-        const auto written = NexusEngine::WriteFileAtomically(output, bytes);
+        // バイナリ本体は従来のまま。生成ソースと出力の組を隣接ファイルで検証する。
+        const auto saveGraph = [&](std::filesystem::path path, const std::string& data) -> NexusEngine::Result<void> {
+            auto hash = NexusEngine::Sha256Bytes(shader.sourceText + data);
+            if(!hash) {
+                return std::unexpected(hash.error());
+            }
+            auto saved = NexusEngine::WriteFileAtomically(path, data);
+            if(!saved) {
+                return saved;
+            }
+            path += L".sha256";
+            return NexusEngine::WriteFileAtomically(path, *hash);
+        };
+        const auto written = saveGraph(output, bytes);
         if (!written) {
             return failStartup(written.error().GetMessageText());
         }
@@ -126,7 +139,7 @@ int wmain(int argc, wchar_t** argv) {
             auto dynamicOutput = output;
             dynamicOutput += L".dynamic";
             const std::string dynamicBytes(reinterpret_cast<const char*>(dynamic->data()), dynamic->size());
-            const auto saved = NexusEngine::WriteFileAtomically(dynamicOutput, dynamicBytes);
+            const auto saved = saveGraph(dynamicOutput, dynamicBytes);
             if (!saved) {
                 return failStartup(saved.error().GetMessageText());
             }

@@ -13,14 +13,14 @@ ContentItemRegistry::ContentItemRegistry() {
               {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".hdr", ".dds"},
               ContentPreview::Texture});
     Register({"Material", "asset.material", "asset_material", {".mat", ".nxmat", ".nxmatinstance"}});
-    Register({"PbrTextureSet", "asset.pbrTextureSet", "asset_material", {".nxpbrset"}});
-    Register({"MaterialFunction", "asset.materialFunction", "asset_material", {".nxmatfunc"}});
-    Register({"MaterialTemplate", "asset.materialTemplate", "asset_material", {".nxmattemplate"}});
+    Register({"PbrTextureSet", "asset.pbrTextureSet", "asset_pbr_set", {".nxpbrset"}});
+    Register({"MaterialFunction", "asset.materialFunction", "asset_material_function", {".nxmatfunc"}});
+    Register({"MaterialTemplate", "asset.materialTemplate", "asset_material_template", {".nxmattemplate"}});
     Register({"Level", "asset.level", "asset_level", {".level", ".nxlevel"}});
     Register({"Prefab", "asset.prefab", "asset_prefab", {".prefab", ".nxprefab"}, ContentPreview::Prefab});
     Register({"Animation", "asset.animation", "asset_animation", {".nxanim"}});
-    Register({"Animator", "asset.animator", "asset_animation", {".nxcontroller"}});
-    Register({"Timeline", "asset.timeline", "asset_animation", {".nxtimeline"}});
+    Register({"Animator", "asset.animator", "asset_animator", {".nxcontroller"}});
+    Register({"Timeline", "asset.timeline", "asset_timeline", {".nxtimeline"}});
     Register({"Curve", "asset.curve", "asset_curve", {".curve"}});
     Register({"InputAction", "asset.inputAction", "asset_input_action", {".inputaction"}});
     Register({"InputContext", "asset.inputContext", "asset_input_context", {".inputcontext"}});

@@ -38,7 +38,7 @@ namespace NexusEngine {
         }
         // Studio用のモデル資源が揃うまでは共有ターゲットをSceneカメラに使える。
         const bool studioReady = studioExtracted && app.graphicsSystem_ && app.cameraPreviewRenderer_ &&
-            !app.previewInitializationFailed_ && app.previewAssetRevision_ == app.uploadedAssetRevision_ &&
+            !app.previewState_.previewInitializationFailed_ && app.previewState_.previewAssetRevision_ == app.uploadedAssetRevision_ &&
             app.resolvedAssetRequestRevision_ == app.assetRequestRevision_;
         const auto content = app.workspace_ ? app.workspace_->ContentServices() : nullptr;
         const bool materialPreview = content && !content->materialPreviewRequest.empty() && !app.session_.IsPlaying();
@@ -73,8 +73,8 @@ namespace NexusEngine {
                     app.cameraPreviewScene_.grid = MakeEditorPreviewFloor();
                     app.cameraPreviewScene_.camera = *camera;
                     for(auto& item : app.cameraPreviewScene_.primitives) item.selected = false;
-                    if(app.previewAssetRevision_ != app.uploadedAssetRevision_) app.previewInitializationFailed_ = false;
-                    if(app.cameraPreviewRenderer_ && !app.previewInitializationFailed_) {
+                    if(app.previewState_.previewAssetRevision_ != app.uploadedAssetRevision_) app.previewState_.previewInitializationFailed_ = false;
+                    if(app.cameraPreviewRenderer_ && !app.previewState_.previewInitializationFailed_) {
                         // 設定値は主ビューと揃え、GPU資源と履歴はプレビュー側で独立して保持する。
                         if(app.shadows_) static_cast<void>(app.cameraPreviewRenderer_->GetShadows().SetSettings(app.shadows_->GetSettings()));
                         if(app.optics_) static_cast<void>(app.cameraPreviewRenderer_->GetOptics().SetSettings(app.optics_->GetSettings()));
@@ -90,7 +90,7 @@ namespace NexusEngine {
         } else {
             app.session_.Diagnostics().Resolve("preview.camera");
             if(!previewRequested) {
-                app.previewInitializationFailed_ = false;
+                app.previewState_.previewInitializationFailed_ = false;
                 app.session_.Diagnostics().Resolve("preview.renderer");
             }
         }

@@ -41,7 +41,7 @@ struct ProjectLaunchOptions {
     uint32_t frames = 0; //< 0は通常実行。有限frameは明示的な検証用
     std::filesystem::path log; //< 任意の新規絶対パス。既存ログは置換しない
     ProjectBuildOptions build{}; //< Build / Verify / Launchが同じ成果物を選択する
-    std::filesystem::path buildLog; //< 指定時は生成済みプロジェクトのホストをビルドしてから起動する
+    std::filesystem::path buildLog; //< 指定時はBuildTargets.jsonがある場合のみ起動前にビルドする。旧データProjectでは無視する
 };
 /*-----------------------------------------------------------------------------------------
  * ProjectBuild

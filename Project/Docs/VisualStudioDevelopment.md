@@ -3,7 +3,7 @@
 リポジトリ直下の **`NexusEngine.slnx`** をVisual Studioで開きます。
 
 ```text
-C:\MyProject\NexusEngine\NexusEngine.slnx
+NexusEngine.slnx
 ```
 
 Visual StudioのC++ v145ツール・Windows SDKと、.NET 10のWindowsデスクトップ開発環境を使用します。

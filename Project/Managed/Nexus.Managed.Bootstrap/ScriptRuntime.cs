@@ -22,6 +22,16 @@ internal sealed unsafe class ScriptRuntime
      * - 一つの関連付けのlifecycle状態とManaged objectを所有する
      * - Ownerは数値Handle。Native callback bufferやComponentアドレスを保持しない
      *---------------------------------------------------------------------------------------*/
+    // TickはWorldの所有スレッドで逐次実行される。削除可能な反復の間だけ参照を保持する。
+    private string[] names = Array.Empty<string>();
+    private readonly HashSet<ulong> keep = new();
+    private readonly List<Instance> tickSnapshot = new();
+    private List<Instance> SnapshotForTick()
+    {
+        tickSnapshot.Clear();
+        tickSnapshot.AddRange(instances.Values);
+        return tickSnapshot;
+    }
     private sealed class Instance
     {
         internal ulong Id, Attachment;
@@ -134,7 +144,9 @@ internal sealed unsafe class ScriptRuntime
         if (instances.Count == 0) return true;
         var listeners = instances.Values.Where(i => i.Active && !i.Removed && !i.Faulted)
             .ToLookup(i => i.Owner);
-        foreach (var contact in world.GetPhysicsContacts(out _))
+        var contacts = world.GetPhysicsContacts(out var dropped);
+        if (dropped != 0) world.Log($"Physics contact overflow: {dropped} dropped. Enter/Exit callbacks may be missing.");
+        foreach (var contact in contacts)
         {
             Deliver(contact.First, new Collision(contact, true));
             if (contact.Second != contact.First)
@@ -158,7 +170,8 @@ internal sealed unsafe class ScriptRuntime
     internal bool Tick(Span<ScriptBinding> bindings, float deltaTime, bool initializeOnly, bool fixedOnly = false)
     {
         if (stopping) throw new InvalidOperationException("Script runtime is stopping.");
-        var names = new string[bindings.Length]; var keep = new HashSet<ulong>();
+        if (names.Length < bindings.Length) names = new string[bindings.Length];
+        keep.Clear();
         for (var index = 0; index < bindings.Length; ++index)
         {
             ref var binding = ref bindings[index]; names[index] = Text(binding.Type);
@@ -167,7 +180,7 @@ internal sealed unsafe class ScriptRuntime
             if (instances.TryGetValue(binding.Instance, out var old) && old.Owner.Equals(binding.Entity) &&
                 old.Attachment == binding.Attachment && old.Type == names[index]) keep.Add(old.Id);
         }
-        foreach (var old in instances.Values.ToArray()) if (!keep.Contains(old.Id)) Release(old);
+        foreach (var old in SnapshotForTick()) if (!keep.Contains(old.Id)) Release(old);
         // 解除に失敗した世代へ新規Behaviourや通常Updateを追加しない。残りの解放はStopへ委ねる。
         if (cleanupFailed) return false;
         var initialFailure = false;
@@ -209,7 +222,7 @@ internal sealed unsafe class ScriptRuntime
         }
         if(!initializeOnly && !fixedOnly) world.TickTimers();
         // 全behaviourの更新が終わってから保存する。後続behaviourによる値変更も同じsnapshotへ含める。
-        foreach (var item in instances.Values.ToArray())
+        foreach (var item in SnapshotForTick())
         {
             if (cleanupFailed) break;
             if (!item.Removed && !item.Faulted && world.HasPropertyApi && item.Metadata!.Properties.Count != 0 && Current(item, out _))
@@ -223,7 +236,8 @@ internal sealed unsafe class ScriptRuntime
             if (initializeOnly && item.Faulted) initialFailure = true;
         }
         // 後続callbackが、すでに更新したEntityを破棄した場合も同じframe末で参照を解除する。
-        foreach (var item in instances.Values.ToArray()) if (!Current(item, out _)) Release(item);
+        foreach (var item in SnapshotForTick()) if (!Current(item, out _)) Release(item);
+        tickSnapshot.Clear();
         return !initialFailure && !cleanupFailed;
     }
     /// <summary>Worldが生存する間に全behaviourのOnDisable / OnDestroyと参照解除を試行する。</summary>

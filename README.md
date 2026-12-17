@@ -36,9 +36,9 @@ Content BrowserのSource閲覧、Component / Scriptのアタッチ、テキス�
 
 新規C# / Hybrid Projectの実行BackendはMonoです。[Mono RuntimeとScript編集](Project/Docs/MonoRuntimeREADME.md)にSDK、Build、Domain Reload、アタッチ・解除と従来CoreCLR Projectとの互換性を記載しています。
 
-C++／C#からの登録済みComponent操作、Entity Query、Transform一括取得・更新のソース実装は[共通Component API](Project/Docs/GameComponentApiREADME.md)を参照してください。今回の変更は静的確認のみで、Build・実行は未検証です。
+C++／C#からの登録済みComponent操作、Entity Query、Transform一括取得・更新のソース実装は[共通Component API](Project/Docs/GameComponentApiREADME.md)を参照してください。検証範囲は対象 SDK と構成ごとに [リリース記録](Project/Docs/) を参照してください。
 
-独立Native DLLの値Component宣言、共通Editorへのアタッチ・解除・保存、既存SchedulerからのC++ Entity Lifecycleは[Native Entity Component](Project/Docs/NativeEntityComponentsREADME.md)を参照してください。Native/HybridテンプレートにNativeMoverサンプルを追加しています。これらの変更もBuild・実行は未検証です。
+独立Native DLLの値Component宣言、共通Editorへのアタッチ・解除・保存、既存SchedulerからのC++ Entity Lifecycleは[Native Entity Component](Project/Docs/NativeEntityComponentsREADME.md)を参照してください。Native/HybridテンプレートにNativeMoverサンプルを追加しています。テンプレート固有の動作確認は通常の Editor ビルドとは別に必要です。
 改訂仕様の[Phase 3：Native Game System](Project/Docs/NativeGameSystemsREADME.md)では、Game DLLのSystemを既存Schedulerへ登録し、公開関数の契約宣言をSystem登録から分離しています。以下のPhase番号は旧仕様の実装履歴です。
 改訂仕様の[Phase 4：C# Runtime / Game Logic](Project/Docs/CSharpGameLogicREADME.md)では、既存Hosting・Managed Gameplayを再利用し、World検証、ScriptSystem登録解除、Component値取得を補完しています。
 改訂仕様の[Phase 5：Native / Managed API](Project/Docs/NativeManagedApiREADME.md)では、明示公開したNative System関数を署名・登録世代・寿命を検証してC#から呼ぶ経路を追加しています。
@@ -221,7 +221,7 @@ Live++ の導入・操作、Reflection の自動生成と Reinstancing による
 
 ## ライセンス
 
-ライセンスは現在未設定です。
+NexusEngine の自作コードには [MIT License](LICENSE) を適用します。再配布時には著作権表示と許諾文を同梱してください。第三者製ライブラリ、フォント、アイコン、サンプル素材などには各提供元の条件が適用されます。
 
 ## Physics
 

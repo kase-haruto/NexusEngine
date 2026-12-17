@@ -98,6 +98,10 @@ std::vector<AssetEntry> AssetCatalog::List(const std::filesystem::path &path) co
             error.clear();
         }
         result.push_back(std::move(entry));
+        // フォルダー単位のスナップショットで保持する件数を制限する。
+        if (result.size() >= 65536) {
+            break;
+        }
     }
     std::ranges::sort(result, [](const auto &a, const auto &b) {
         return a.directory != b.directory ? a.directory : a.name < b.name;
@@ -112,7 +116,11 @@ std::shared_ptr<const std::vector<AssetEntry>> AssetCatalog::Snapshot(const std:
         cache_.clear();
         ++revision_;
     }
-    const auto key = path.lexically_normal();
+    std::error_code error;
+    const auto key = std::filesystem::weakly_canonical(path, error);
+    if (error) {
+        return std::make_shared<const std::vector<AssetEntry>>();
+    }
     if (const auto found = cache_.find(key); found != cache_.end()) {
         return found->second;
     }

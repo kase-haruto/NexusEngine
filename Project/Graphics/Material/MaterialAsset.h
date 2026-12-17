@@ -72,6 +72,7 @@ struct ResolvedMaterialAsset {
     float worldTileSize = 0;
     float projectionSharpness = 4;
     bool objectAligned = false;
+    std::vector<std::filesystem::path> draftSources; //< 継承元を含むドラフト依存
 };
 // キーはモデル内の追加Slot。描画フレームの寿命までGraphを保持する。
 using ResolvedSubmeshMaterials = std::map<uint32_t, ResolvedMaterialAsset>;

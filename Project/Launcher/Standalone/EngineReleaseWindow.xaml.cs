@@ -12,6 +12,10 @@ internal partial class EngineReleaseWindow : Window
     readonly string repository;
     readonly LauncherAccountSession developer;
     bool busy, closed;
+    readonly CancellationTokenSource lifetime = new();
+    CancellationTokenSource? current;
+
+    void CancelClick(object sender, RoutedEventArgs e) => current?.Cancel();
 
     public EngineReleaseWindow(string repository, LauncherAccountSession developer)
     {
@@ -21,7 +25,7 @@ internal partial class EngineReleaseWindow : Window
         SourcePath.Text = repository;
         VersionHint.Text = "公開一覧とローカル一覧から次のバージョンを確認しています…";
         Loaded += async (_, _) => await SuggestVersion();
-        Closing += (_, e) => e.Cancel = busy;
+        Closing += (_, e) => { e.Cancel = busy; current?.Cancel(); lifetime.Cancel(); };
         Closed += (_, _) => closed = true;
     }
 
@@ -34,7 +38,7 @@ internal partial class EngineReleaseWindow : Window
                 (line, error) =>
                 {
                     if (!error) output.Add(line);
-                }, "-SuggestOnly");
+                }, lifetime.Token, "-SuggestOnly");
             if (closed) return;
             if (result != 0) throw new InvalidOperationException();
             using var suggestion = JsonDocument.Parse(string.Join(Environment.NewLine, output));
@@ -78,6 +82,9 @@ internal partial class EngineReleaseWindow : Window
             return;
 
         busy = true;
+        using var operation = new CancellationTokenSource();
+        current = operation;
+        CancelRelease.IsEnabled = true;
         Actions.IsEnabled = ReleaseVersion.IsEnabled = UpdateDraft.IsEnabled = false;
         ReleaseNotes.IsReadOnly = true;
         OpenLog.IsEnabled = false;
@@ -89,7 +96,7 @@ internal partial class EngineReleaseWindow : Window
         {
             try
             {
-                await developer.RequireDeveloperAsync(CancellationToken.None);
+                await developer.RequireDeveloperAsync(operation.Token);
             }
             catch (Exception ex)
             {
@@ -131,7 +138,7 @@ internal partial class EngineReleaseWindow : Window
                 var arguments = new List<string> { "-Version", version, "-ChangesFile", changesFile };
                 if (mode is not null) arguments.Add(mode);
                 if (UpdateDraft.IsChecked == true) arguments.Add("-UpdateDraftNotes");
-                int result = await EngineReleaseProcess.RunAsync(repository, "Publish-EngineRelease.ps1", log.Append, [.. arguments]);
+                int result = await EngineReleaseProcess.RunAsync(repository, "Publish-EngineRelease.ps1", log.Append, operation.Token, [.. arguments]);
                 log.Append($"PowerShell exit code: {result}");
                 var stage = RefreshLog();
                 RunStatus.Text = result == 0 ? success : $"失敗（終了コード {result}）　{stage}";
@@ -151,6 +158,8 @@ internal partial class EngineReleaseWindow : Window
         finally
         {
             timer.Stop();
+            current = null;
+            CancelRelease.IsEnabled = false;
             busy = false;
             Actions.IsEnabled = ReleaseVersion.IsEnabled = UpdateDraft.IsEnabled = true;
             ReleaseNotes.IsReadOnly = false;

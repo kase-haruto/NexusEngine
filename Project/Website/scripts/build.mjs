@@ -109,7 +109,7 @@ async function build() {
   }
   else {
     const known = Object.entries(published).sort(([, a], [, b]) => (b.version || '').localeCompare(a.version || '', undefined, { numeric: true })).find(([key]) => /^launcher\/[a-f0-9]{64}\/launcherSetup\.exe$/.test(key));
-    if (known) launcher = { key: known[0], bytes: known[1].bytes, sha256: known[1].sha256, version: known[1].version };
+    if (known) launcher = { key: known[0], bytes: known[1].bytes, sha256: known[1].sha256, version: known[1].version, changes: known[1].changes };
   }
   await mkdir(resolve(root, 'dist/data'), { recursive: true });
   await cp(resolve(root, 'public'), resolve(root, 'dist'), { recursive: true });

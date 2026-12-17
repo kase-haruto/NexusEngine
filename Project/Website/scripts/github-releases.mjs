@@ -102,7 +102,7 @@ for (const item of uploads) {
     asset = await call(`https://uploads.github.com/repos/${repo}/releases/${release.id}/assets?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(item.bytes) }, body: createReadStream(item.file), duplex: 'half' });
   }
   if (asset.size !== item.bytes || asset.digest !== `sha256:${item.sha256}` || asset.state !== 'uploaded') throw new Error(`Uploaded asset verification failed: ${name}`);
-  published[item.key] = { url: asset.browser_download_url, bytes: asset.size, sha256: item.sha256, ...(item.version ? { version: item.version } : {}), ...(item.changes ? { changes: item.changes } : {}) };
+  published[item.key] = { url: asset.browser_download_url, bytes: asset.size, sha256: item.sha256, ...(item.version ? { version: item.version } : {}), ...(item.changes || published[item.key]?.changes ? { changes: item.changes || published[item.key].changes } : {}) };
   console.log(`Verified ${name}`);
 }
 if (release.draft) release = await call(api + `/releases/${release.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ draft: false, make_latest: launcherOnly ? 'false' : 'true' }) });

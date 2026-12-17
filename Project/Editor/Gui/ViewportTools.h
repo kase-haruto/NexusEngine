@@ -118,6 +118,7 @@ namespace NexusEngine {
 		const ModelAssetData*	  model_ = nullptr;						 //< Application所有
 		const ModelInstance*	  pose_	 = nullptr;						 //< Application所有
 		const RenderScene*		  frame_ = nullptr;						 //< 次のPrepareまで有効なsnapshot
+		std::vector<std::vector<Bounds>> triangleBlocks_; //< 静的メッシュの64三角形単位の境界
 		std::vector<Bounds>		  bounds_;								 //< meshごとのLocal AABB
 		Vector3					  position_{0, 2, -10};					 //< 保存Sceneに含めない編集Camera位置
 		float					  yaw_ = 0, pitch_ = 0;					 //< 編集Cameraの回転（radian）

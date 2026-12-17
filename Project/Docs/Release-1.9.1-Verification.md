@@ -4,7 +4,7 @@ Installed SDK integrity and template build/launch tests passed.
 
 SHA-256: 1de8ede0b282457746a52a4e5279120a92a8b2f4717698c22d3c9f4af465edce
 Bytes: 201786313
-Log: C:\MyProject\NexusEngine\Generated\ReleaseWork\1.9.1-a563004dc51f4e6a8a6532970f8acf83/release.log
+Log: Generated\ReleaseWork\1.9.1-a563004dc51f4e6a8a6532970f8acf83/release.log
 
 GPU interactive operations and change-specific manual checks are not covered by this pipeline.
 

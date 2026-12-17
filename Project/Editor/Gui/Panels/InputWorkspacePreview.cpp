@@ -351,10 +351,12 @@ void InputConfigurationPanel::DrawValidation(const EditorContext& context) {
             }
             // 同じ組を二重表示しない。Action表示では他Actionとの重複も確認する。
             for (size_t other = 0; other < (onlySelectedAction ? asset.mappings.size() : index); ++other) {
+                if (other > index && SameFilePath(AssetPath(asset.mappings[other].action), edited_)) {
+                    continue;
+                }
                 if (index != other && SameControl(mapping.binding, asset.mappings[other].binding)) {
                     warn(prefix + text.Text("input.workspace.duplicateKey") + " " + KeyName(mapping.binding) +
                         " (#" + std::to_string(other + 1) + ")");
-                    break;
                 }
             }
         }

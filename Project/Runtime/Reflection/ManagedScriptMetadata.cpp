@@ -180,6 +180,18 @@ bool Set(Entity entity, const TypeMetadata& type, const PropertyMetadata& proper
 }
 }
 bool ValidateScriptPropertyState(std::string_view text) noexcept { try { static_cast<void>(State(text)); return true; } catch(...) { return false; } }
+bool ManagedScriptMetadata::CheckEditorValue(const ManagedValueShape& shape, std::string& encoded) {
+    try {
+        ValidateShape(shape.definition);
+        auto data = ProjectJson::Json::parse(encoded);
+        CheckValue(shape.definition, data);
+        encoded = data.dump();
+        return true;
+    } catch(const std::exception&) {
+        return false;
+    }
+}
+
 Result<std::shared_ptr<const ManagedScriptMetadata>> ManagedScriptMetadata::Load(const std::filesystem::path& file) {
     auto json = ProjectJson::Read(file); if(!json) return std::unexpected(json.error());
     try {
@@ -215,6 +227,9 @@ Result<std::shared_ptr<const ManagedScriptMetadata>> ManagedScriptMetadata::Load
                     property.managedShape = std::make_shared<ManagedValueShape>(shape);
                     property.valueKind = property.kind == "Enum" ? PropertyKind::Enum : PropertyKind::String;
                 } else {
+                    if (property.kind == "Enum") {
+                        throw std::runtime_error("Enum metadata requires a shape with choices.");
+                    }
                     property.valueKind = Kind(property.kind);
                 }
                 property.initial = ReadValue(property, field.at("default"));

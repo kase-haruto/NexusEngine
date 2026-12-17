@@ -9,7 +9,7 @@
 編集中のLevelを保存し、起動中のGame Editor/Runtimeを終了する。Visual StudioのDeveloper PowerShellを開き、Repository Rootで実行する。C++ Projectはv145/x64、テストはDebug構成を使う。通常のPowerShellでmsbuildが見つからない場合はDeveloper PowerShellへ切り替える。
 
 ```powershell
-Set-Location C:\MyProject\NexusEngine
+Set-Location <repository-root>
 $ErrorActionPreference = 'Stop'
 $testOutput = Join-Path $PWD ('Generated/ManualGameplay-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $testOutput | Out-Null

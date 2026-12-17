@@ -142,9 +142,11 @@ PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::s
             // property clipを骨格モデルとして取り込まない。未保存TRSはRuntime bindingだけへ渡す。
             const bool nativePreview = studio.preview && previewClip &&
                 EffectiveAnimationClipKind(*previewClip) != AnimationClipKind::Keyframe;
-            const bool saved = app.animationSavedRevision_ != studio.savedRevision;
-            const bool rigSaved = app.rigSavedRevision_ != app.workspace_->AnimationRig().SavedRevision();
-            if(saved || rigSaved || (nativePreview && app.animationStudioRevision_ != studio.revision) || (app.animationPreviewWasActive_ && !nativePreview)) {
+            const bool saved = app.previewState_.animationSavedRevision_ != studio.savedRevision;
+            const bool rigSaved = app.previewState_.rigSavedRevision_ != app.workspace_->AnimationRig().SavedRevision();
+            // 停止時に破棄したClip overrideは、同じドラフトを再開する場合も登録し直す。
+            const bool previewToggled = app.previewState_.animationPreviewWasActive_ != nativePreview;
+            if(saved || rigSaved || previewToggled || (nativePreview && app.previewState_.animationStudioRevision_ != studio.revision)) {
                 app.modelLibrary_->InvalidateAnimations();
                 if(nativePreview) {
                     auto applied = app.modelLibrary_->PreviewAnimation(AnimationStudioDocument::PreviewClipReference(),
@@ -154,10 +156,10 @@ PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::s
                 if(auto* active = app.session_.GetPreviewLevel(); active && !nativePreview) {
                     active->Animations().Invalidate();
                 }
-                app.animationStudioRevision_ = studio.revision;
-                app.animationSavedRevision_ = studio.savedRevision;
-                app.rigSavedRevision_ = app.workspace_->AnimationRig().SavedRevision();
-                app.animationPreviewWasActive_ = nativePreview;
+                app.previewState_.animationStudioRevision_ = studio.revision;
+                app.previewState_.animationSavedRevision_ = studio.savedRevision;
+                app.previewState_.rigSavedRevision_ = app.workspace_->AnimationRig().SavedRevision();
+                app.previewState_.animationPreviewWasActive_ = nativePreview;
                 app.assetBuildCancellation_.request_stop();
                 ++app.assetRequestRevision_;
                 app.resolvedAssetRequestRevision_ = app.failedAssetRequestRevision_ = 0;

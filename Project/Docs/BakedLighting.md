@@ -178,7 +178,7 @@ Scene側はPrimitiveRenderComponent、RenderSceneExtractor、LevelSerializer。E
 鏡／ガラスを含む描画も同じテスト経路で確認する。画像はGenerated/BakedGI*Before.ppm、After.ppmへ出力する。
 実施結果は作業完了報告を参照。フレーム間一致は固定シーンの確認で、全ゲームの無アーティファクト保証とは区別する。
 `--baked-quality` は同じ室内をChart Resolution=16でも検証する。プレビュー解像度と画質設定を混同しない。
-閲覧用の比較画像は[Generated/BakedGIComparison.png](../../Generated/BakedGIComparison.png)。診断PPMをsRGB表示へ変換したもので、実ゲームの高解像度最終画質とは区別する。
+閲覧用の比較画像はGenerated/BakedGIComparison.png（ローカル生成物 `Generated/BakedGIComparison.png`）。診断PPMをsRGB表示へ変換したもので、実ゲームの高解像度最終画質とは区別する。
 
 2026-10-16の検証環境はWindows/x64、RTX 3060 Laptop（DXR 1.1、Mesh Shader Tier 1）。
 本体Debugビルドは警告0・エラー0。Graphics／ECSテストのビルドとECS実行も成功。

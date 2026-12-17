@@ -23,6 +23,8 @@ namespace NexusEngine {
         std::vector<PostProcessGraph> undo_, redo_;
         float zoom_ = 1;
         std::array<float,2> canvasOrigin_{}, canvasSize_{}, contextPosition_{};
+        PostProcessGraph clipboard_;
+        int dragPin_ = 0;
         int contextNode_ = 0;
     };
 }

@@ -55,7 +55,18 @@ Result<DecodedImage> ReadEditorIcon(const std::filesystem::path &path) {
     if (!dimension(16) || !dimension(20) || dimension(16) > 1024 || dimension(20) > 1024) {
         return std::unexpected(Error(ErrorCategory::Resource, 300, "Icon dimensions exceed 1024 pixels."));
     }
-    return WicImageDecoder{}.Decode(bytes);
+    auto image = WicImageDecoder{}.Decode(bytes);
+    if(image && ((image->width == 336 && image->height == 260) ||
+                 (image->width == 76 && image->height == 104))) {
+        // 白マスクの透明領域が黒いと、線形補間で輪郭のRGBとαが二重に減衰する。
+        auto& pixels = image->rgbaPixels;
+        for(size_t i = 0; i + 3 < pixels.size(); i += 4) {
+            if(pixels[i + 3] == 0) {
+                pixels[i] = pixels[i + 1] = pixels[i + 2] = 255;
+            }
+        }
+    }
+    return image;
 }
 } // namespace
 void ImGuiRenderer::LoadIconTheme() {
@@ -107,34 +118,82 @@ void ImGuiRenderer::LoadIconTheme() {
             NEXUS_LOG_WARNING("Editor", started.error().GetMessageText());
         }
 
-        // 初回描画前はパスだけを集める。画像のデコードとTextureの登録はフレーム間に分散する。
+        // デコードだけを最大4並列で実行し、初回描画までにImGuiスレッドで一括登録する。
         std::error_code error;
+        // 追加PNGが上限を超えても先に配布画像を確保する。
+        std::ifstream manifest(iconDirectory_ / "IconSources.json", std::ios::binary | std::ios::ate);
+        if(manifest && manifest.tellg() <= 1024 * 1024) {
+            manifest.seekg(0);
+            const auto entries = nlohmann::json::parse(manifest, nullptr, false);
+            if(entries.is_array()) {
+                for(const auto& entry : entries) {
+                    if(entry.contains("target") && entry["target"].is_string() && initialIcons_.size() < 128) {
+                        const std::filesystem::path file(entry["target"].get<std::string>());
+                        if(file == file.filename() && file.extension() == ".png") {
+                            initialIcons_.insert(iconDirectory_ / file);
+                        }
+                    }
+                }
+            }
+        }
         std::filesystem::directory_iterator files(iconDirectory_, error), end;
         for (; !error && files != end; files.increment(error)) {
             if (files->path().extension() == ".png") {
-                initialIcons_.insert(files->path());
+                if (initialIcons_.size() < 128) {
+                    initialIcons_.insert(files->path());
+                }
             }
+        }
+        std::vector<std::filesystem::path> paths(initialIcons_.begin(), initialIcons_.end());
+        initialIcons_.clear();
+        std::vector<Result<DecodedImage>> decoded(paths.size());
+        std::vector<std::future<void>> workers;
+        for (size_t lane = 0; lane < 4 && lane < paths.size(); ++lane) {
+            workers.push_back(std::async(std::launch::async, [&, lane] {
+                // WICの画像単位の初期化でCOMを毎回終了させない。
+                const auto initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+                struct WorkerCom {
+                    HRESULT status;
+                    ~WorkerCom() {
+                        if(SUCCEEDED(status)) {
+                            CoUninitialize();
+                        }
+                    }
+                } com{initialized};
+                for (size_t i = lane; i < paths.size(); i += 4) {
+                    decoded[i] = ReadEditorIcon(paths[i]);
+                }
+            }));
+        }
+        for (auto& worker : workers) {
+            worker.get();
+        }
+        for (size_t i = 0; i < paths.size(); ++i) {
+            RegisterIcon(paths[i], std::move(decoded[i]));
+        }
+    }
+    void ImGuiRenderer::RegisterIcon(const std::filesystem::path& path, Result<DecodedImage> image) {
+        if (image) {
+            const auto key = path.stem().string();
+            auto texture = std::make_unique<ImTextureData>();
+            texture->Create(ImTextureFormat_RGBA32, static_cast<int>(image->width),
+                            static_cast<int>(image->height));
+            std::memcpy(texture->Pixels, image->rgbaPixels.data(), image->rgbaPixels.size());
+            ImGui::RegisterUserTexture(texture.get());
+            UI::SetEditorIcon(key, texture->GetTexRef());
+            UI::BindEditorIconTint(key);
+            if (auto old = icons_.find(key); old != icons_.end()) {
+                retiredIcons_.push_back(std::move(old->second));
+            }
+            icons_[key] = std::move(texture);
+        } else {
+            NEXUS_LOG_WARNING("Editor", image.error().GetMessageText());
         }
     }
     void ImGuiRenderer::PollEditorIcons() {
         if (iconTask_.valid() && iconTask_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             auto image = iconTask_.get();
-            if (image) {
-                const auto key = loadingIcon_.stem().string();
-                auto texture = std::make_unique<ImTextureData>();
-                texture->Create(ImTextureFormat_RGBA32, static_cast<int>(image->width),
-                                static_cast<int>(image->height));
-                std::memcpy(texture->Pixels, image->rgbaPixels.data(), image->rgbaPixels.size());
-                ImGui::RegisterUserTexture(texture.get());
-                UI::SetEditorIcon(key, texture->GetTexRef());
-                UI::BindEditorIconTint(key);
-                if (auto old = icons_.find(key); old != icons_.end()) {
-                    retiredIcons_.push_back(std::move(old->second));
-                }
-                icons_[key] = std::move(texture);
-            } else {
-                NEXUS_LOG_WARNING("Editor", image.error().GetMessageText());
-            }
+            RegisterIcon(loadingIcon_, std::move(image));
         }
         if (!iconReloadPaused_) {
             const auto changed = iconWatcher_.Poll();
@@ -166,17 +225,11 @@ void ImGuiRenderer::LoadIconTheme() {
         // 保存直後のファイルは更新通知が落ち着いてから読み、初回キューとの重複を防ぐ。
         const bool reloadReady = !changedIcons_.empty() &&
             std::chrono::steady_clock::now() - iconsChangedAt_ >= std::chrono::milliseconds(300);
-        auto &pending = reloadReady ? changedIcons_ : initialIcons_;
-        if (pending.empty()) {
+        if (!reloadReady) {
             return;
         }
-        loadingIcon_ = *pending.begin();
-        pending.erase(pending.begin());
-        if (reloadReady) {
-            initialIcons_.erase(loadingIcon_);
-        } else if (changedIcons_.contains(loadingIcon_)) {
-            return;
-        }
+        loadingIcon_ = *changedIcons_.begin();
+        changedIcons_.erase(changedIcons_.begin());
         std::error_code error;
         if (!std::filesystem::exists(loadingIcon_, error)) {
             const auto key = loadingIcon_.stem().string();

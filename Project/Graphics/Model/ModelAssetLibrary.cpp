@@ -375,8 +375,37 @@ Result<const ModelAssetData *> ModelAssetLibrary::Model(const std::string &refer
 }
 void ModelAssetLibrary::SetMaterialDrafts(std::shared_ptr<const MaterialDrafts> drafts) {
     if (!UsesMaterialDrafts(drafts)) {
+        // 部分材質とその親のいずれも変わらないなら統合メッシュはそのまま使える。
+        const auto lookup = [](const auto& values, const auto& path) -> std::optional<std::string_view> {
+            if(values) {
+                for(const auto& [file, contents] : *values) {
+                    if(SameFilePath(file, path)) {
+                        return contents;
+                    }
+                }
+            }
+            return std::nullopt;
+        };
+        const auto changed = [&](const auto& material) {
+            return std::ranges::any_of(material.draftSources, [&](const auto& path) {
+                return lookup(materialDrafts_, path) != lookup(drafts, path);
+            });
+        };
+        const bool rebuild = std::ranges::any_of(ranges_, [&](const auto& entry) {
+            const auto& parts = entry.second.resolvedSubmeshes;
+            return parts && std::ranges::any_of(*parts, [&](const auto& part) {
+                return changed(part.second);
+            });
+        });
+        if(rebuild) {
+            ReloadMaterialSources();
+        } else {
+            // 同じ部分材質を次のResolveでも再解析しない。継承元を編集した場合のみ失効する。
+            std::erase_if(materials_, [&](const auto& entry) {
+                return changed(entry.second);
+            });
+        }
         materialDrafts_ = std::move(drafts);
-        ReloadMaterialSources();
     }
 }
 bool ModelAssetLibrary::UsesMaterialDrafts(const std::shared_ptr<const MaterialDrafts>& drafts) const {
@@ -571,9 +600,19 @@ Result<ModelAssetLibrary::Range> ModelAssetLibrary::Resolve(const Request &reque
     if (auto result = prepare(request.materialAsset); !result) {
         return std::unexpected(result.error());
     }
-    for (const auto& [part, reference] : request.submeshMaterials) {
-        if (auto result = prepare(reference); !result) {
-            return std::unexpected(result.error());
+    if(!request.submeshMaterials.empty() && IsValidPrimitiveShape(request.shape) && !MeshKey(request.shape, request.mesh).empty()) {
+        const auto model = Model(MeshKey(request.shape, request.mesh));
+        if(!model) {
+            return std::unexpected(model.error());
+        }
+        for(const auto& [part, reference] : request.submeshMaterials) {
+            const auto& meshes = (*model)->meshes;
+            if(part.first >= meshes.size() || part.second >= meshes[part.first].submeshes.size()) {
+                continue;
+            }
+            if(auto result = prepare(reference); !result) {
+                return std::unexpected(result.error());
+            }
         }
     }
     const auto& texture = EffectiveTexture(request);

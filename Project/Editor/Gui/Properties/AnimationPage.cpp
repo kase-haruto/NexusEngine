@@ -134,6 +134,8 @@ void Draw(const EditorContext& context, const char* type) {
     }
     Asset(context, type, "controllerAsset", skeletal ? "Animation Controller" : "State Machine", ".nxcontroller");
     const auto controllerReference = String(context, type, "controllerAsset");
+    // Controller指定中は保持している主クリップや手動ブレンドをDetailsに出さない。
+    const bool showClipSettings = !skeletal || controllerReference.empty();
     if(!skeletal && !controllerReference.empty() && context.DetailsLevel()) {
         const auto definition = context.DetailsLevel()->Animations().Controller(controllerReference);
         if(definition) {
@@ -169,7 +171,7 @@ void Draw(const EditorContext& context, const char* type) {
             }
         }
     }
-    if(!skeletal || controllerReference.empty()) {
+    if(showClipSettings) {
         Asset(context, type, "clipAsset", skeletal ? "Animation Clip" : "クリップ", ".nxanim");
     }
     if(skeletal) {
@@ -178,7 +180,7 @@ void Draw(const EditorContext& context, const char* type) {
             context.commands.Execute("animation.editSelection.SkeletalAnimation");
         }
     }
-    if(auto* level = context.DetailsLevel()) {
+    if(auto* level = context.DetailsLevel(); showClipSettings && level) {
         const auto reference = String(context, type, "clipAsset");
         if(!reference.empty()) {
             const auto clip = level->Animations().Clip(reference);
@@ -213,7 +215,7 @@ void Draw(const EditorContext& context, const char* type) {
     }
     DrawReflectedProperty(context, type, "elapsed");
     DrawReflectedProperty(context, type, "playbackSpeed");
-    if(!skeletal || controllerReference.empty()) {
+    if(showClipSettings) {
         DrawReflectedProperty(context, type, "loop");
     }
     DrawReflectedProperty(context, type, "reverseEvents");
@@ -266,11 +268,22 @@ void Draw(const EditorContext& context, const char* type) {
         }
         ImGui::TextDisabled("共有Curveの編集は同じアセットの利用先へ反映されます。");
     }
-    if(std::string_view(type) == "SkeletalAnimation") {
-        ImGui::SeparatorText("ブレンド / Crossfade");
+    if(skeletal) {
+        ImGui::SeparatorText("Layers");
         Asset(context, type, "layerAsset", "Animation Layers", ".nxlayers");
         if(ImGui::SmallButton("Rig / Layerを編集")) {
             context.commands.Execute("animation.rig.open");
+        }
+        if(showClipSettings) {
+            ImGui::SeparatorText("ブレンド / Crossfade");
+            Asset(context, type, "blendClipAsset", "遷移先クリップ", ".nxanim");
+            DrawReflectedProperty(context, type, "blendSpeed");
+            DrawReflectedProperty(context, type, "blendLoop");
+            DrawReflectedProperty(context, type, "blendWeight");
+            DrawReflectedProperty(context, type, "crossfadeDuration");
+            if(ImGui::Button("Crossfadeをプレビュー")) {
+                context.commands.Execute("animation.previewCrossfade.SkeletalAnimation");
+            }
         }
         ImGui::SeparatorText("Root Motion");
         DrawReflectedProperty(context, type, "rootMotion");
@@ -294,16 +307,6 @@ void Draw(const EditorContext& context, const char* type) {
         DrawReflectedProperty(context, type, "rootMotionAxes");
         DrawReflectedProperty(context, type, "rootMotionRotation");
         DrawReflectedProperty(context, type, "applyRootMotion");
-        ImGui::BeginDisabled(!controllerReference.empty());
-        Asset(context, type, "blendClipAsset", "遷移先クリップ", ".nxanim");
-        DrawReflectedProperty(context, type, "blendSpeed");
-        DrawReflectedProperty(context, type, "blendLoop");
-        DrawReflectedProperty(context, type, "blendWeight");
-        DrawReflectedProperty(context, type, "crossfadeDuration");
-        if(ImGui::Button("Crossfadeをプレビュー")) {
-            context.commands.Execute("animation.previewCrossfade.SkeletalAnimation");
-        }
-        ImGui::EndDisabled();
     }
     if(skeletal && (context.session.IsPlaying() || context.session.HasAnimationPreview())) {
         auto* level = context.session.GetPreviewLevel();

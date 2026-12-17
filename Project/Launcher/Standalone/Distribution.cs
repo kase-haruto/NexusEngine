@@ -40,7 +40,7 @@ public static class Distribution
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         }
     }
-    public static string DataRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NexusEngine", "Launcher");
+    public static string DataRoot => Path.Combine(LocalAppData, "NexusEngine", "Launcher");
     public static Settings LoadSettings() => JsonSerializer.Deserialize<Settings>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "launcher.json")), Json) ?? throw new InvalidDataException("launcher.json が不正です。");
     public static Uri Https(string value)
     {
@@ -199,15 +199,31 @@ public static class Distribution
             phases?.Report(new(InstallPhase.Register, null));
             Directory.Move(content, destination);
             var finalManifest = Path.Combine(destination, "NexusEngine.nxengine");
-            var receipt = InstallationFiles.Capture(destination, "engine", $"{release.Id}|{release.Version}|{release.Configuration}");
-            InstallationFiles.Save(EngineReceipt(finalManifest, engineRegistry), receipt);
+            try
+            {
+                var receipt = InstallationFiles.Capture(destination, "engine", $"{release.Id}|{release.Version}|{release.Configuration}");
+                InstallationFiles.Save(EngineReceipt(finalManifest, engineRegistry), receipt);
+            }
+            catch (Exception error)
+            {
+                try { Directory.Move(destination, content); }
+                catch (Exception rollback)
+                {
+                    throw new IOException($"記録に失敗しました。展開先を退避して再試行してください {destination}", new AggregateException(error, rollback));
+                }
+                throw;
+            }
             // ネイティブツールで全ファイルのinventoryを検証し、ロックとRegistry更新を委譲する。
             try { await Run(tool, engineRegistry is null ? ["engine-register", finalManifest] : ["engine-register", finalManifest, engineRegistry], token); }
             catch (Exception ex) { throw new IOException($"展開済みですが登録できませんでした。エンジン登録から再試行してください: {finalManifest}", ex); }
             phases?.Report(new(InstallPhase.Complete, 100));
             return finalManifest;
         }
-        finally { Directory.Delete(staging, true); }
+        finally
+        {
+            try { Directory.Delete(staging, true); }
+            catch (Exception cleanup) { System.Diagnostics.Trace.TraceWarning(cleanup.ToString()); }
+        }
     }
     public static string EngineReceipt(string manifest, string? engineRegistry = null)
     {
