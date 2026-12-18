@@ -866,6 +866,9 @@ void ViewportTools::DrawSetting(const LocalizationService& text, int item) {
 }
 std::optional<ViewportTools::Bounds> ViewportTools::GetEntityLocalBounds(Entity entity) const {
     if(frame_ && model_ && pose_ && entity.IsAlive()) {
+        const auto* primitive = entity.GetComponent<PrimitiveRenderComponent>();
+        const bool recenter = primitive && primitive->shape == PrimitiveShape::Asset &&
+            primitive->nodeIndex != PrimitiveRenderComponent::kAllNodes && primitive->useModelNodePivot;
         const auto local = entity.GetId();
         const uint64_t packed = (static_cast<uint64_t>(local.generation)<<32)|local.index;
         Vector3 low{1e30f,1e30f,1e30f}, high{-1e30f,-1e30f,-1e30f}; bool found = false;
@@ -883,6 +886,10 @@ std::optional<ViewportTools::Bounds> ViewportTools::GetEntityLocalBounds(Entity 
                     const auto& bound = bounds_[mesh];
                     for(int corner = 0; corner < 8; ++corner) {
                         auto point = Point({corner&1 ? bound.high.x : bound.low.x, corner&2 ? bound.high.y : bound.low.y, corner&4 ? bound.high.z : bound.low.z}, nodeTransform);
+                        if (recenter) {
+                            const auto& offset = primitive->nodePivotOffset;
+                            point = point + Vector3{offset[0], offset[1], offset[2]};
+                        }
                         low={std::min(low.x,point.x),std::min(low.y,point.y),std::min(low.z,point.z)};
                         high={std::max(high.x,point.x),std::max(high.y,point.y),std::max(high.z,point.z)}; found=true;
                     }
@@ -898,6 +905,11 @@ std::optional<Matrix4x4> ViewportTools::GetSelectionPivot() const {
     const auto* transform = entity.GetComponent<TransformComponent>();
     if(!transform) return {};
     auto pivot = transform->worldMatrix;
+    const auto* primitive = entity.GetComponent<PrimitiveRenderComponent>();
+    if (primitive && primitive->shape == PrimitiveShape::Asset &&
+        primitive->nodeIndex != PrimitiveRenderComponent::kAllNodes && primitive->useModelNodePivot) {
+        return pivot;
+    }
     if(auto bounds = GetEntityLocalBounds(entity)) {
         // T(centerLocal) * world。回転/拡縮時も同じ形状中心を保持し、原点周りの公転を防ぐ。
         const auto center = Point((bounds->low+bounds->high)*.5f,transform->worldMatrix);

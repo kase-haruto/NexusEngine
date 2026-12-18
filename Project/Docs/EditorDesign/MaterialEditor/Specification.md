@@ -30,3 +30,17 @@ Unreal Engine の Material Editor / Blueprint の情報設計を参考にする�
 
 ## 参照ファイルの扱い
 index.html はレイアウト比較のモックアップ。A/B/C、左右パネル表示、境界ドラッグ、最大化を試せる。ノード操作、実コンパイル、実3D描画は未実装。既存アイコンは未確認のため仮記号を使用。Before.webp はユーザー提供の現状画面。ノード詳細・コンテキストメニューの最終ビジュアルは未確定であり、この段階の仕様は前回までの壁打ちの方針を整理したもの。
+
+## テクスチャのドロップとノード内プレビュー
+
+- Content Browser の Project Assets または Engine Content から画像1枚を、Texture Sample / Texture Object / World Aligned Texture / World Aligned Normal の **Drop Texture Here** へドロップする。割り当てはノードごとに独立し、同じ Map 名の別ノードには反映しない。Save するまでドラフトのまま。
+- Texture 入力にワイヤーがある場合は、接続元の Texture Object にドロップするかワイヤーを切り離す。**Clear Texture** はノードの個別割り当てだけを解除する。
+- 色・数値・UV・ノイズ・一部の演算と、通常の Texture Sample / Texture Object では、ノード内の **Preview** で表示を開閉する。ノード内表示を開いても全体の Preview は切り替わらない。
+- ノード内の値表示は 0〜1 の UV 範囲を使った 16×16 の簡易表示。シーン依存値・Custom HLSL・Function・テクスチャを経由した演算の結果は全体の Preview で確認する。UVやSamplerを接続したTexture Sampleとワールド投影も、ノード内では最終結果を描画しない。
+
+
+## コンテンツブラウザの球体サムネイル
+
+- グリッド表示とホバーで、Material、Material Instance、Material Template を球体に適用した画像を確認できる。単体で表面を定義しない Material Function は専用アイコンを表示する。
+- マテリアルエディタのプレビューとは独立した静止画。Time は 0 秒で固定。生成中や読み込みエラー時は既存のアイコンを表示する。
+- 表示を要求されたカードのみ一件ずつ生成する。Play 中や別のプレビューの使用中は新規撮影しない。GPU 読み戻しはフェンス完了後に回収し、160×160 の画像をエディタセッション内の 64 スロットに保存する。変更通知で古い画像を無効にする。

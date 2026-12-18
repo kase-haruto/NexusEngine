@@ -2,6 +2,7 @@
 
 // c++
 #include <fstream>
+#include <algorithm>
 #include <cmath>
 #include <locale>
 #include <set>
@@ -31,7 +32,8 @@ namespace NexusEngine {
 		constexpr int32_t kOpenFailed = 40;
 		constexpr int32_t kInvalidFormat = 41;
 		constexpr int32_t kDuplicatePersistentId = 42;
-		constexpr uint32_t kFormatVersion = 19;
+		constexpr uint32_t kBaseFormatVersion = 19;
+        constexpr uint32_t kNodePivotFormatVersion = 20;
 
         // 既存の専用レコードは互換性と永続IDによる参照解決を維持する。
         const std::set<std::type_index>& BuiltinComponents() {
@@ -63,6 +65,9 @@ namespace NexusEngine {
 
 		bool IsValid(const PrimitiveRenderComponent& primitive) {
 			for(float value : primitive.tint) if(!std::isfinite(value)) return false;
+            if (!std::ranges::all_of(primitive.nodePivotOffset, [](float value) { return std::isfinite(value); })) {
+                return false;
+            }
             const auto valid = [](const std::string& path) {
                 return path.size() <= 4096 && path.find('\0') == path.npos && path.find('\n') == path.npos && path.find('\r') == path.npos;
             };
@@ -134,13 +139,17 @@ namespace NexusEngine {
 		std::set<PersistentKey> ids;
 		size_t count = 0;
 		bool valid = true;
+        bool hasNodePivot = false;
 		scene->ForEach<PersistentIdComponent, NameComponent, TransformComponent>(
 			[&](Entity entity, PersistentIdComponent& persistent, NameComponent&, TransformComponent& transform) {
 				++count;
 				valid = valid && persistent.value.IsValid() && ids.insert(MakeKey(persistent.value)).second && IsFinite(transform);
 				if(const auto* camera = entity.GetComponent<CameraComponent>()) valid = valid && IsValid(*camera);
 				if(const auto* light = entity.GetComponent<DirectionalLightComponent>()) valid = valid && light->IsValid();
-				if(const auto* primitive = entity.GetComponent<PrimitiveRenderComponent>()) valid = valid && IsValid(*primitive);
+                if (const auto* primitive = entity.GetComponent<PrimitiveRenderComponent>()) {
+                    valid = valid && IsValid(*primitive);
+                    hasNodePivot = hasNodePivot || primitive->useModelNodePivot;
+                }
 				if(const auto* hierarchy = entity.GetComponent<HierarchyComponent>(); hierarchy && hierarchy->parent.IsValid()) {
 					valid = valid && scene->GetComponent<PersistentIdComponent>(hierarchy->parent) != nullptr;
 				}
@@ -186,7 +195,7 @@ namespace NexusEngine {
         }
         auto& output = *stream;
         output.imbue(std::locale::classic());
-		output << "NEXUS_LEVEL " << kFormatVersion << '\n';
+		output << "NEXUS_LEVEL " << (hasNodePivot ? kNodePivotFormatVersion : kBaseFormatVersion) << '\n';
 		output << "LEVEL " << std::quoted(level.GetName()) << '\n';
 		output << std::setprecision(9);
 		output << "LIGHTING " << level.Lighting().has_value();
@@ -246,7 +255,12 @@ namespace NexusEngine {
                         << ' ' << std::quoted(primitive->materialAsset)
                         << ' ' << std::quoted(primitive->materialSlotName)
                         << ' ' << std::quoted(SerializeMaterialSlots(primitive->materialSlotOverrides))
-                        << ' ' << std::quoted(SerializeSubmeshMaterials(primitive->submeshMaterials)) << '\n';
+                        << ' ' << std::quoted(SerializeSubmeshMaterials(primitive->submeshMaterials));
+                    if (hasNodePivot) {
+                        output << ' ' << primitive->nodePivotOffset[0] << ' ' << primitive->nodePivotOffset[1]
+                               << ' ' << primitive->nodePivotOffset[2] << ' ' << primitive->useModelNodePivot;
+                    }
+                    output << '\n';
 				} else {
 					output << "PRIMITIVE 0\n";
 				}
@@ -285,7 +299,7 @@ namespace NexusEngine {
 		std::string token;
 		uint32_t version = 0;
 		std::string loadedName;
-		if(!(input >> token >> version) || token != "NEXUS_LEVEL" || version < 1 || version > kFormatVersion ||
+		if(!(input >> token >> version) || token != "NEXUS_LEVEL" || version < 1 || version > kNodePivotFormatVersion ||
 		   !(input >> token >> std::quoted(loadedName)) || token != "LEVEL") {
 			return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat, "Level header or version is invalid."));
 		}
@@ -442,6 +456,11 @@ namespace NexusEngine {
                         return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat, "Invalid submesh materials."));
                     }
                     primitive.submeshMaterials = std::move(*bindings);
+                }
+                if (version >= kNodePivotFormatVersion && (!(input >> primitive.nodePivotOffset[0] >> primitive.nodePivotOffset[1]
+                    >> primitive.nodePivotOffset[2] >> primitive.useModelNodePivot) || !std::ranges::all_of(primitive.nodePivotOffset,
+                    [](float value) { return std::isfinite(value); }))) {
+                    return std::unexpected(Error(ErrorCategory::Scene, kInvalidFormat, "Model node pivot offset is invalid."));
                 }
                 if(version < 10 && primitive.shape == PrimitiveShape::Asset && primitive.meshAsset.empty())
                     primitive.meshAsset = kStartupModelAssetReference;

@@ -249,6 +249,23 @@ void ImGuiRenderer::LoadIconTheme() {
             return ReadEditorIcon(path);
         });
     }
+    ImTextureRef ImGuiRenderer::FindMaterialPreview(size_t slot) const {
+        const auto& texture = materialPreviews_.at(slot);
+        return texture ? texture->GetTexRef() : ImTextureRef{};
+    }
+    void ImGuiRenderer::StoreMaterialPreview(size_t slot, const DecodedImage& image) {
+        if (!initialized_ || image.width != 160 || image.height != 160 || image.rgbaPixels.size() != 160*160*4) return;
+        auto& texture = materialPreviews_.at(slot);
+        if (!texture) {
+            texture = std::make_unique<ImTextureData>();
+            texture->Create(ImTextureFormat_RGBA32, 160, 160);
+            ImGui::RegisterUserTexture(texture.get());
+        } else if (texture->Status == ImTextureStatus_OK) {
+            texture->UpdateRect = {0, 0, 160, 160};
+            texture->SetStatus(ImTextureStatus_WantUpdates);
+        }
+        std::memcpy(texture->Pixels, image.rgbaPixels.data(), image.rgbaPixels.size());
+    }
     ImTextureRef ImGuiRenderer::FindPreview(const std::string& key) const {
         auto found = previews_.find(key);
         return found == previews_.end() ? ImTextureRef{} : found->second->GetTexRef();
@@ -570,6 +587,10 @@ void ImGuiRenderer::LoadIconTheme() {
                     }
                 }
                 // NewFrame前に作られた画像もBackendの停止対象へ含める。
+                for (auto &texture : materialPreviews_) {
+                    if (texture && !ImGui::GetPlatformIO().Textures.contains(texture.get()))
+                        ImGui::GetPlatformIO().Textures.push_back(texture.get());
+                }
                 for (auto &[key, texture] : previews_) {
                     static_cast<void>(key);
                     if (!ImGui::GetPlatformIO().Textures.contains(texture.get())) {
@@ -597,6 +618,10 @@ void ImGuiRenderer::LoadIconTheme() {
                     ImGui::UnregisterUserTexture(texture.get());
                 }
                 previews_.clear();
+                for (auto& texture : materialPreviews_) {
+                    if (texture) ImGui::UnregisterUserTexture(texture.get());
+                    texture.reset();
+                }
                 ImGui::DestroyContext();
             }
             // GraphicsSystemはShutdown前にGPU idleを保証するため、ここで安全に全slotを返せる。

@@ -54,6 +54,8 @@ namespace NexusEngine {
         bool RequestViewportCapture() noexcept;
         /** \brief 完了済みのコピーだけを回収する。空画像は転送失敗 */
         std::optional<DecodedImage> CollectViewportCapture();
+        bool RequestCameraPreviewCapture() noexcept;
+        std::optional<DecodedImage> CollectCameraPreviewCapture();
 		/** ライブコーディング前のフレーム境界で、投入済み GPU 処理の完了を待つ。 */
 		[[nodiscard]] Result<void> WaitForIdle();
 		/**

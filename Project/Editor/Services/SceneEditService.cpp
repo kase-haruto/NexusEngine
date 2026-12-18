@@ -1,5 +1,7 @@
 #include "SceneEditService.h"
 #include "Graphics/Model/ModelAssetLibrary.h"
+#include "Graphics/Model/ModelInstance.h"
+#include <cmath>
 #include "Runtime/Level/Prefab.h"
 #include "Platform/FileSystem/AtomicFile.h"
 #include "Platform/FileSystem/AssetIdentity.h"
@@ -569,6 +571,86 @@ bool SceneEditService::CreateModels(std::span<const std::pair<std::string, std::
         return true;
     });
 }
+Result<void> SceneEditService::PlaceModelNodes(std::string name, std::string reference, const ModelAssetData& model,
+    Vector3 position) {
+    const auto invalid = [](const char* message) {
+        return std::unexpected(Error(ErrorCategory::Scene, 1, message));
+    };
+    if (reference.empty() || model.nodes.empty() || model.nodes.size() > 4096 || model.meshes.empty()) {
+        return invalid("Expected a mesh asset with 1 to 4096 model nodes.");
+    }
+    if (!model.skins.empty() || !model.animations.empty()) {
+        return invalid("Animated or skinned models must be placed as a single Model.");
+    }
+    ModelInstance bindPose;
+    if (const auto initialized = bindPose.Initialize(model); !initialized) {
+        return std::unexpected(initialized.error());
+    }
+    const auto& matrices = bindPose.GetNodeWorldTransforms();
+    const auto center = [&](size_t index) {
+        const auto& matrix = matrices[index];
+        return Vector3{matrix.At(3, 0), matrix.At(3, 1), matrix.At(3, 2)};
+    };
+    const auto finite = [](Vector3 value) {
+        return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+    };
+    if (!finite(position)) {
+        return invalid("The requested model placement is not finite.");
+    }
+    for (size_t index = 0; index < model.nodes.size(); ++index) {
+        const auto parent = model.nodes[index].parentIndex;
+        if ((parent != ModelNodeAssetData::kNoParent && parent >= index) || !finite(center(index))) {
+            return invalid("The imported model node hierarchy is invalid.");
+        }
+        if (parent != ModelNodeAssetData::kNoParent && !finite(center(index) - center(parent))) {
+            return invalid("The imported model node offset is not finite.");
+        }
+    }
+    // Keep the source affine transforms in the shared mesh. Transferring only pivot
+    // positions avoids decomposing the shear caused by rotated, non-uniformly scaled nodes.
+    const bool placed = Execute("cb.placeEditableModelNodes", [&](Level& level) {
+        auto group = level.CreateEntity(name);
+        if (!group.IsAlive()) {
+            return false;
+        }
+        group.GetComponent<TransformComponent>()->translation = position;
+        std::vector<Entity> created;
+        created.reserve(model.nodes.size());
+        TransformSystem transforms;
+        for (size_t index = 0; index < model.nodes.size(); ++index) {
+            const auto& node = model.nodes[index];
+            auto entity = level.CreateEntity(node.name.empty() ? "Node " + std::to_string(index + 1) : node.name);
+            if (!entity.IsAlive()) {
+                return false;
+            }
+            const bool isRoot = node.parentIndex == ModelNodeAssetData::kNoParent;
+            if (!transforms.SetParent(*level.GetScene(), entity, isRoot ? group : created[node.parentIndex])) {
+                return false;
+            }
+            const auto pivot = center(index);
+            entity.GetComponent<TransformComponent>()->translation = isRoot ? pivot : pivot - center(node.parentIndex);
+            if (!node.meshIndices.empty()) {
+                auto* render = entity.AddComponent<PrimitiveRenderComponent>();
+                if (!render) {
+                    return false;
+                }
+                render->meshAsset = reference;
+                render->nodeIndex = static_cast<uint32_t>(index);
+                render->nodePivotOffset = {-pivot.x, -pivot.y, -pivot.z};
+                render->useModelNodePivot = true;
+                render->staticLighting = false;
+            }
+            created.push_back(entity);
+        }
+        session_.Selection().Select(group.GetComponent<PersistentIdComponent>()->value);
+        return true;
+    });
+    if (!placed) {
+        return invalid("Unable to place the model node hierarchy in the editing scene.");
+    }
+    return {};
+}
+
 std::span<const SceneEditService::Placeable> SceneEditService::Placeables() {
     static constexpr Placeable entries[]{
         {"Entity", "basic", "scene.entity"},

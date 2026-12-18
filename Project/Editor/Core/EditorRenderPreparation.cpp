@@ -2,6 +2,7 @@
 #include "EditorApplicationParts.h"
 #include "Editor/Services/ContentBrowserServices.h"
 #include "Graphics/Renderer/GraphicsSystem.h"
+#include "Foundation/Logging/Logger.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -9,6 +10,22 @@
 
 namespace NexusEngine {
 namespace {
+DecodedImage MaterialSphereTile(const DecodedImage& image) {
+    constexpr uint32_t size = 160;
+    if (!image.width || !image.height ||
+        image.rgbaPixels.size() != static_cast<size_t>(image.width) * image.height * 4) return {};
+    const auto crop = std::min(image.width, image.height);
+    const auto left = (image.width - crop) / 2, top = (image.height - crop) / 2;
+    DecodedImage tile{size, size, std::vector<uint8_t>(size * size * 4)};
+    for (uint32_t y = 0; y < size; ++y) {
+        for (uint32_t x = 0; x < size; ++x) {
+            const size_t start = (static_cast<size_t>(top + (2*y+1)*crop/(2*size)) * image.width +
+                left + (2*x+1)*crop/(2*size)) * 4;
+            std::memcpy(&tile.rgbaPixels[(y * size + x) * 4], &image.rgbaPixels[start], 4);
+        }
+    }
+    return tile;
+}
 struct PreviewBounds {
     Vector3 center{};
     float diameter = 1.f;
@@ -180,8 +197,54 @@ PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::s
         }
         const auto content = app.workspace_ ? app.workspace_->ContentServices() : nullptr;
         const bool materialPreview = content && !content->materialPreviewRequest.empty() && !app.session_.IsPlaying();
+        const auto thumbnailNow = std::chrono::steady_clock::now();
+        if (app.materialThumbnailJob_ && app.materialThumbnailJob_->capturePending && app.graphicsSystem_) {
+            if (auto capture = app.graphicsSystem_->CollectCameraPreviewCapture()) {
+                auto tile = MaterialSphereTile(*capture);
+                const auto& job = *app.materialThumbnailJob_;
+                if (job.generation == app.materialThumbnailGeneration_) {
+                    if (tile.width) {
+                        app.imguiRenderer_.StoreMaterialPreview(job.slot, tile);
+                        app.materialThumbnailSlots_[job.slot] = {job.key, thumbnailNow};
+                        NEXUS_LOG_DEBUG("ContentThumbnail", "Captured material sphere: " + job.reference);
+                    } else {
+                        app.failedThumbnails_.insert(job.key);
+                    }
+                }
+                app.materialThumbnailJob_.reset();
+                app.nextMaterialThumbnail_ = thumbnailNow + std::chrono::milliseconds(400);
+            }
+        }
+        if (app.materialThumbnailJob_ && !app.materialThumbnailJob_->capturePending &&
+            (app.materialThumbnailJob_->generation != app.materialThumbnailGeneration_ ||
+                thumbnailNow - app.materialThumbnailJob_->started > std::chrono::seconds(12))) {
+            app.materialThumbnailJob_.reset();
+            app.nextMaterialThumbnail_ = thumbnailNow + std::chrono::seconds(1);
+        }
+        const bool thumbnail = app.materialThumbnailJob_ && !app.materialThumbnailJob_->capturePending &&
+            !materialPreview && !studioLevel && !app.session_.IsPlaying() && app.graphicsSystem_ &&
+            !(app.workspace_ && app.session_.GetCameraPreview().IsValid() &&
+                app.workspace_->Viewport().IsCameraPreviewVisible());
         bool studioExtracted = false;
-        if (materialPreview) {
+        if (thumbnail) {
+            auto& scene = app.cameraPreviewScene_;
+            scene = RenderScene{};
+            auto& camera = scene.camera.emplace();
+            camera.viewMatrix = *TryInverse(MakeAffineMatrix(Vector3::One(), Quaternion{}, Vector3{0, 0, -1.7f}));
+            camera.projectionMatrix = MakePerspectiveFovMatrix(.75f, 16.f / 9.f, .05f, 10.f);
+            camera.viewProjectionMatrix = Multiply(camera.viewMatrix, camera.projectionMatrix);
+            scene.environment.intensity = .65f;
+            scene.materialTime = 0.f;
+            scene.directionalLight.direction = {-.4f, .65f, -.8f};
+            scene.directionalLight.intensity = 2.5f;
+            auto& sphere = scene.primitives.emplace_back();
+            sphere.sourceObject = {1};
+            sphere.worldMatrix = MakeAffineMatrix(Vector3::One(), Quaternion{}, Vector3{});
+            sphere.shape = PrimitiveShape::Sphere;
+            sphere.staticLighting = false;
+            sphere.materialAsset = app.materialThumbnailJob_->reference;
+            app.retainedThumbnailRequest_ = ModelAssetLibrary::Request::FromItem(sphere);
+        } else if (materialPreview) {
             // 共通カメラターゲットを使い、シーンに試作用のEntityを作成しない。
             auto& scene = app.cameraPreviewScene_;
             scene = RenderScene{};
@@ -254,7 +317,7 @@ PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::s
             studioExtracted = EditorPreviewExtraction::ExtractStudio(app, studioLevel);
         }
         // Sceneの抽出エラーで独立したPreviewのモデル解決まで止めない。
-        if((extracted || studioExtracted) && app.modelLibrary_ && app.graphicsSystem_) {
+        if((extracted || studioExtracted || thumbnail) && app.modelLibrary_ && app.graphicsSystem_) {
             if (!extracted) {
                 app.renderScene_.primitives.clear();
             }
@@ -264,11 +327,15 @@ PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::s
             for(const auto& item : app.renderScene_.primitives) {
                 requests.push_back(ModelAssetLibrary::Request::FromItem(item));
             }
-            if(studioExtracted) {
+            if(studioExtracted || thumbnail) {
                 for(const auto& item : app.cameraPreviewScene_.primitives) {
                     previewRequests.push_back(ModelAssetLibrary::Request::FromItem(item));
                 }
             }
+            // Keep just the last thumbnail request warm. Removing it between every two captures
+            // would rebuild the shared asset snapshot twice for each card.
+            if (!studioExtracted && !thumbnail && app.retainedThumbnailRequest_ && !app.session_.IsPlaying())
+                previewRequests.push_back(*app.retainedThumbnailRequest_);
             auto preparation = app.PrepareAssets(std::move(requests), std::move(previewRequests));
             if(!preparation) return preparation;
             const auto resolveItems = [&](auto& items, bool studio) {
@@ -305,7 +372,7 @@ PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::s
             }
             };
             resolveItems(app.renderScene_.primitives, false);
-            if(studioExtracted) {
+            if(studioExtracted || thumbnail) {
                 resolveItems(app.cameraPreviewScene_.primitives, true);
             }
         }
@@ -334,9 +401,29 @@ PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::s
                 app.renderScene_.camera = app.workspace_->ViewportEditor().ResolveEditCamera(aspect);
             }
         }
-        auto cameraPrepared = EditorPreviewExtraction::PrepareCamera(app, extracted.has_value(), studioExtracted);
-        if(!cameraPrepared) {
-            return cameraPrepared;
+        if (thumbnail) {
+            auto prepared = app.PrepareCameraPreview(true);
+            if (!prepared) return prepared;
+            const bool ready = app.resolvedAssetRequestRevision_ == app.assetRequestRevision_;
+            const bool failed = app.failedAssetRequestRevision_ == app.assetRequestRevision_ ||
+                app.previewState_.previewInitializationFailed_ ||
+                (ready && app.cameraPreviewScene_.primitives.front().nodeEnd == 0);
+            if (failed) {
+                app.retainedThumbnailRequest_.reset();
+                app.failedThumbnails_.insert(app.materialThumbnailJob_->key);
+                app.materialThumbnailJob_.reset();
+                app.nextMaterialThumbnail_ = thumbnailNow + std::chrono::milliseconds(400);
+            } else if (ready && app.cameraPreviewRenderer_ &&
+                app.previewState_.previewAssetRevision_ == app.uploadedAssetRevision_) {
+                app.cameraPreviewRenderer_->SetSkeletonPreview(false);
+                app.graphicsSystem_->SetCameraPreviewExposure(0.f);
+                app.graphicsSystem_->SetCameraPreviewActive(true);
+                app.materialThumbnailJob_->capturePending = app.graphicsSystem_->RequestCameraPreviewCapture();
+                if (!app.materialThumbnailJob_->capturePending) app.graphicsSystem_->SetCameraPreviewActive(false);
+            }
+        } else {
+            auto prepared = EditorPreviewExtraction::PrepareCamera(app, extracted.has_value(), studioExtracted);
+            if (!prepared) return prepared;
         }
         EditorRendererDiagnostics::CheckPrimaryCameras(app, *preview);
 		return {};

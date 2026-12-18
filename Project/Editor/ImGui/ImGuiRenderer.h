@@ -1,6 +1,7 @@
 #pragma once
 
 #include <vector>
+#include <array>
 #include <map>
 #include <memory>
 #include <filesystem>
@@ -36,6 +37,8 @@ namespace NexusEngine {
         /** \brief Backend管理の動的TextureとしてPreview画像を登録する。GPU idle後のShutdownで解放 */
         ImTextureRef CreatePreview(const std::string& key, const DecodedImage& image);
         ImTextureRef FindPreview(const std::string& key) const;
+        ImTextureRef FindMaterialPreview(size_t slot) const;
+        void StoreMaterialPreview(size_t slot, const DecodedImage& image);
         bool CanCreatePreview() const { return previews_.size() < 256; }
 		/**
 		 * \brief ImGui ContextとWin32/DX12 backendを初期化する
@@ -80,6 +83,7 @@ namespace NexusEngine {
                 std::map<std::string, std::unique_ptr<ImTextureData>> icons_;
                 void DrawTitleBar();
                 void DrawTitleBarCaption();
+        std::array<std::unique_ptr<ImTextureData>, 64> materialPreviews_;
                 void *nativeWindow_ = nullptr;
                 std::filesystem::path fontDirectory_; //< GameのAsset Rootとは独立したUI資源
                 std::filesystem::path iconDirectory_;

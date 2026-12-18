@@ -1,4 +1,5 @@
 #include "EditorApplicationParts.h"
+#include "Editor/Services/ContentBrowserServices.h"
 #include "Foundation/Utility/String/ConvertString.h"
 #include "Graphics/Renderer/GraphicsSystem.h"
 #include "Runtime/Application/ProjectSettings.h"
@@ -168,6 +169,25 @@ namespace NexusEngine {
                     const auto key = "prefab:" + path + ":generation:" + std::to_string(*previewGeneration);
                     return app.RequestAssetPreview(key, {}, false, -1, file);
                 }
+                const auto extension = file.extension();
+                if (!texture && (extension == ".nxmat" || extension == ".nxmatinstance" || extension == ".nxmattemplate")) {
+                    const auto key = "material-sphere:" + path + ":generation:" + std::to_string(*previewGeneration);
+                    auto found = previewPaths->find(key);
+                    if (found == previewPaths->end()) {
+                        std::string reference;
+                        if (const auto service = app.workspace_->ContentServices()) {
+                            if (const auto index = service->RootFor(file)) {
+                                const auto& root = service->roots[*index];
+                                if (root.id == "Content" || root.engine)
+                                    reference = (root.engine ? "engine://" : "") +
+                                        AssetCatalog::Utf8(file.lexically_relative(root.catalog->Root()));
+                            }
+                        }
+                        found = previewPaths->emplace(key, std::move(reference)).first;
+                    }
+                    return app.RequestMaterialThumbnail(key, found->second);
+                }
+                if (!texture && extension == ".mat") return {};
                 auto found = previewPaths->find(path);
                 if (found == previewPaths->end()) {
                     std::string reference;
@@ -193,6 +213,9 @@ namespace NexusEngine {
             [&app, previewPaths, previewGeneration] {
                 previewPaths->clear();
                 ++*previewGeneration;
+                ++app.materialThumbnailGeneration_;
+                for (auto& slot : app.materialThumbnailSlots_) slot = {};
+                app.retainedThumbnailRequest_.reset();
                 app.failedThumbnails_.clear();
                 app.previewLibrary_.reset();
                 if (app.modelLibrary_) {

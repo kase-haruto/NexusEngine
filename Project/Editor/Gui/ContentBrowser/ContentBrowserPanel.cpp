@@ -382,6 +382,11 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
         services_->ClearSelection();
     }
     ImGui::EndChild();
+    // Folder rows have smaller drop rectangles and take priority over the list.
+    // Merged and virtual views do not have a single destination directory.
+    if (virtualView_.empty() && folders_.size() == 1) {
+        FolderDrop(context, folders_.front().path, true);
+    }
     UI::EditorIcon("info");
     ImGui::SameLine();
     ImGui::Text(context.text.Text("cb.status").c_str(), visible_.size(), state_.selection.size());
@@ -424,7 +429,11 @@ void ContentBrowserPanel::Draw(const EditorContext &context) {
         prefabDrop_.reset();
         creationFolder_ = folder;
         pendingCreator_ = ContentAssetCreator{"prefab.create", "asset_prefab", ".nxprefab",
-            [edits = &context.sceneEdits, assets = context.content->Root(), root](const std::filesystem::path& file) {
+            [edits = &context.sceneEdits, session = &context.session, assets = context.content->Root(),
+                generation = context.session.Generation(), root](const std::filesystem::path& file) -> Result<void> {
+                if (session->Generation() != generation) {
+                    return std::unexpected(Error(ErrorCategory::Scene, 50, "The scene changed. Drag the entity again."));
+                }
                 return edits->CreatePrefab(assets, file.parent_path(), root, file.filename());
             }, {}};
     }

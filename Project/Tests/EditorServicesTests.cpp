@@ -71,6 +71,140 @@ struct Fixture {
         properties.Reset(session.GetLevel());
     }
 };
+void EditableModelNodes() {
+    Fixture f;
+    auto* level = f.session.GetLevel();
+    const auto originalCount = level->GetScene()->GetEntityCount();
+    const auto uuid = CreateUuid();
+    assert(uuid);
+    const auto assets = std::filesystem::temp_directory_path() / ("NexusEditableNodes-" + *uuid);
+    std::filesystem::create_directories(assets);
+    const auto file = assets / "Room.glb";
+    const std::array<float, 9> vertices{-.5f, -.5f, 0, .5f, -.5f, 0, 0, .5f, 0};
+    const std::array<uint16_t, 4> indices{0, 1, 2, 0};
+    const auto binarySize = static_cast<uint32_t>(sizeof(vertices) + sizeof(indices));
+    std::string json = R"({
+        "asset":{"version":"2.0"}, "scene":0, "scenes":[{"nodes":[0]}],
+        "nodes":[{"name":"Room","children":[1,2],"translation":[1,0,0],"rotation":[0,0.247404,0,0.968912],"scale":[2,1,3]},
+                 {"name":"Door","mesh":0,"translation":[1,0,2],"rotation":[0,0.124675,0,0.992198]},
+                 {"name":"Wall","mesh":0,"translation":[2,0,2],"rotation":[0,0.124675,0,0.992198]}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],
+        "materials":[{"name":"BlockoutRed","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}}],
+        "buffers":[{"byteLength":42}], "bufferViews":[{"buffer":0,"byteLength":36,"target":34962},
+          {"buffer":0,"byteOffset":36,"byteLength":6,"target":34963}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-0.5,-0.5,0],"max":[0.5,0.5,0]},
+          {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]
+    })";
+    while (json.size() % 4 != 0) {
+        json.push_back(' ');
+    }
+    {
+        std::ofstream glb(file, std::ios::binary);
+        const auto appendWord = [&](uint32_t value) {
+            glb.write(reinterpret_cast<const char*>(&value), sizeof(value));
+        };
+        const auto jsonSize = static_cast<uint32_t>(json.size());
+        appendWord(0x46546c67); // glTF header
+        appendWord(2);
+        appendWord(28 + jsonSize + binarySize);
+        appendWord(jsonSize);
+        appendWord(0x4e4f534a); // JSON chunk
+        glb.write(json.data(), jsonSize);
+        appendWord(binarySize);
+        appendWord(0x004e4942); // BIN chunk
+        glb.write(reinterpret_cast<const char*>(vertices.data()), sizeof(vertices));
+        glb.write(reinterpret_cast<const char*>(indices.data()), sizeof(indices));
+        assert(glb.good());
+    }
+    const AssetCatalog catalog(assets);
+    const auto reference = catalog.StableReference(file);
+    assert(reference);
+    ModelAssetLibrary library(assets, ModelAssetData{});
+    const auto modelAsset = library.Model(*reference);
+    assert(modelAsset && (*modelAsset)->nodes.size() == 3);
+    ModelAssetData source = **modelAsset;
+    auto* model = &source;
+    assert(!model->materials.empty() && model->materials.front().name == "BlockoutRed");
+    model->animations.emplace_back();
+    assert(!f.edits.PlaceModelNodes("Animated", *reference, *model));
+    assert(level->GetScene()->GetEntityCount() == originalCount);
+    model->animations.clear();
+    assert(f.edits.PlaceModelNodes("GLB Room", *reference, *model, {10, 0, 0}));
+    const auto group = f.session.GetSelection();
+    assert(level->GetScene()->GetEntityCount() == originalCount + 4);
+    const auto findNode = [&](uint32_t index) {
+        PersistentId found{};
+        level->GetScene()->ForEach<PrimitiveRenderComponent>([&](Entity entity, const auto& render) {
+            if (render.meshAsset == *reference && render.nodeIndex == index) {
+                found = Id(entity);
+            }
+        });
+        return found;
+    };
+    const auto door = findNode(1), wall = findNode(2);
+    assert(door.IsValid() && wall.IsValid() && door != wall);
+    assert(f.properties.Undo());
+    assert(!level->FindEntity(group).IsAlive() && !level->FindEntity(door).IsAlive());
+    assert(f.properties.Redo());
+    assert(level->FindEntity(group).IsAlive() && level->FindEntity(door).IsAlive());
+    ModelInstance bind;
+    assert(bind.Initialize(*model));
+    RenderScene frame;
+    const auto world = [&](uint32_t index) {
+        assert(level->Update(0));
+        assert(RenderSceneExtractor{}.ExtractInto(*level->GetScene(), 1, frame, false));
+        for (const auto& item : frame.primitives) {
+            if (item.meshAsset == *reference && item.nodeIndex == index) {
+                return Multiply(bind.GetNodeWorldTransforms()[index], item.worldMatrix);
+            }
+        }
+        assert(false);
+        return Matrix4x4{};
+    };
+    const auto equal = [](const Matrix4x4& left, const Matrix4x4& right) {
+        for (size_t row = 0; row < 4; ++row) {
+            for (size_t column = 0; column < 4; ++column) {
+                assert(std::abs(left.At(row, column) - right.At(row, column)) < .0001f);
+            }
+        }
+    };
+    const auto doorBefore = world(1), wallBefore = world(2);
+    equal(doorBefore, Multiply(bind.GetNodeWorldTransforms()[1], MakeTranslationMatrix({10, 0, 0})));
+    equal(wallBefore, Multiply(bind.GetNodeWorldTransforms()[2], MakeTranslationMatrix({10, 0, 0})));
+    f.session.Select(door);
+    ViewportTools tools(f.session, f.properties);
+    assert(tools.GetSelectionPivot());
+    equal(*tools.GetSelectionPivot(), level->FindEntity(door).GetComponent<TransformComponent>()->worldMatrix);
+    tools.SetModel(*model, bind);
+    const auto pickMeshCenter = [&](const Matrix4x4& matrix) {
+        // Point the orthographic ray at the triangle centroid in world space.
+        const Vector3 center{matrix.At(3, 0) - matrix.At(1, 0) / 6,
+            matrix.At(3, 1) - matrix.At(1, 1) / 6, matrix.At(3, 2) - matrix.At(1, 2) / 6};
+        tools.Prepare(frame, 1);
+        frame.camera = RenderCamera{};
+        frame.camera->viewProjectionMatrix = MakeTranslationMatrix({-center.x, -center.y, .5f - center.z});
+        return tools.HitTest(.5f, .5f);
+    };
+    assert(pickMeshCenter(doorBefore) == door);
+    assert(pickMeshCenter(wallBefore) == wall);
+    level->FindEntity(door).GetComponent<TransformComponent>()->translation.x += 3;
+    const auto doorAfter = world(1);
+    equal(doorAfter, Multiply(doorBefore, MakeTranslationMatrix({3, 0, 0})));
+    equal(world(2), wallBefore);
+    assert(pickMeshCenter(doorAfter) == door);
+    assert(pickMeshCenter(wallBefore) == wall);
+    std::stringstream archive;
+    assert(LevelSerializer::Save(archive, *level));
+    assert(archive.str().starts_with("NEXUS_LEVEL 20\n"));
+    Level reloaded;
+    assert(LevelSerializer::Load(archive, reloaded));
+    const auto* persisted = reloaded.FindEntity(door).GetComponent<PrimitiveRenderComponent>();
+    const auto* original = level->FindEntity(door).GetComponent<PrimitiveRenderComponent>();
+    assert(persisted && persisted->useModelNodePivot && persisted->nodeIndex == 1);
+    assert(original && persisted->nodePivotOffset == original->nodePivotOffset);
+    std::filesystem::remove_all(assets);
+    std::cout << "PASS: GLB import, editable node placement and picking, pivot, sibling isolation, Undo/Redo and level round trip.\n";
+}
 void PrefabEditorTransactions() {
     static int registrationsBeforeReloadFailure = -1;
     ReflectionRegistration reflection;
@@ -1757,12 +1891,17 @@ namespace NexusEngine::Tests { void RunAnimationStudioTests(); void RunNodeEdito
 #include "InspectorClipboardTests.inl"
 #include "PropertyWidgetTests.inl"
 #include "ViewportInteractionTests.inl"
+#include "OutlinerAndDebugTests.inl"
 namespace NexusEngine::Tests { void RunContentBrowserExtendedTests(); }
 void RunPrefabWorldCommandTest();
 int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    if (argc == 2 && std::string_view(argv[1]) == "--editable-model-nodes") {
+        EditableModelNodes();
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--node-editor") {
         NexusEngine::Tests::RunNodeEditorTests();
         PostProcessGraphTests();
@@ -1783,7 +1922,12 @@ int main(int argc, char** argv) {
         std::cout << "PASS: Material projection and Content Browser.\n";
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--prefab-drop") {
+        ContentBrowserPrefabDropTest();
+        return 0;
+    }
     if(argc == 2 && std::string_view(argv[1]) == "--prefab") {
+        ContentBrowserPrefabDropTest();
         PrefabEditorTransactions();
         PrefabThumbnailComposition();
         RunPrefabWorldCommandTest();
@@ -1797,6 +1941,12 @@ int main(int argc, char** argv) {
         RunPhysicsSystemTests();
         CollisionSettingsEditingTests();
         std::cout << "PASS: Physics system and collision settings.\n";
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--outliner-debug") {
+        OutlinerAndDebugTests();
+        OutlinerRowScopeTests();
+        std::cout << "PASS: Outliner folder persistence and debug console commands.\n";
         return 0;
     }
     if (argc == 2 && std::string_view(argv[1]) == "--viewport-interactions") {
@@ -1817,6 +1967,7 @@ int main(int argc, char** argv) {
         ContentBrowserServiceTests();
         return 0;
     }
+    EditableModelNodes();
     InspectorClipboardTests();
     try {
         std::cerr << "Running RunCurveDocumentTests\n" << std::flush;
@@ -1848,6 +1999,7 @@ int main(int argc, char** argv) {
     FixedAtmosphereEditing();
     FogComponentEditing();
     EntityConsoleTests();
+    OutlinerAndDebugTests();
     TerminalSuggestionTests();
     PrimitiveShapeTests();
     StartupPathTests();

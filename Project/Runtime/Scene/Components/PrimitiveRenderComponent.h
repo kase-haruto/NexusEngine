@@ -1,6 +1,6 @@
 #pragma once
 #include "Foundation/Reflection/ReflectionMarkers.h"
-NEXUS_REFLECT_COMPONENT(PrimitiveRenderComponent, "PrimitiveRender", "component.primitive", tint, enabled, nodeIndex, staticLighting, meshAsset, baseColorTexture, material, shape, uvScale, uvOffset, worldTileSize, projectionSharpness, materialAsset, materialSlotName)
+NEXUS_REFLECT_COMPONENT(PrimitiveRenderComponent, "PrimitiveRender", "component.primitive", tint, enabled, nodeIndex, staticLighting, meshAsset, baseColorTexture, material, shape, uvScale, uvOffset, worldTileSize, projectionSharpness, materialAsset, materialSlotName, nodePivotOffset, useModelNodePivot)
 NEXUS_COMPONENT_EDITOR(PrimitiveRenderComponent, "Rendering", "componentBrowser.description.renderer", "details.Rendering")
 
 // c++
@@ -24,6 +24,9 @@ namespace NexusEngine {
 		bool enabled = true;                                   //< 描画抽出の対象か
 		uint32_t nodeIndex = kAllNodes; //< 接続されたModelの描画対象Node。既定ではModel全体
 		bool staticLighting = true; //< 静的背景としてベイクに含める。動く物体はfalse
+        // Model-space recentering applied before the editable entity transform.
+        std::array<float, 3> nodePivotOffset {};
+        bool useModelNodePivot = false;
         std::string meshAsset; //< Assetルートからの相対パス。空ならメッシュ未設定で描画しない
         std::string baseColorTexture; //< 空ならモデル付属の材質を使用
         std::array<float, 2> uvScale {1, 1}; //< UVの繰り返し倍率。Transformとは独立

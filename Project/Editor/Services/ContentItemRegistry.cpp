@@ -12,10 +12,10 @@ ContentItemRegistry::ContentItemRegistry() {
               "asset_texture",
               {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".hdr", ".dds"},
               ContentPreview::Texture});
-    Register({"Material", "asset.material", "asset_material", {".mat", ".nxmat", ".nxmatinstance"}});
+    Register({"Material", "asset.material", "asset_material", {".mat", ".nxmat", ".nxmatinstance"}, ContentPreview::Material});
     Register({"PbrTextureSet", "asset.pbrTextureSet", "asset_pbr_set", {".nxpbrset"}});
     Register({"MaterialFunction", "asset.materialFunction", "asset_material_function", {".nxmatfunc"}});
-    Register({"MaterialTemplate", "asset.materialTemplate", "asset_material_template", {".nxmattemplate"}});
+    Register({"MaterialTemplate", "asset.materialTemplate", "asset_material_template", {".nxmattemplate"}, ContentPreview::Material});
     Register({"Level", "asset.level", "asset_level", {".level", ".nxlevel"}});
     Register({"Prefab", "asset.prefab", "asset_prefab", {".prefab", ".nxprefab"}, ContentPreview::Prefab});
     Register({"Animation", "asset.animation", "asset_animation", {".nxanim"}});

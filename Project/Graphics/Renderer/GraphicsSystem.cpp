@@ -61,6 +61,9 @@ namespace NexusEngine {
         bool skyInitialized = false, cameraPreviewSkyInitialized = false;
 		ViewportTarget viewportTarget; //< GPU idle後にdescriptor allocatorより先に破棄する
         RenderCaptureService capture; //< Queue idle後までReadbackを所有する
+        RenderCaptureService cameraPreviewCapture;
+        bool cameraPreviewCaptureRequested = false;
+        bool cameraPreviewCaptureFailed = false;
         bool captureRequested = false; //< 次のViewport resolveで消費する
         bool captureFailed = false; //< Editorへの完了通知を保持する
 		ViewportTarget cameraPreviewTarget;
@@ -250,6 +253,7 @@ namespace NexusEngine {
 		impl_->cameraPreviewDescriptors.Shutdown();
 		impl_->postProcess.Shutdown();
         impl_->capture.ReleaseAfterIdle();
+        impl_->cameraPreviewCapture.ReleaseAfterIdle();
 		impl_->viewportTarget.Shutdown();
 		impl_->bindlessDescriptors.Shutdown();
 		// 表示資源からDeviceへ向かって初期化と逆順に破棄する。
@@ -289,7 +293,20 @@ namespace NexusEngine {
         return impl_->capture.Collect(impl_->commandQueue.GetCompletedFenceValue());
     }
 
-	Result<void> GraphicsSystem::RenderFrame() {
+	bool GraphicsSystem::RequestCameraPreviewCapture() noexcept {
+        if (!impl_ || !impl_->cameraPreviewActive || impl_->cameraPreviewCaptureRequested ||
+            impl_->cameraPreviewCapture.Busy()) return false;
+        impl_->cameraPreviewCaptureRequested = true;
+        return true;
+    }
+
+    std::optional<DecodedImage> GraphicsSystem::CollectCameraPreviewCapture() {
+        if (!impl_) return {};
+        if (std::exchange(impl_->cameraPreviewCaptureFailed, false)) return DecodedImage{};
+        return impl_->cameraPreviewCapture.Collect(impl_->commandQueue.GetCompletedFenceValue());
+    }
+
+    Result<void> GraphicsSystem::RenderFrame() {
         if(impl_) {
             auto effects = SynchronizeScreenEffects(impl_->engineEffects);
             if(!effects) return effects;
@@ -399,6 +416,7 @@ namespace NexusEngine {
 		if(impl_->viewportEnabled) impl_->viewportTarget.BeginWrite(frame.commandList.Get());
 		impl_->postProcess.Resolve(frame.commandList.Get(), impl_->viewportEnabled ? impl_->viewportTarget.Rtv() : rtv, impl_->postProcessSettings);
         bool captureRecorded = false;
+        bool cameraCaptureRecorded = false;
         if(impl_->viewportEnabled) {
             // Resolve後のUNORM出力はtone mappingとsRGB変換済み。ImGuiはこの後に別RTへ描く。
             if(std::exchange(impl_->captureRequested, false)) {
@@ -436,7 +454,12 @@ namespace NexusEngine {
             auto previewSettings = impl_->postProcessSettings;
             if (impl_->cameraPreviewExposure) previewSettings.exposureEV = *impl_->cameraPreviewExposure;
 			impl_->cameraPreviewPost.Resolve(frame.commandList.Get(), impl_->cameraPreviewTarget.Rtv(), previewSettings);
-			impl_->cameraPreviewTarget.EndWrite(frame.commandList.Get());
+			if (std::exchange(impl_->cameraPreviewCaptureRequested, false)) {
+                cameraCaptureRecorded = impl_->cameraPreviewCapture.Record(*impl_->device.GetDevice(),
+                    *frame.commandList.Get(), *impl_->cameraPreviewTarget.Resource(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+                impl_->cameraPreviewCaptureFailed = !cameraCaptureRecorded;
+            }
+            impl_->cameraPreviewTarget.EndWrite(frame.commandList.Get());
 		}
 		// UI/extensions draw in display space after scene post processing.
 		impl_->bindlessDescriptors.Bind(frame.commandList.Get());
@@ -475,6 +498,7 @@ namespace NexusEngine {
         if(captureRecorded) {
             impl_->capture.Submitted(*signalResult);
         }
+        if (cameraCaptureRecorded) impl_->cameraPreviewCapture.Submitted(*signalResult);
 
 		// 描画CommandのFence値を確定した後に、DXGIへ表示を要求する。
 		auto presentResult = impl_->swapChain.Present(impl_->enableVSync);

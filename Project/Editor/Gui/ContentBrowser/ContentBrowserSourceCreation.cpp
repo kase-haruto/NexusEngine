@@ -173,6 +173,11 @@ void ContentBrowserPanel::DrawSourceCreation(const EditorContext &context) {
             ImGui::OpenPopup(title.c_str());
         }
         if (ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            if (pendingCreator_->labelKey == "prefab.create") {
+                const auto relative = creationFolder_.lexically_relative(assets_.Root());
+                const auto display = relative == "." ? assets_.Root().filename() : assets_.Root().filename() / relative;
+                ImGui::TextWrapped("%s: %s", context.text.Text("prefab.destination").c_str(), AssetCatalog::Utf8(display).c_str());
+            }
             if (ImGui::IsWindowAppearing()) {
                 ImGui::SetKeyboardFocusHere();
             }

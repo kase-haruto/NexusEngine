@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IEditorPanel.h"
+#include "Editor/Services/OutlinerFolders.h"
 #include "Editor/Gui/ComponentBrowser/AddComponentWindow.h"
 #include <string>
 #include <vector>
@@ -48,7 +49,13 @@ namespace NexusEngine {
 			std::vector<Component> components;
             bool prefab = false; //< Prefab instance所属を示す
 		};
-		struct Visible { size_t row, depth; };
+		struct Visible { size_t row, depth; bool folder = false; };
+        OutlinerFolders folders_;
+        std::set<std::string> closedFolders_;
+        std::filesystem::path folderFile_, folderDialogFile_;
+        std::string folderRename_;
+        std::array<char, OutlinerFolders::MaxName + 1> folderName_{};
+        bool folderReadable_ = true;
 		void Rebuild(Level& level, const TypeRegistry& types);
 		void RebuildVisible();
 		std::vector<Row> rows_; //< 変更時だけ再構築する階層snapshot

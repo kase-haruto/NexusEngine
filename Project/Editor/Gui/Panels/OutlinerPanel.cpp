@@ -66,21 +66,81 @@ namespace NexusEngine {
 			return;
 		}
 		std::vector<Visible> stack;
-		for(auto it = roots_.rbegin(); it != roots_.rend(); ++it) stack.push_back({*it, 0});
 		std::vector<bool> visited(rows_.size());
-		while(!stack.empty()) {
-			auto item = stack.back();
-			stack.pop_back();
-			if(visited[item.row]) continue;
-			visited[item.row] = true;
-			visible_.push_back(item);
-			if(rows_[item.row].open)
-				for(auto it = rows_[item.row].children.rbegin(); it != rows_[item.row].children.rend(); ++it) stack.push_back({*it, item.depth + 1});
-		}
-	}
+        const auto append = [&](size_t root, size_t depth) {
+            stack.push_back({root, depth});
+            while (!stack.empty()) {
+                auto item = stack.back();
+                stack.pop_back();
+                if (visited[item.row]) continue;
+                visited[item.row] = true;
+                visible_.push_back(item);
+                if (rows_[item.row].open)
+                    for (auto it = rows_[item.row].children.rbegin(); it != rows_[item.row].children.rend(); ++it)
+                        stack.push_back({*it, item.depth + 1});
+            }
+        };
+        std::map<std::string_view, std::vector<size_t>> groups;
+        std::vector<size_t> ungrouped;
+        for (auto root : roots_) {
+            const auto member = folders_.membership.find(rows_[root].key);
+            if (member == folders_.membership.end()) ungrouped.push_back(root);
+            else groups[member->second].push_back(root);
+        }
+        // Keep folders within reach even in scenes with hundreds of ungrouped objects.
+        for (size_t i = 0; i < folders_.names.size(); ++i) {
+            const auto& name = folders_.names[i];
+            visible_.push_back({i, 0, true});
+            if (!closedFolders_.contains(name))
+                if (const auto it = groups.find(name); it != groups.end())
+                    for (auto root : it->second) append(root, 1);
+        }
+        for (auto root : ungrouped) append(root, 0);
+    }
 	void OutlinerPanel::Draw(const EditorContext& context) {
 		auto* level = context.DetailsLevel();
 		if(!level || !level->GetScene()) return;
+        std::filesystem::path folderFile;
+        if (const auto* doc = context.session.GetLevelDocument(); doc && !context.session.IsEditingPrefab())
+            if (auto path = doc->GetFilePath(); path && !path->empty()) {
+                folderFile = std::move(*path);
+                folderFile += ".outliner.json";
+            }
+        if (folderFile != folderFile_) {
+            folderFile_ = std::move(folderFile);
+            folders_ = {};
+            closedFolders_.clear();
+            folderRename_.clear();
+            folderReadable_ = folderFile_.empty() || OutlinerFolders::Read(folderFile_, folders_);
+            visibleDirty_ = true;
+        }
+        const bool editFolders = !folderFile_.empty() && folderReadable_ && !context.session.IsPlaying();
+        bool openFolderDialog = false;
+        std::optional<std::pair<std::string, std::string>> moveToFolder;
+        std::optional<std::string> deleteFolder;
+        const auto startFolderDialog = [&](const std::string& name) {
+            folderRename_ = name;
+            folderDialogFile_ = folderFile_;
+            folderName_.fill(0);
+            std::copy(name.begin(), name.end(), folderName_.begin());
+            openFolderDialog = true;
+        };
+        const auto applyFolders = [&](OutlinerFolders next) {
+            if (next == folders_) return true;
+            if (!next.Save(folderFile_, folders_)) {
+                NEXUS_LOG_WARNING("Outliner", context.text.Text("outliner.folderSaveFailed"));
+                return false;
+            }
+            folders_ = std::move(next);
+            visibleDirty_ = true;
+            return true;
+        };
+        ImGui::BeginDisabled(!editFolders || folders_.names.size() >= OutlinerFolders::MaxFolders);
+        if (ImGui::SmallButton(context.text.Label("outliner.newFolder", "AddOutlinerFolder").c_str()))
+            startFolderDialog({});
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !editFolders)
+            ImGui::SetTooltip("%s", context.text.Text(folderReadable_ ? "outliner.folderSaveLevel" : "outliner.folderSaveFailed").c_str());
 		if(UI::SearchBar("OutlinerSearch", searchText_, context.text.Text("search").c_str())) visibleDirty_ = true;
 		const auto count = level->GetScene()->GetEntityCount();
 		if(scene_ != level->GetScene() || revision_ != context.properties.Revision() || generation_ != context.session.Generation() || count_ != count || typeGeneration_ != context.types.Generation()) {
@@ -110,11 +170,12 @@ namespace NexusEngine {
             }
         };
         const auto viewMenu = [&] {
-            if (UI::IconMenuItem("view_list", context.text.Text("outliner.selectVisible").c_str(), false, !visible_.empty())) {
+            if (UI::IconMenuItem("view_list", context.text.Text("outliner.selectVisible").c_str(), false,
+                                 std::ranges::any_of(visible_, [](const auto& row) { return !row.folder; }))) {
                 context.properties.Commit();
                 std::vector<PersistentId> ids;
                 for (const auto& item : visible_) {
-                    ids.push_back(rows_[item.row].id);
+                    if (!item.folder) ids.push_back(rows_[item.row].id);
                 }
                 context.selection.Replace(ids);
             }
@@ -130,6 +191,8 @@ namespace NexusEngine {
                     for (auto& item : rows_) {
                         item.open = expand;
                     }
+                    closedFolders_.clear();
+                    if (!expand) closedFolders_.insert(folders_.names.begin(), folders_.names.end());
                     visibleDirty_ = true;
                 }
             }
@@ -180,6 +243,19 @@ namespace NexusEngine {
                         context.selection.Select(row.id);
                     }
                     const bool editing = context.commands.CanExecute("edit.delete");
+                    if (editFolders && std::ranges::find(roots_, static_cast<size_t>(&row - rows_.data())) != roots_.end() &&
+                        ImGui::BeginMenu(context.text.Text("outliner.moveToFolder").c_str())) {
+                        const auto current = folders_.membership.find(row.key);
+                        if (ImGui::MenuItem(context.text.Text("outliner.noFolder").c_str(), nullptr, current == folders_.membership.end()))
+                            moveToFolder = std::make_pair(row.key, std::string{});
+                        for (const auto& name : folders_.names) {
+                            ImGui::PushID(name.c_str());
+                            if (ImGui::MenuItem(name.c_str(), nullptr, current != folders_.membership.end() && current->second == name))
+                                moveToFolder = std::make_pair(row.key, name);
+                            ImGui::PopID();
+                        }
+                        ImGui::EndMenu();
+                    }
                     if(UI::IconMenuItem("asset_prefab", context.text.Text("prefab.create").c_str(), false,
                         editing && context.content && context.selection.All().size() == 1)) {
                         createPrefab = row.id;
@@ -305,6 +381,52 @@ namespace NexusEngine {
                         for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; ++index) {
                             ImGui::TableNextRow();
                             ImGui::TableSetColumnIndex(0);
+                            if (visible_[index].folder) {
+                                const auto& name = folders_.names[visible_[index].row];
+                                ImGui::PushID("OutlinerFolder");
+                                ImGui::PushID(static_cast<int>(visible_[index].row));
+                                const bool open = !closedFolders_.contains(name);
+                                ImGui::SetNextItemOpen(open, ImGuiCond_Always);
+                                const bool expanded = ImGui::TreeNodeEx("Folder", ImGuiTreeNodeFlags_SpanAvailWidth |
+                                    ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_FramePadding, " ");
+                                const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+                                const auto side = ImGui::GetFontSize();
+                                ImVec2 label{min.x + ImGui::GetTreeNodeToLabelSpacing(), min.y + (max.y - min.y - side) * .5f};
+                                auto* draw = ImGui::GetWindowDrawList();
+                                draw->PushClipRect(min, max, true);
+                                UI::DrawEditorIcon(expanded ? "folder_open" : "folder", label, side);
+                                label.x += side + ImGui::GetStyle().ItemInnerSpacing.x;
+                                draw->AddText(label, ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
+                                draw->PopClipRect();
+                                if (open != expanded) {
+                                    if (expanded) closedFolders_.erase(name);
+                                    else closedFolders_.insert(name);
+                                    visibleDirty_ = true;
+                                }
+                                const auto* dragging = ImGui::GetDragDropPayload();
+                                if (editFolders && dragging && dragging->IsDataType("NEXUS_ENTITY") &&
+                                    dragging->DataSize == static_cast<int>(sizeof(PersistentId))) {
+                                    PersistentId id;
+                                    std::memcpy(&id, dragging->Data, sizeof(id));
+                                    const auto root = std::ranges::find_if(roots_, [&](size_t i) { return rows_[i].id == id; });
+                                    if (root != roots_.end() && ImGui::BeginDragDropTarget()) {
+                                        if (ImGui::AcceptDragDropPayload("NEXUS_ENTITY"))
+                                            moveToFolder = std::make_pair(rows_[*root].key, name);
+                                        ImGui::EndDragDropTarget();
+                                    }
+                                }
+                                if (editFolders && ImGui::BeginPopupContextItem("FolderActions")) {
+                                    if (ImGui::MenuItem(context.text.Text("outliner.rename").c_str())) startFolderDialog(name);
+                                    if (ImGui::MenuItem(context.text.Text("outliner.deleteFolderOnly").c_str())) deleteFolder = name;
+                                    ImGui::EndPopup();
+                                }
+                                ImGui::TableSetColumnIndex(1);
+                                ImGui::AlignTextToFramePadding();
+                                ImGui::TextUnformatted(context.text.Text("outliner.folder").c_str());
+                                ImGui::PopID();
+                                ImGui::PopID();
+                                continue;
+                            }
                             auto &row = rows_[visible_[index].row];
                             const float indent =
                                 static_cast<float>(visible_[index].depth) * ImGui::GetStyle().IndentSpacing;
@@ -368,7 +490,7 @@ namespace NexusEngine {
                                 if (ImGui::GetIO().KeyShift && anchor_.IsValid()) {
                                     auto anchor =
                                         std::find_if(visible_.begin(), visible_.end(), [&](const auto &visible) {
-                                            return rows_[visible.row].id == anchor_;
+                                            return !visible.folder && rows_[visible.row].id == anchor_;
                                         });
                                     if (anchor != visible_.end()) {
                                         const auto first = std::min(static_cast<size_t>(index),
@@ -380,7 +502,7 @@ namespace NexusEngine {
                                             ids.assign(context.selection.All().begin(), context.selection.All().end());
                                         }
                                         for (size_t i = first; i <= last; ++i) {
-                                            ids.push_back(rows_[visible_[i].row].id);
+                                            if (!visible_[i].folder) ids.push_back(rows_[visible_[i].row].id);
                                         }
                                         context.selection.Replace(ids);
                                     } else {
@@ -392,6 +514,8 @@ namespace NexusEngine {
                                 }
                             }
                             if (!context.session.IsPlaying() && ImGui::BeginDragDropSource()) {
+                                // Both hierarchy and folders consume the same stable ID. Folder targets
+                                // reject non-root sources before applying any change.
                                 ImGui::SetDragDropPayload("NEXUS_ENTITY", &row.id, sizeof(row.id));
                                 ImGui::TextUnformatted(row.name.c_str());
                                 ImGui::EndDragDropSource();
@@ -469,6 +593,48 @@ namespace NexusEngine {
 			ImGui::EndPopup();
 		}
 
+        if (editFolders && (deleteFolder || moveToFolder)) {
+            auto next = folders_;
+            if (deleteFolder) next.Remove(*deleteFolder);
+            if (moveToFolder) {
+                const auto& [key, name] = *moveToFolder;
+                if (name.empty()) next.membership.erase(key);
+                else if (std::ranges::find(next.names, name) != next.names.end()) next.membership[key] = name;
+            }
+            if (applyFolders(std::move(next)) && deleteFolder) closedFolders_.erase(*deleteFolder);
+        }
+        const auto folderTitle = context.text.Label("outliner.folderName", "OutlinerFolderEditor");
+        if (openFolderDialog) ImGui::OpenPopup(folderTitle.c_str());
+        if (ImGui::BeginPopupModal(folderTitle.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            if (!editFolders || folderDialogFile_ != folderFile_) {
+                ImGui::CloseCurrentPopup();
+            } else {
+                if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+                const auto enter = ImGui::InputText("##FolderName", folderName_.data(), folderName_.size(),
+                    ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+                const std::string name = folderName_.data();
+                const bool creating = folderRename_.empty();
+                const bool sourceValid = creating || std::ranges::find(folders_.names, folderRename_) != folders_.names.end();
+                const bool valid = sourceValid && (folders_.NameAvailable(name) || (!creating && name == folderRename_)) &&
+                    (!creating || folders_.names.size() < OutlinerFolders::MaxFolders);
+                ImGui::BeginDisabled(!valid);
+                const bool apply = ImGui::Button(context.text.Label("apply", "FolderApply").c_str());
+                ImGui::EndDisabled();
+                if (valid && (apply || enter)) {
+                    auto next = folders_;
+                    if (creating) next.names.push_back(name);
+                    else next.Rename(folderRename_, name);
+                    if (applyFolders(std::move(next))) {
+                        if (closedFolders_.erase(folderRename_)) closedFolders_.insert(name);
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(context.text.Label("cancel", "FolderCancel").c_str()) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+                    ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
         if (openRename) {
             ImGui::OpenPopup(context.text.Label("outliner.rename", "RenameEntity").c_str());
         }

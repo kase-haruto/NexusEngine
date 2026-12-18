@@ -199,6 +199,11 @@ namespace NexusEngine {
 					result.primitives.push_back({ MakeRenderObjectId(entity.GetId()), transform.worldMatrix, primitive.tint, primitive.nodeIndex });
 					auto& item = result.primitives.back();
 					item.staticLighting = primitive.staticLighting;
+                    if (primitive.shape == PrimitiveShape::Asset && primitive.nodeIndex != PrimitiveRenderComponent::kAllNodes &&
+                        primitive.useModelNodePivot) {
+                        const auto& offset = primitive.nodePivotOffset;
+                        item.worldMatrix = Multiply(MakeTranslationMatrix({offset[0], offset[1], offset[2]}), item.worldMatrix);
+                    }
                     if(const auto* player = entity.GetComponent<AnimationPlayerComponent>(); player && player->IsValid() && (!player->runtimeDriven || !player->samples.empty())) {
                         item.animation = PrimitiveRenderItem::AnimationSample{player->animationIndex, player->time, player->loop,
                             player->blendAnimationIndex, player->blendTime, player->blendLoop, player->blendWeight,

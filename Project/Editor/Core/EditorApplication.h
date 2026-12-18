@@ -140,6 +140,23 @@ namespace NexusEngine {
 		size_t assetRequestRevision_ = 0, buildingAssetRevision_ = 0, resolvedAssetRequestRevision_ = 0, failedAssetRequestRevision_ = 0;
         std::chrono::steady_clock::time_point nextMaterialSourcePoll_;
         bool reloadMaterialSources_ = false;
+        struct MaterialThumbnailJob {
+            std::string key, reference;
+            std::chrono::steady_clock::time_point started;
+            size_t slot;
+            size_t generation;
+            bool capturePending = false;
+        };
+        struct MaterialThumbnailSlot {
+            std::string key;
+            std::chrono::steady_clock::time_point lastUse;
+        };
+        std::array<MaterialThumbnailSlot, 64> materialThumbnailSlots_;
+        size_t materialThumbnailGeneration_ = 0;
+        std::optional<ModelAssetLibrary::Request> retainedThumbnailRequest_;
+        ImTextureRef RequestMaterialThumbnail(const std::string& key, const std::string& reference);
+        std::optional<MaterialThumbnailJob> materialThumbnailJob_;
+        std::chrono::steady_clock::time_point nextMaterialThumbnail_;
 		std::future<Result<DecodedImage>> thumbnailBuild_; //< サムネイルの生成もUIスレッドを使わない
 		std::string thumbnailBuildKey_;
 		std::set<std::string> failedThumbnails_;

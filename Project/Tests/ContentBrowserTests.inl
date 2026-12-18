@@ -224,3 +224,80 @@ void ContentBrowserViewIntegration() {
     std::cout << "PASS: Content Browser actual view buttons, grid/details rendering, preferences persistence and 100 "
                  "idle frames without directory scans.\n";
 }
+
+void ContentBrowserPrefabDropTest() {
+    const auto id = CreateUuid();
+    assert(id);
+    const auto assets = std::filesystem::absolute("Generated/ContentBrowserPrefabDrop") / *id / "Assets";
+    std::filesystem::create_directories(assets);
+    Fixture fixture;
+    const auto entity = Id(fixture.session.GetLevel()->CreateEntity("Test Prop"));
+    const auto child = Id(fixture.session.GetLevel()->CreateEntity("Child Prop"));
+    assert(fixture.edits.Reparent(child, entity));
+    AssetCatalog catalog(assets);
+    ContentBrowserPanel browser(catalog, {});
+    LocalizationService text;
+    assert(text.Load("Project/Resources/Editor/Localization"));
+    PropertyDrawerRegistry drawers;
+    EditorCommandRegistry commands;
+    const EditorContext context{fixture.session, fixture.session.Selection(), fixture.properties, fixture.types,
+        drawers, text, commands, fixture.edits, nullptr, nullptr, nullptr, &catalog};
+
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.DisplaySize = {1000, 700};
+    io.DeltaTime = 1.f / 60;
+    io.IniFilename = nullptr;
+    unsigned char* pixels;
+    int width, height;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    io.Fonts->SetTexID(1);
+    const auto frame = [&](bool drag = false) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({20, 20});
+        ImGui::SetNextWindowSize({840, 570});
+        ImGui::Begin("Prefab drop test");
+        if (drag && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern | ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
+            ImGui::SetDragDropPayload("NEXUS_ENTITY", &entity, sizeof(entity));
+            ImGui::EndDragDropSource();
+        }
+        browser.Draw(context);
+        ImGui::End();
+        ImGui::Render();
+    };
+    frame();
+    frame();
+    const auto* host = ImGui::FindWindowByName("Prefab drop test");
+    assert(host);
+    const auto view = std::ranges::find_if(host->DC.ChildWindows, [](const auto* window) {
+        return std::string_view(window->Name).find("/asset-list_") != std::string_view::npos;
+    });
+    assert(view != host->DC.ChildWindows.end());
+    const auto listId = (*view)->ChildId;
+    const auto [x, y] = (*view)->InnerClipRect.GetCenter();
+    io.AddMousePosEvent(x, y);
+    frame();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    frame(true);
+    frame(true);
+    const auto* imgui = ImGui::GetCurrentContext();
+    assert(imgui->DragDropAcceptIdCurr == listId);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    frame();
+    const auto file = assets / "DroppedProp.nxprefab";
+    assert(!std::filesystem::exists(file));
+    frame();
+    auto* dialog = ImGui::FindWindowByName("###CreateNamedAsset");
+    assert(dialog && dialog->Active);
+    io.AddInputCharactersUTF8("DroppedProp");
+    frame();
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    frame();
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    frame();
+    assert(std::filesystem::is_regular_file(file));
+    assert(fixture.session.GetLevel()->FindEntity(entity).HasComponent<PrefabInstanceComponent>());
+    assert(fixture.session.GetLevel()->FindEntity(child).HasComponent<PrefabInstanceComponent>());
+    ImGui::DestroyContext();
+    std::cout << "PASS: drag into blank Content Browser, confirm name, and retain prefab hierarchy.\n";
+}

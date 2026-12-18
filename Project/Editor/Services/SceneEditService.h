@@ -6,6 +6,7 @@
 #include "Graphics/Model/PrimitiveShape.h"
 
 namespace NexusEngine {
+struct ModelAssetData;
 /*-----------------------------------------------------------------------------------------
  * SceneEditService
  * - 作成・削除・親子変更を原子的なWorld交換として共通履歴に登録する
@@ -29,6 +30,9 @@ public:
     /** \brief ProjectのPrefabを配置し、構造変更を一件のUndoへ記録する。 */
     bool PlacePrefabs(std::span<const std::string> references, PersistentId parent = {}, bool viewport = false, std::optional<Vector3> position = {});
     bool CreateModels(std::span<const std::pair<std::string, std::string>> models, std::optional<Vector3> position = {});
+    /** Place a static model as editable scene entities in a single Undo action. */
+    Result<void> PlaceModelNodes(std::string name, std::string reference, const ModelAssetData& model,
+        Vector3 position = {});
     struct Placeable {
         std::string_view id;
         std::string_view category;

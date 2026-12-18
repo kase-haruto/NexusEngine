@@ -153,7 +153,7 @@ namespace NexusEngine {
             if (reloadMaterialSources_) {
                 library->ReloadMaterialSources();
             }
-			const bool withPreview = workspace_ && (workspace_->AnimationStudio().previewImageVisible ||
+			const bool withPreview = workspace_ && (materialThumbnailJob_ || workspace_->AnimationStudio().previewImageVisible ||
                 (content && !content->materialPreviewRequest.empty()) ||
                 (session_.GetCameraPreview().IsValid() && workspace_->Viewport().IsCameraPreviewVisible()));
 			const bool reusePreview = cameraPreviewRenderer_ != nullptr;
@@ -317,6 +317,33 @@ namespace NexusEngine {
             }
             return CreateModelThumbnail(parts);
         }
+    }
+
+    ImTextureRef EditorApplication::RequestMaterialThumbnail(const std::string& key, const std::string& reference) {
+        const auto now = std::chrono::steady_clock::now();
+        for (size_t i = 0; i < materialThumbnailSlots_.size(); ++i) {
+            auto& slot = materialThumbnailSlots_[i];
+            if (slot.key == key) {
+                slot.lastUse = now;
+                return imguiRenderer_.FindMaterialPreview(i);
+            }
+        }
+        if (reference.empty() || materialThumbnailJob_ || assetBuild_.valid() || failedThumbnails_.contains(key) ||
+            now < nextMaterialThumbnail_ || session_.IsPlaying()) return {};
+        if (workspace_) {
+            const auto content = workspace_->ContentServices();
+            if ((content && !content->materialPreviewRequest.empty()) ||
+                workspace_->AnimationStudio().previewImageVisible ||
+                (session_.GetCameraPreview().IsValid() && workspace_->Viewport().IsCameraPreviewVisible())) return {};
+        }
+        const auto oldest = std::ranges::min_element(materialThumbnailSlots_, {}, &MaterialThumbnailSlot::lastUse);
+        // Protect cards still on screen and do not generate an image we have nowhere to store.
+        if (oldest->key.empty() || now - oldest->lastUse > std::chrono::seconds(2)) {
+            if (failedThumbnails_.size() >= 128) failedThumbnails_.clear();
+            materialThumbnailJob_.emplace(MaterialThumbnailJob{key, reference, now,
+                static_cast<size_t>(oldest - materialThumbnailSlots_.begin()), materialThumbnailGeneration_});
+        }
+        return {};
     }
 
     ////////////////////////////////////////////////////////////////////////////////////////////

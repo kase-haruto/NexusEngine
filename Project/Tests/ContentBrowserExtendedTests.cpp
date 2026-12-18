@@ -2,6 +2,7 @@
 #include "Editor/Services/ContentImportService.h"
 #include "Editor/Services/ContentMutationService.h"
 #include "Editor/Services/ContentDragPayload.h"
+#include "Editor/Services/MaterialGraphTextureDrop.h"
 #include "Editor/Services/ContentBrowserState.h"
 #include "Editor/Services/SourceFileActions.h"
 #include "Editor/Services/LocalizationService.h"
@@ -188,6 +189,12 @@ void RunContentBrowserExtendedTests() {
         assert(graphAsset && graphAsset->graphProgram && graphAsset->graphProgram->cookedPixel.empty());
         assert(graphAsset && graphAsset->unlit && graphAsset->alphaCutoff == .3f && !graphAsset->alphaBlend);
         assert(graphAsset->surface.baseColor[1] == .25f && graphAsset->surface.roughness == .5f);
+        Put(assets / "GraphThumbnail.nxmattemplate", "{\"version\":1,\"material\":" + graph + "}");
+        const auto templatePreview = LoadMaterialAsset(assets, engine, "GraphThumbnail.nxmattemplate");
+        assert(templatePreview && templatePreview->graphProgram && templatePreview->unlit);
+        assert(templatePreview->surface.baseColor == graphAsset->surface.baseColor);
+        Put(assets / "InvalidThumbnail.nxmattemplate", "{\"version\":1}");
+        assert(!LoadMaterialAsset(assets, engine, "InvalidThumbnail.nxmattemplate"));
         const std::string parameterGraph = R"({"version":1,"template":"StandardPBR","parameters":{"roughness":0.3},"graph":{"nodes":[{"id":1,"type":"Parameter","property":"roughness"},{"id":2,"type":"Parameter","property":"roughness"},{"id":3,"type":"Add","a":1,"b":2}],"outputs":{"roughness":3,"metallic":1}}})";
         const auto evaluated = EvaluateMaterialDraft(assets, engine, "Graph.nxmat", parameterGraph);
         assert(evaluated && evaluated->surface.roughness == .6f && evaluated->surface.metallic == .3f);
@@ -301,6 +308,38 @@ void RunContentBrowserExtendedTests() {
         const auto resourcePixel = GenerateMaterialGraphPixelHlsl(publicResources);
         assert(resourcePixel && resourcePixel->find("Load(graphDataOffset + 0)") != std::string::npos &&
             resourcePixel->find("Load(graphDataOffset + 16)") != std::string::npos);
+        {
+            using Json = nlohmann::json;
+            auto doc = Json::parse(R"({"graph":{"nodes":[{"id":1,"type":"TextureSample"},{"id":2,"type":"TextureSample"},{"id":3,"type":"Add","a":1,"b":2}],"outputs":{"baseColor":3}}})");
+            auto& droppedGraph = doc["graph"];
+            auto& a = droppedGraph["nodes"][0];
+            auto& b = droppedGraph["nodes"][1];
+            assert(UI::BindDroppedMaterialTexture(droppedGraph, a, "Textures/Brick.png"));
+            assert(UI::BindDroppedMaterialTexture(droppedGraph, b, "Textures/Grass.png"));
+            assert(UI::BindDroppedMaterialTexture(droppedGraph, a, "Textures/Stone.png"));
+            assert(UI::DroppedMaterialTexture(droppedGraph, a) == "Textures/Stone.png");
+            assert(UI::DroppedMaterialTexture(droppedGraph, b) == "Textures/Grass.png");
+            assert(droppedGraph["parameters"].size() == 2);
+            const auto pixel = GenerateMaterialGraphPixelHlsl(doc.dump());
+            assert(pixel && pixel->find("Load(graphDataOffset + 0)") != std::string::npos &&
+                pixel->find("Load(graphDataOffset + 16)") != std::string::npos);
+            UI::ClearDroppedMaterialTexture(droppedGraph, a);
+            assert(UI::DroppedMaterialTexture(droppedGraph, a).empty() && droppedGraph["parameters"].size() == 1);
+            b["a"] = 1;
+            assert(!UI::BindDroppedMaterialTexture(droppedGraph, b, "Textures/Other.png"));
+        }
+        {
+            constexpr auto previewGraph = R"({"graph":{"nodes":[{"id":1,"type":"TextureCoordinate"},{"id":2,"type":"SimpleNoise","a":1},{"id":3,"type":"Color","value":[0.25,0.5,1,1]},{"id":4,"type":"WorldPosition"}],"outputs":{}}})";
+            const auto uv = PreviewMaterialGraphNode(previewGraph, 1, 8);
+            const auto noise = PreviewMaterialGraphNode(previewGraph, 2, 8);
+            const auto color = PreviewMaterialGraphNode(previewGraph, 3, 8);
+            const std::array<float, 4> expected{.25f, .5f, 1.f, 1.f};
+            assert(uv && uv->size() == 64 && uv->front()[0] != uv->back()[0]);
+            assert(noise && noise->front()[0] != noise->back()[0]);
+            assert(color && color->front() == expected && color->back() == expected);
+            assert(!PreviewMaterialGraphNode(previewGraph, 4, 8));
+            assert(!PreviewMaterialGraphNode(previewGraph, 3, 33));
+        }
         const auto stageSpecific = R"({"graph":{"nodes":[{"id":1,"type":"CustomHlsl","body":"return ddx(uv.x);","rayBody":"return uv.x;","outputType":"float","fallback":0}],"outputs":{"roughness":1}}})";
         const auto stageSource = GenerateMaterialGraphPixelHlsl(stageSpecific);
         assert(stageSource && stageSource->find("#ifdef NEXUS_GRAPH_RAY\nreturn uv.x;") != std::string::npos);
