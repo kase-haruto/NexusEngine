@@ -7,9 +7,22 @@ void OutlinerAndDebugTests() {
     ConsoleService console;
     int mode = 2, saves = 0;
     bool disabled = false, grid = true, guides = true, gizmo = true, diagnostics = true;
-    bool canSave = false;
+    bool canSave = false, stats = false, messages = true;
     RegisterEditorDebugCommands(console, mode, disabled, grid, guides, gizmo, diagnostics,
-        [&] { ++saves; return canSave; });
+        [&] { ++saves; return canSave; }, &stats, &messages);
+    assert(console.Execute("debug stats").text == "stats = off");
+    assert(console.Execute("/debug status").text == console.Execute("/debug list").text);
+    assert(console.Complete("/") == std::vector<std::string>{"debug"});
+    assert(console.Complete("/debug").front() == "debug status");
+    assert(console.Complete("/debug ") == console.Complete("/debug"));
+    assert((console.Complete("/debug st") == std::vector<std::string>{"debug status", "debug stats"}));
+    assert((console.Complete("/debug stats o") == std::vector<std::string>{"debug stats on", "debug stats off"}));
+    assert((console.Complete("/debug  colliders  se") == std::vector<std::string>{"debug colliders selected"}));
+    assert(console.Complete("/debug status ").empty());
+    assert(console.Execute("debug stats on").text == "stats = on" && stats);
+    assert(console.Execute("debug stats toggle").text == "stats = off" && !stats);
+    assert(console.Execute("debug messages off").text == "messages = off" && !messages);
+    assert(console.Execute("debug list").text.find("messages = off") != std::string::npos);
     assert(console.Execute("debug list").text.find("colliders = all") != std::string::npos);
     assert(console.Execute("/debug  colliders  selected ").text == "colliders = selected");
     assert(mode == 1);

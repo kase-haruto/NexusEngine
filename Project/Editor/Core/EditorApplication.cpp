@@ -75,6 +75,10 @@ namespace NexusEngine {
     }
 
     ////////////////////////////////////////////////////////////////////////////////////////////
+    void EditorApplication::SetFrameTiming(float frame, float update, float render) noexcept {
+        if (workspace_) workspace_->ViewportEditor().RecordFrameTiming(frame, update, render);
+    }
+
     Result<void> EditorApplication::PrepareRender(const uint32_t width, const uint32_t height) {
         return EditorRenderPreparation::Prepare(*this, width, height);
     }

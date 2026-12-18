@@ -28,6 +28,36 @@ public sealed class GameDebug
     public void Log(string message) => WriteLog(GameLogLevel.Info, message);
     public void LogWarning(string message) => WriteLog(GameLogLevel.Warning, message);
     public void LogError(string message) => WriteLog(GameLogLevel.Error, message);
+
+    public void ViewportInfo(string message, float duration = 2f, Vector4? color = null) =>
+        ViewportText(GameLogLevel.Info, message, duration, color);
+    public void ViewportWarning(string message, float duration = 2f, Vector4? color = null) =>
+        ViewportText(GameLogLevel.Warning, message, duration, color);
+    public void ViewportError(string message, float duration = 2f, Vector4? color = null) =>
+        ViewportText(GameLogLevel.Error, message, duration, color);
+
+    /// <summary>Shows a debug message in the editor viewport while this world is active.
+    /// Duration is real seconds (.05–60); an optional color is RGBA in [0,1].</summary>
+    public void ViewportText(GameLogLevel level, string message, float duration = 2f, Vector4? color = null)
+    {
+        if (message == null) throw new ArgumentNullException(nameof(message));
+        if (level < GameLogLevel.Info || level > GameLogLevel.Error) throw new ArgumentOutOfRangeException(nameof(level));
+        if (!(duration >= .05f && duration <= 60f)) throw new ArgumentOutOfRangeException(nameof(duration));
+        if (message.Length == 0 || message.IndexOf('\0') >= 0) throw new ArgumentException("Expected nonempty text.", nameof(message));
+        var bytes = GameWorld.ComponentEncoding.GetBytes(message);
+        if (bytes.Length > 512) throw new ArgumentException("Viewport text must fit in 512 UTF-8 bytes.", nameof(message));
+        var payload = new byte[20 + bytes.Length];
+        if (color.HasValue)
+        {
+            var rgba = color.Value;
+            GameMath.Require(rgba.X >= 0 && rgba.X <= 1 && rgba.Y >= 0 && rgba.Y <= 1 &&
+                rgba.Z >= 0 && rgba.Z <= 1 && rgba.W >= 0 && rgba.W <= 1, nameof(color));
+            Buffer.BlockCopy(BitConverter.GetBytes(1u), 0, payload, 0, 4);
+            Buffer.BlockCopy(new[] { rgba.X, rgba.Y, rgba.Z, rgba.W }, 0, payload, 4, 16);
+        }
+        Buffer.BlockCopy(bytes, 0, payload, 20, bytes.Length);
+        world.DebugCall(5, (uint)level, duration, payload, true);
+    }
     /// <summary>型名・message・stack trace・inner exceptionをEngineのErrorログへ送る。</summary>
     public void LogException(Exception exception)
     {

@@ -5,11 +5,17 @@
 namespace NexusEngine {
 inline void RegisterEditorDebugCommands(ConsoleService& console, int& colliders,
     bool& disabledColliders, bool& grid, bool& guides, bool& gizmo, bool& diagnostics,
-    std::function<bool()> saveGrid) {
+    std::function<bool()> saveGrid, bool* performanceStats = nullptr, bool* debugMessages = nullptr) {
     constexpr std::string_view usage =
-        "debug list | colliders [off|selected|all|toggle] | "
-        "collider-disabled|grid|guides|gizmo|diagnostics [on|off|toggle]";
-    console.Register("debug", [&colliders, &disabledColliders, &grid, &guides, &gizmo, &diagnostics,
+        "debug status (or list) | colliders [off|selected|all|toggle] | "
+        "collider-disabled|grid|guides|gizmo|diagnostics|stats|messages [on|off|toggle]";
+    constexpr std::array<std::string_view, 3> modes{"off", "selected", "all"};
+    const std::array options{
+        std::pair{"collider-disabled", &disabledColliders}, std::pair{"grid", &grid},
+        std::pair{"guides", &guides}, std::pair{"gizmo", &gizmo}, std::pair{"diagnostics", &diagnostics},
+        std::pair{"stats", performanceStats}, std::pair{"messages", debugMessages}
+    };
+    console.Register("debug", [&colliders, &grid, options, modes,
         saveGrid = std::move(saveGrid), usage](std::string_view input) -> ConsoleService::Output {
         const auto trim = [](std::string_view v) {
             const auto first = v.find_first_not_of(" \t");
@@ -20,11 +26,6 @@ inline void RegisterEditorDebugCommands(ConsoleService& console, int& colliders,
         const auto sep = input.find_first_of(" \t");
         const auto name = input.substr(0, sep);
         const auto arg = sep == input.npos ? std::string_view{} : trim(input.substr(sep + 1));
-        constexpr std::array<std::string_view, 3> modes{"off", "selected", "all"};
-        const std::array options{
-            std::pair{"collider-disabled", &disabledColliders}, std::pair{"grid", &grid},
-            std::pair{"guides", &guides}, std::pair{"gizmo", &gizmo}, std::pair{"diagnostics", &diagnostics}
-        };
         const auto describe = [](std::string_view key, std::string_view value) {
             return std::string(key) + " = " + std::string(value);
         };
@@ -32,10 +33,10 @@ inline void RegisterEditorDebugCommands(ConsoleService& console, int& colliders,
         auto describeColliders = [&] {
             return describe("colliders", colliders >= 0 && colliders < 3 ? modes[colliders] : "unknown");
         };
-        if (name == "list" && arg.empty()) {
+        if ((name == "list" || name == "status") && arg.empty()) {
             auto result = describeColliders();
             for (const auto& [key, value] : options)
-                result += "\n" + describe(key, *value ? "on" : "off");
+                if (value) result += "\n" + describe(key, *value ? "on" : "off");
             return result;
         }
         if (name == "colliders") {
@@ -49,7 +50,7 @@ inline void RegisterEditorDebugCommands(ConsoleService& console, int& colliders,
             return describeColliders();
         }
         for (const auto& [key, value] : options) {
-            if (name != key) continue;
+            if (name != key || !value) continue;
             const bool before = *value;
             if (arg == "toggle") *value = !before;
             else if (arg == "on") *value = true;
@@ -62,6 +63,35 @@ inline void RegisterEditorDebugCommands(ConsoleService& console, int& colliders,
             return describe(name, *value ? "on" : "off");
         }
         return std::string(usage);
+    }, [options, modes](std::string_view input) {
+        std::vector<std::string> result;
+        const auto split = input.find_first_of(" \t");
+        const auto name = input.substr(0, split);
+        const auto add = [&](std::string_view option) {
+            if (option.starts_with(name)) result.emplace_back(option);
+        };
+        if (split == input.npos) {
+            for (const auto candidate : {"status", "list", "help", "colliders"}) add(candidate);
+            for (const auto& [candidate, value] : options) if (value) add(candidate);
+            return result;
+        }
+        auto suffix = input.substr(split + 1);
+        const auto first = suffix.find_first_not_of(" \t");
+        suffix = first == suffix.npos ? std::string_view{} : suffix.substr(first);
+        const auto append = [&](std::string_view candidate) {
+            if (candidate.starts_with(suffix)) result.emplace_back(std::string(name) + ' ' + std::string(candidate));
+        };
+        if (name == "colliders") {
+            for (const auto mode : modes) append(mode);
+            append("toggle");
+        } else {
+            for (const auto& [candidate, value] : options) {
+                if (candidate != name || !value) continue;
+                for (const auto mode : {"on", "off", "toggle"}) append(mode);
+                break;
+            }
+        }
+        return result;
     });
 }
 }

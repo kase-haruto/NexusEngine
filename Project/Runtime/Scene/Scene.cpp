@@ -94,6 +94,32 @@ namespace NexusEngine {
     void Scene::ClearDebugLines(uint64_t owner) {
         std::erase_if(debugLines_, [owner](const DebugEntry& entry) { return entry.owner == owner; });
     }
+    bool Scene::AddDebugText(uint64_t owner, uint32_t level, std::string_view text,
+        const std::array<float, 4>& color, float seconds) {
+        if (text.empty() || text.size() > 512 || level > 2 || !(seconds >= .05f && seconds <= 60.f) ||
+            std::ranges::any_of(color, [](float v) { return !(v >= 0.f && v <= 1.f); })) return false;
+        const auto now = std::chrono::steady_clock::now();
+        std::erase_if(debugText_, [now](const auto& entry) { return entry.expires <= now; });
+        const auto expires = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<float>(seconds));
+        // Repeated Update/OnUpdate calls refresh the same message instead of filling the queue.
+        const auto existing = std::ranges::find_if(debugText_, [&](const auto& entry) {
+            return entry.owner == owner && entry.level == level && entry.text == text;
+        });
+        if (existing != debugText_.end()) {
+            existing->expires = expires;
+            existing->color = color;
+            std::rotate(existing, existing + 1, debugText_.end());
+            return true;
+        }
+        constexpr size_t maxEntries = 32;
+        if (debugText_.size() == maxEntries) debugText_.erase(debugText_.begin());
+        debugText_.push_back({std::string(text), color, expires, owner, level});
+        return true;
+    }
+    void Scene::ClearDebugText(uint64_t owner) {
+        std::erase_if(debugText_, [owner](const auto& entry) { return entry.owner == owner; });
+    }
     void Scene::AdvanceDebugDraw(float deltaTime) {
         std::erase_if(debugLines_, [deltaTime](DebugEntry& entry) {
             if(entry.remaining <= 0) {

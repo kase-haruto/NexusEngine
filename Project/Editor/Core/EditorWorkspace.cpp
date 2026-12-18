@@ -392,7 +392,8 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
     });
     RegisterEditorDebugCommands(console_, viewportTools_.colliderDisplay_, viewportTools_.disabledColliders_,
         settings_.editor.grid, viewportTools_.guidesVisible_, viewportTools_.gizmoVisible_,
-        viewportTools_.showDiagnostics_, [this] { return static_cast<bool>(settings_.SaveEditor()); });
+        viewportTools_.showDiagnostics_, [this] { return static_cast<bool>(settings_.SaveEditor()); },
+        &viewportTools_.showPerformanceStats_, &viewportTools_.showDebugMessages_);
     console_.Register("echo", [](auto argument) { return std::string(argument); });
     console_.Register("log.clear", [this](auto) { logs_->Clear(); return std::string{}; });
     console_.Register("editor.undo", [this](auto) { return ConsoleService::Output{commands_.Execute("edit.undo") ? "" : "console.unavailable", true}; });

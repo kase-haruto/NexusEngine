@@ -906,6 +906,7 @@ void RunPhysicsSystemTests() {
 void RunPrefabWorldCommandTest() {
     PrefabWorldCommand();
 }
+void RunViewportDebugApiTests() { GameDebugOperations(); }
 void RunGameServicesTests() {
     RunPrefabWorldCommandTest();
     InputConfigurationOperations();

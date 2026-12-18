@@ -155,6 +155,17 @@ void RunContentBrowserExtendedTests() {
         assert(spans[0].materialSlot == partRange->materialBegin && spans[1].materialSlot != spans[0].materialSlot);
         const auto& appliedPart = partSnapshot.materials[spans[1].materialSlot];
         assert(appliedPart.metallicFactor == .4f && !appliedPart.normalImageData.empty());
+        {
+            ModelAssetLibrary whole(partSource, assets, {}, engine);
+            whole.SetMaterialDrafts(service.appliedMaterialDrafts);
+            auto full = partial;
+            full.submeshMaterials = {{{0, 0}, variantRef->reference}, {{0, 1}, variantRef->reference}};
+            const auto range = whole.Resolve(ModelAssetLibrary::Request::FromItem(full));
+            assert(range && range->resolvedSubmeshes && range->resolvedSubmeshes->size() == 1);
+            const auto& allSpans = whole.Snapshot().meshes[range->meshBegin].submeshes;
+            assert(allSpans[0].materialSlot == allSpans[1].materialSlot &&
+                allSpans[0].materialSlot != range->materialBegin);
+        }
         const auto beforeDraft = parts.Revision();
         auto unrelated = std::make_shared<MaterialDrafts>(*service.appliedMaterialDrafts);
         (*unrelated)[assets / "Other.nxmat"] = sceneDraft;

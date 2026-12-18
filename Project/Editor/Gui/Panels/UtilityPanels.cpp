@@ -1,4 +1,5 @@
 #include "UtilityPanels.h"
+#include "Editor/Gui/ViewportOverlayText.h"
 #include "Editor/Gui/Icons/EditorIcons.h"
 #include "Editor/Services/EditorCommandRegistry.h"
 #include "Editor/Services/SceneEditService.h"
@@ -14,6 +15,7 @@
 #include "Editor/Services/SceneEditService.h"
 #include "Editor/Core/EditorSession.h"
 #include "Foundation/Logging/Logger.h"
+#include "Graphics/Material/MaterialAsset.h"
 #include "Runtime/Scene/Components/CameraComponent.h"
 #include "Platform/FileSystem/AtomicFile.h"
 #include "ThirdParty/imgui/imgui.h"
@@ -395,7 +397,7 @@ namespace NexusEngine {
 			suggestionIndex_	= 0;
 			scrollToSuggestion_ = true;
 		}
-		suggestions_ = input.starts_with('/') && input.find_first_of(" \t\r\n") == input.npos
+		suggestions_ = input.starts_with('/') && input.find_first_of("\r\n") == input.npos
 						   ? console_.Complete(input)
 						   : std::vector<std::string>{};
 	}
@@ -465,7 +467,11 @@ namespace NexusEngine {
 		UpdateSuggestions(input_.data());
 		if(inputActive) suggestionsOpen_ = true;
 		if(suggestions_.empty()) suggestionsOpen_ = false;
-		if(execute && !suggestions_.empty()) {
+        const std::string_view typed{input_.data()};
+        const auto unprefixed = typed.starts_with('/') ? typed.substr(1) : typed;
+        const bool executeTyped = typed.ends_with(' ') || typed.ends_with('\t') ||
+            console_.HasCommand(unprefixed) || std::ranges::find(suggestions_, unprefixed) != suggestions_.end();
+		if(execute && !suggestions_.empty() && !executeTyped) {
 			pendingCompletion_ = '/' + suggestions_[suggestionIndex_] + ' ';
 			focusInput_		   = true;
 			execute			   = false;
@@ -720,9 +726,7 @@ namespace NexusEngine {
                     (dropped->front().extension() == ".nxmat" || dropped->front().extension() == ".nxmatinstance")) {
                     const float x = (mouse.x - origin.x) / size.x;
                     const float y = (mouse.y - origin.y) / size.y;
-                    if (!tools_.SubmeshMode()) {
-                        ImGui::SetTooltip("%s", context.text.Text("viewport.submeshOff").c_str());
-                    } else if (payload->IsDelivery()) {
+                    if (payload->IsDelivery()) {
                         const auto& file = dropped->front();
                         auto reference = context.content->StableReference(file);
                         if (!reference && context.browser) {
@@ -734,13 +738,27 @@ namespace NexusEngine {
                                 }
                             }
                         }
-                        if (!reference || !tools_.AssignSubmeshMaterial(x, y, *reference)) {
-                            NEXUS_LOG_WARNING("ContentBrowser", "Drop one material onto a visible submesh.");
+                        std::filesystem::path engineContent;
+                        if (context.browser) {
+                            for (const auto& root : context.browser->roots) {
+                                if (root.engine) { engineContent = root.catalog->Root(); break; }
+                            }
+                        }
+                        if (!reference) {
+                            NEXUS_LOG_WARNING("ContentBrowser", "The dropped material is not a project or Engine Content asset.");
+                        } else if (const auto material = LoadMaterialAsset(context.content->Root(), engineContent, *reference);
+                                   !material) {
+                            NEXUS_LOG_WARNING("ContentBrowser", material.error().GetMessageText());
+                        } else if (!tools_.AssignDroppedMaterial(x, y, *reference)) {
+                            NEXUS_LOG_WARNING("ContentBrowser", "Drop one material onto a visible mesh in edit mode.");
                         } else if (context.browser) {
                             context.browser->ClearSelection();
                         }
-                    } else if (const auto hit = tools_.QuerySurface(x, y)) {
-                        ImGui::SetTooltip("Mesh %u / Submesh %u", hit->part.first, hit->part.second);
+                    } else if (tools_.SubmeshMode()) {
+                        if (const auto hit = tools_.QuerySurface(x, y))
+                            ImGui::SetTooltip("Mesh %u / Submesh %u", hit->part.first, hit->part.second);
+                    } else {
+                        ImGui::SetTooltip("%s", context.text.Text("viewport.materialDropObject").c_str());
                     }
                     ImGui::EndDragDropTarget();
                     return;
@@ -905,7 +923,13 @@ namespace NexusEngine {
                 // 小さな子Windowだけが入力を受ける。画像のItemを戻して、残りの領域は従来のPickingへ渡す。
                 ImGui::GetCurrentContext()->LastItemData = imageItem;
 				tools_.DrawOverlay(origin.x, origin.y, size.x, size.y,
-                                   inputBlocked);
+                                   inputBlocked || ImGui::GetDragDropPayload() != nullptr);
+                // Use the diagnostics' text origin. Live diagnostics stay first and keep their log action.
+                const auto windowPadding = ImGui::GetStyle().WindowPadding;
+                const float notesY = diagnosticOrigin.y + windowPadding.y + (showMessages ? diagnosticSize.y : 0.f);
+                const float notesBottom = origin.y + size.y * .65f;
+                tools_.DrawDebugText(diagnosticOrigin.x + windowPadding.x, notesY,
+                    diagnosticWidth - windowPadding.x * 2.f, notesBottom - notesY, context.text);
                 if (DrawContextMenu(context)) {
                     ImGui::SetCursorScreenPos(imageEnd);
                     return;
@@ -922,9 +946,10 @@ namespace NexusEngine {
 						std::replace(message.begin(), message.end(), '\r', ' ');
 						const auto label = context.text.Text(messages[i].error ? "log.error" : "log.warning") + " " + message;
 						const auto position = ImGui::GetCursorScreenPos();
-						ImGui::GetWindowDrawList()->AddText({position.x + 1, position.y + 1}, IM_COL32(0, 0, 0, 210), label.c_str());
-						ImGui::TextColored(messages[i].error ? ImVec4(1, .32f, .3f, 1) : ImVec4(1, .78f, .25f, 1),
-										   "%s", label.c_str());
+                        const auto color = ImGui::ColorConvertFloat4ToU32(messages[i].error
+                            ? ImVec4(1, .32f, .3f, 1) : ImVec4(1, .78f, .25f, 1));
+                        UI::DrawViewportOverlayText(*ImGui::GetWindowDrawList(), position, color, label.c_str());
+                        ImGui::Dummy(ImGui::CalcTextSize(label.c_str()));
 						if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s", messages[i].text.c_str());
 					}
 					ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));

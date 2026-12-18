@@ -77,6 +77,7 @@ namespace NexusEngine {
 		void BeginFrame() override;
 		/** \brief Editorが所有するRuntime Levelを更新する */
 		[[nodiscard]] Result<void>		 Update(float deltaTime) override;
+        void SetFrameTiming(float frame, float update, float render) noexcept override;
 		[[nodiscard]] Result<void>		 PrepareRender(uint32_t width, uint32_t height) override;
 		[[nodiscard]] const RenderScene& GetRenderScene() const noexcept { return renderScene_; }
 		/**

@@ -1,4 +1,5 @@
 #include "Public/Nexus/GameDebug.h"
+#include "Public/Nexus/GameDebug.hpp"
 #include "Runtime/Rendering/RenderSceneExtractor.h"
 #include "Foundation/Logging/Logger.h"
 
@@ -41,6 +42,31 @@ void GameDebugOperations() {
         assert(capture->level == (severity == 0 ? LogLevel::Info : severity == 1 ? LogLevel::Warning : LogLevel::Error));
     }
     assert(Logger::Get().RemoveSink(capture));
+    const NexusGame::Debug debug{NexusGameServicesContextV1{1, sizeof(NexusGameServicesContextV1), bridge.World(), client, api}};
+    const NexusGame::Debug otherDebug{NexusGameServicesContextV1{1, sizeof(NexusGameServicesContextV1), bridge.World(), other, api}};
+    assert(debug.ViewportInfo("FPS test") == NEXUS_GAME_OK);
+    assert(debug.ViewportWarning("Warning") == NEXUS_GAME_OK);
+    assert(debug.ViewportError("Error") == NEXUS_GAME_OK);
+    auto entries = level.GetScene()->DebugTextEntries();
+    assert((entries.size() == 3 && entries[0].color == NexusGame::Debug::Color{107.f/255.f,210.f/255.f,1,1}));
+    assert((entries[1].color == NexusGame::Debug::Color{1,1,0,1}));
+    assert((entries[2].color == NexusGame::Debug::Color{1,0,0,1}));
+    const NexusGame::Debug::Color custom{.2f,.7f,1,.8f};
+    assert(debug.ViewportInfo("FPS test", .1f, custom) == NEXUS_GAME_OK);
+    entries = level.GetScene()->DebugTextEntries();
+    assert(entries.size() == 3 && entries.back().color == custom);
+    assert(debug.ViewportInfo("bad duration", 0.f) == NEXUS_GAME_INVALID_ARGUMENT);
+    assert(debug.ViewportError("bad color", 2.f, NexusGame::Debug::Color{1,0,-.2f,1}) == NEXUS_GAME_INVALID_ARGUMENT);
+    assert(debug.ViewportWarning(std::string(513, 'a')) == NEXUS_GAME_INVALID_ARGUMENT);
+    assert(otherDebug.ViewportInfo("different owner") == NEXUS_GAME_OK);
+    assert(debug.Clear() == NEXUS_GAME_OK);
+    assert(level.GetScene()->DebugTextEntries().size() == 1);
+    for (int i = 0; i < 40; ++i)
+        assert(debug.ViewportWarning(std::to_string(i)) == NEXUS_GAME_OK);
+    assert(level.GetScene()->DebugTextEntries().size() == 32);
+    assert(debug.Clear() == NEXUS_GAME_OK);
+    assert(otherDebug.ViewportInfo("cleanup on close") == NEXUS_GAME_OK);
+
     NexusDebugLineV1 line{{-1, 0, .5f}, {1, 0, .5f}, {1, 0, 0, 1}, 1};
     const auto payload = std::span{reinterpret_cast<const uint8_t*>(&line), sizeof(line)};
     assert(invoke(client, {2, 1, 0, 0}, payload) == NEXUS_GAME_OK);
@@ -54,6 +80,7 @@ void GameDebugOperations() {
     assert(extractor.ExtractInto(*level.GetScene(), 1, first, false));
     assert(first.debugLines.size() == 1);
     assert(api.close(other) == NEXUS_GAME_OK);
+    assert(level.GetScene()->DebugTextEntries().empty());
     assert(extractor.ExtractInto(*level.GetScene(), 1, first, false));
     assert(first.debugLines.empty());
     auto invalid = line;

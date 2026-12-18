@@ -1,4 +1,5 @@
 #include "Editor/Services/EntityConsoleCommands.h"
+#include "Editor/Services/EditorDebugCommands.h"
 #include "Editor/Gui/Panels/UtilityPanels.h"
 
 namespace {
@@ -59,6 +60,25 @@ void TerminalSuggestionTests() {
     // With no slash suggestions, Up keeps its command-history behavior.
     key(ImGuiKey_UpArrow);
     assert(std::string(ImGui::GetInputTextState(inputId)->GetText()) == "/beta ");
+    key(ImGuiKey_Enter);
+    int colliderMode = 0;
+    bool disabled = false, grid = true, guides = true, gizmo = true, diagnostics = true, stats = false;
+    RegisterEditorDebugCommands(console, colliderMode, disabled, grid, guides, gizmo, diagnostics,
+        [] { return true; }, &stats);
+    io.AddInputCharactersUTF8("/debug"); frame(); frame();
+    assert(suggestions->Active);
+    key(ImGuiKey_Tab);
+    assert(std::string(ImGui::GetInputTextState(inputId)->GetText()) == "/debug status ");
+    key(ImGuiKey_Enter);
+    assert(console.History().back() == "/debug status ");
+    io.AddInputCharactersUTF8("/debug status"); frame(); frame();
+    key(ImGuiKey_Enter);
+    assert(console.History().back() == "/debug status");
+    io.AddInputCharactersUTF8("/debug stats "); frame(); frame();
+    key(ImGuiKey_Tab);
+    assert(std::string(ImGui::GetInputTextState(inputId)->GetText()) == "/debug stats on ");
+    key(ImGuiKey_Enter);
+    assert(stats && console.History().back() == "/debug stats on ");
     ImGui::DestroyContext();
 }
 

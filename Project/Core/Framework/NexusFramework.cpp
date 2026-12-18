@@ -101,6 +101,7 @@ namespace NexusEngine {
 				if(!IsRunning()) {
 					break;
 				}
+				const auto beforeUpdate = std::chrono::steady_clock::now();
 				auto updateResult = Update();
 				if(!updateResult) {
 					NEXUS_LOG_CRITICAL("Framework", DescribeError(updateResult.error()));
@@ -108,6 +109,7 @@ namespace NexusEngine {
 					Shutdown();
 					return kRuntimeFailureExitCode;
 				}
+				const auto beforeRender = std::chrono::steady_clock::now();
 				auto renderResult = Render();
 				if(!renderResult) {
 					NEXUS_LOG_CRITICAL("Framework", DescribeError(renderResult.error()));
@@ -115,6 +117,11 @@ namespace NexusEngine {
 					Shutdown();
 					return kRuntimeFailureExitCode;
 				}
+                if (updateClient_) {
+                    using Seconds = std::chrono::duration<float>;
+                    updateClient_->SetFrameTiming(deltaTime_, Seconds(beforeRender - beforeUpdate).count(),
+                        Seconds(std::chrono::steady_clock::now() - beforeRender).count());
+                }
 				if(firstFrame) {
 					firstFrame = false;
 					if(desc.deferWindowUntilReady && desc.window.visible) window_.SetVisible(true);

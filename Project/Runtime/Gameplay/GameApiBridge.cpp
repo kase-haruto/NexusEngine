@@ -7,6 +7,7 @@
 #include "Public/Nexus/GameWorldControl.h"
 #include "Runtime/Level/Prefab.h"
 #include "Public/Nexus/GameDebug.h"
+#include "Foundation/Math/DebugTextColor.h"
 #include "Public/Nexus/GameTime.h"
 #include "Runtime/Scene/Components/PersistentIdComponent.h"
 #include "Runtime/Scene/Components/HierarchyComponent.h"
@@ -363,6 +364,7 @@ NexusGameStatus NEXUS_GAME_CALL CloseServices(uint64_t client) noexcept {
         if(world.serviceDepth) return NEXUS_GAME_FAILED;
         world.level->StopAudioOwner(client);
         world.scene->ClearDebugLines(client);
+        world.scene->ClearDebugText(client);
         std::erase_if(registry.commands, [=](const auto& item) { return item.owner == client; });
         registry.clients.erase(client); return NEXUS_GAME_OK;
     });
@@ -682,7 +684,27 @@ NexusGameStatus NEXUS_GAME_CALL DebugCommand(void* state, NexusEntityHandle targ
                 return NEXUS_GAME_INVALID_ARGUMENT;
             }
             scene.ClearDebugLines(call.client);
+            scene.ClearDebugText(call.client);
             return NEXUS_GAME_OK;
+        }
+        if (input.operation == NEXUS_DEBUG_VIEWPORT_TEXT) {
+            constexpr auto prefix = sizeof(input) + sizeof(NexusDebugTextV1);
+            if (request.length <= prefix || input.count > 2 || input.duration < .05f || input.duration > 60.f)
+                return NEXUS_GAME_INVALID_ARGUMENT;
+            NexusDebugTextV1 options{};
+            std::memcpy(&options, request.data + sizeof(input), sizeof(options));
+            const NexusGameString text{reinterpret_cast<const char*>(request.data + prefix),
+                request.length - static_cast<uint32_t>(prefix)};
+            if (options.hasColor > 1 || !Text(text, NEXUS_DEBUG_VIEWPORT_TEXT_LIMIT, true))
+                return NEXUS_GAME_INVALID_ARGUMENT;
+            auto color = kDebugTextColors[input.count];
+            if (options.hasColor) {
+                std::ranges::copy(options.color, color.begin());
+                if (std::ranges::any_of(color, [](float v) { return !(v >= 0.f && v <= 1.f); }))
+                    return NEXUS_GAME_INVALID_ARGUMENT;
+            }
+            return scene.AddDebugText(call.client, input.count, {text.data, text.length}, color, input.duration)
+                ? NEXUS_GAME_OK : NEXUS_GAME_FAILED;
         }
         if(input.operation != 2 || input.count > 64 || request.length != sizeof(input) + input.count * sizeof(NexusDebugLineV1)) {
             return NEXUS_GAME_INVALID_ARGUMENT;

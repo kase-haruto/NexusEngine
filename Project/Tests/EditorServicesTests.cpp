@@ -1,5 +1,7 @@
 #include "Editor/Gui/ContentBrowser/ContentAssetInspector.h"
 #include "Editor/Services/ContentBrowserServices.h"
+#include "Editor/Services/ContentDragPayload.h"
+#include "Foundation/Logging/Logger.h"
 #include "Editor/Services/EditorDocumentService.h"
 #include "Editor/Services/SceneEditService.h"
 #include "Editor/Services/SourceFileActions.h"
@@ -919,7 +921,7 @@ void LazyPanelLifecycle() {
     ImGui::DestroyContext();
 }
 // GPUだけを代替し、ブラウザの単一ファイルPayloadを実際のViewport画像へ届ける。
-std::string DropSubmeshMaterial(Fixture& fixture, ViewportTools& tools) {
+std::string DeliverViewportMaterial(Fixture& fixture, ViewportTools& tools, bool instance = false) {
     class PreviewTextures final : public UI::ITextureProvider {
     public:
         std::optional<UI::ResolvedTexture> Resolve(UI::TextureHandle) const noexcept override {
@@ -945,9 +947,22 @@ std::string DropSubmeshMaterial(Fixture& fixture, ViewportTools& tools) {
     browser.AddRoot("Content", "Content", "content", catalog);
     context.browser = &browser;
     context.content = &catalog;
-    const auto file = browser.CreateMaterial(root, "Surface", "StandardPBR");
-    assert(file);
+    const auto material = browser.CreateMaterial(root, "Surface", "StandardPBR");
+    assert(material);
+    auto file = material;
+    if (instance) {
+        const auto parent = catalog.StableReference(*material);
+        assert(parent);
+        file = browser.CreateMaterial(root, "SurfaceVariation", {}, *parent);
+        assert(file);
+    }
     const auto path = AssetCatalog::Utf8(*file);
+    const std::array files{*file};
+    const auto payload = ContentDragPayload::Encode(files);
+    assert(payload);
+    const auto* renderer = fixture.session.GetSelectedEntity().GetComponent<PrimitiveRenderComponent>();
+    const auto previousParts = renderer->submeshMaterials;
+    const auto previousMaterial = renderer->materialAsset;
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
     io.DisplaySize = {640, 480};
@@ -966,7 +981,8 @@ std::string DropSubmeshMaterial(Fixture& fixture, ViewportTools& tools) {
         ImGui::SetNextWindowSize({640, 480});
         ImGui::Begin("Submesh drop", nullptr, ImGuiWindowFlags_NoSavedSettings);
         if (source && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern)) {
-            ImGui::SetDragDropPayload("NEXUS_ASSET_PATH", path.c_str(), path.size() + 1);
+            if (instance) ImGui::SetDragDropPayload("NEXUS_CONTENT_ITEMS", payload->data(), payload->size());
+            else ImGui::SetDragDropPayload("NEXUS_ASSET_PATH", path.c_str(), path.size() + 1);
             ImGui::TextUnformatted("Surface");
             ImGui::EndDragDropSource();
         }
@@ -977,7 +993,7 @@ std::string DropSubmeshMaterial(Fixture& fixture, ViewportTools& tools) {
     draw(false, false);
     draw(true, true);
     draw(true, true);
-    assert(fixture.session.GetSelectedEntity().GetComponent<PrimitiveRenderComponent>()->submeshMaterials.empty());
+    assert(renderer->submeshMaterials == previousParts && renderer->materialAsset == previousMaterial);
     draw(true, false);
     ImGui::DestroyContext();
     viewport.Detach();
@@ -1010,7 +1026,7 @@ void ViewportPickingAndValidation() {
     // 先頭範囲を空にし、同じSlotを使う二番目の範囲だけに適用されることを確認する。
     mesh.submeshes.insert(mesh.submeshes.begin(), SubmeshRange{0, 0, 0, 0});
     tools.SetSubmeshMode(true);
-    const auto droppedReference = DropSubmeshMaterial(f, tools);
+    const auto droppedReference = DeliverViewportMaterial(f, tools);
     const SubmeshKey target{0, 1};
     const auto* renderer = entity.GetComponent<PrimitiveRenderComponent>();
     assert(renderer->submeshMaterials.size() == 1 && renderer->submeshMaterials.front().second == droppedReference);
@@ -1030,7 +1046,23 @@ void ViewportPickingAndValidation() {
     tools.SetSubmeshMode(false);
     tools.Prepare(frame, 1);
     assert(!frame.primitives.front().selectedSubmesh);
+    // The normal mode accepts the real multi-format Browser payload with one Instance.
+    // The second drawn span uses a distinct imported material and must also change.
+    mesh.submeshes.push_back({0,3,0,1});
+    tools.SetModel(model, pose);
+    auto* editable = entity.GetComponent<PrimitiveRenderComponent>();
+    editable->materialSlotName = "Old Slot";
+    const auto wholeReference = DeliverViewportMaterial(f, tools, true);
+    assert(renderer->materialAsset == wholeReference && renderer->materialSlotName.empty());
+    assert((renderer->submeshMaterials == SubmeshMaterials{{{0,2}, wholeReference}}));
+    assert(f.properties.Undo() && renderer->materialAsset.empty() && renderer->submeshMaterials.empty());
+    assert(renderer->materialSlotName == "Old Slot");
+    assert(f.properties.Redo() && renderer->materialAsset == wholeReference && renderer->submeshMaterials.size() == 1);
+    assert(!tools.AssignDroppedMaterial(0, 0, droppedReference) && renderer->materialAsset == wholeReference);
+    assert(f.properties.Undo());
+    mesh.submeshes.pop_back();
     mesh.submeshes.erase(mesh.submeshes.begin());
+    tools.SetModel(model, pose);
     AnimationClip clip; clip.duration = 1;
     NodeAnimationChannel channel; channel.translations = {{0,{0,0,0},{},{}},{1,{100,0,0},{},{}}};
     clip.channels.push_back(channel); model.animations.push_back(clip);
@@ -1884,6 +1916,7 @@ void ExecutionModeRouting() {
     std::cout << "PASS: one Run/Stop command pair routes by menu mode, blocks mode changes while active, preserves F5/Shift+F5 and restores selection.\n";
 }
 void RunGameRuntimeTests();
+void RunViewportDebugApiTests();
 void RunPhysicsSystemTests();
 void RunReflectedComponentTests();
 namespace NexusEngine::Tests { void RunAnimationStudioTests(); void RunNodeEditorTests(); void RunCurveDocumentTests(); }
@@ -1894,6 +1927,54 @@ namespace NexusEngine::Tests { void RunAnimationStudioTests(); void RunNodeEdito
 #include "OutlinerAndDebugTests.inl"
 namespace NexusEngine::Tests { void RunContentBrowserExtendedTests(); }
 void RunPrefabWorldCommandTest();
+void ViewportDebugOverlayTest() {
+    Fixture f;
+    ViewportTools tools{f.session, f.properties};
+    LocalizationService text;
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.DisplaySize = {640, 480};
+    io.IniFilename = nullptr;
+    unsigned char* pixels = nullptr;
+    int width = 0, height = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    io.Fonts->SetTexID(1);
+    ImGui::NewFrame();
+    ImGuizmo::SetImGuiContext(ImGui::GetCurrentContext());
+    ImGuizmo::BeginFrame();
+    ImGui::SetNextWindowPos({0, 0});
+    ImGui::SetNextWindowSize({640, 480});
+    ImGui::Begin("Debug overlay");
+    auto* draw = ImGui::GetWindowDrawList();
+    const auto blank = draw->VtxBuffer.Size;
+    tools.DrawDebugText(10, 30, 600, 400, text);
+    assert(draw->VtxBuffer.Size == blank);
+    auto state = tools.CaptureForReinstancing();
+    auto& fields = std::get<ReflectionValue::Object>(state.data);
+    fields.at("performanceStats") = ReflectionValue(true);
+    tools.RestoreAfterReinstancing(state);
+    for (int i = 0; i < 30; ++i) tools.RecordFrameTiming(1.f/60.f, .001f, .002f);
+    tools.DrawDebugText(10, 30, 600, 400, text);
+    assert(draw->VtxBuffer.Size > blank);
+    const auto stats = draw->VtxBuffer.Size;
+    bool cyanNearTop = false;
+    for (int i = blank; i < stats; ++i) {
+        const auto& vertex = draw->VtxBuffer[i];
+        cyanNearTop |= vertex.col == IM_COL32(107,210,255,255) &&
+            vertex.pos.x >= 10.f && vertex.pos.x < 110.f && vertex.pos.y >= 30.f && vertex.pos.y < 65.f;
+    }
+    assert(cyanNearTop);
+    assert(f.session.GetLevel()->GetScene()->AddDebugText(1, 1, "Visible warning", {1,1,0,1}, 2));
+    tools.DrawDebugText(10, 30, 600, 400, text);
+    bool yellow = false;
+    for (int i = stats; i < draw->VtxBuffer.Size; ++i)
+        yellow |= draw->VtxBuffer[i].col == IM_COL32(255,255,0,255);
+    assert(yellow);
+    ImGui::End();
+    ImGui::Render();
+    ImGui::DestroyContext();
+}
+
 int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
@@ -1937,6 +2018,14 @@ int main(int argc, char** argv) {
         RuntimePropertyEditing();
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--viewport-debug") {
+        RunViewportDebugApiTests();
+        ViewportDebugOverlayTest();
+        TerminalSuggestionTests();
+        OutlinerAndDebugTests();
+        std::cout << "PASS: viewport debug API and console toggles.\n";
+        return 0;
+    }
     if(argc == 2 && std::string_view(argv[1]) == "--physics") {
         RunPhysicsSystemTests();
         CollisionSettingsEditingTests();
@@ -1950,6 +2039,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc == 2 && std::string_view(argv[1]) == "--viewport-interactions") {
+        Logger::Get().InitializeDefaultSinks();
         ViewportPickingAndValidation();
         ViewportInteractionTests();
         ViewportSceneGuidesTests();
