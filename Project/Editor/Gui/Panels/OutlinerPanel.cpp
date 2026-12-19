@@ -214,6 +214,33 @@ namespace NexusEngine {
                 std::optional<std::pair<PersistentId, std::vector<std::string>>> multipleAttachments;
                 std::optional<std::pair<PersistentId, std::filesystem::path>> placePrefab;
                 std::optional<PersistentId> createPrefab, unpackPrefab, duplicatePrefab;
+                struct MaterialDrop {
+                    PersistentId object;
+                    std::string folder;
+                    std::filesystem::path file;
+                };
+                std::optional<MaterialDrop> materialDrop;
+                // Called inside the active row target, and only accepts a single Material or Instance.
+                const auto acceptMaterial = [&](PersistentId object, std::string_view folder) -> bool {
+                    if (!context.content || context.session.IsPlaying() || context.session.HasAnimationPreview()) return false;
+                    const auto* active = ImGui::GetDragDropPayload();
+                    if (!active) return false;
+                    const bool multi = active->IsDataType("NEXUS_CONTENT_ITEMS");
+                    if (!multi && !active->IsDataType("NEXUS_ASSET_PATH")) return false;
+                    const auto files = multi ? ContentDragPayload::Decode(active->Data, static_cast<size_t>(active->DataSize))
+                                             : ContentDragPayload::Legacy(active->Data, static_cast<size_t>(active->DataSize));
+                    if (!files || files->size() != 1 ||
+                        (files->front().extension() != ".nxmat" && files->front().extension() != ".nxmatinstance")) return false;
+                    if (const auto* payload = ImGui::AcceptDragDropPayload(multi ? "NEXUS_CONTENT_ITEMS" : "NEXUS_ASSET_PATH",
+                            ImGuiDragDropFlags_AcceptBeforeDelivery)) {
+                        if (payload->IsDelivery()) {
+                            materialDrop = MaterialDrop{object, std::string(folder), files->front()};
+                        } else {
+                            ImGui::SetTooltip("Apply material to all meshes under this row");
+                        }
+                    }
+                    return true;
+                };
                 const auto target = [&](PersistentId parent) {
                     if (ImGui::BeginDragDropTarget()) {
                         if (const auto *payload = ImGui::AcceptDragDropPayload("NEXUS_ENTITY")) {
@@ -224,7 +251,8 @@ namespace NexusEngine {
                             }
                         }
                         if(context.content && !context.session.IsPlaying()) {
-                            if(const auto* asset = ImGui::AcceptDragDropPayload("NEXUS_ASSET_PATH")) {
+                            const bool material = parent.IsValid() && acceptMaterial(parent, {});
+                            if(const auto* asset = material ? nullptr : ImGui::AcceptDragDropPayload("NEXUS_ASSET_PATH")) {
                                 const auto files = ContentDragPayload::Legacy(asset->Data, static_cast<size_t>(asset->DataSize));
                                 if(files && files->size() == 1 && files->front().extension() == ".nxprefab" &&
                                    ResolveFileWithinRoot(context.content->Root(), AssetCatalog::Utf8(
@@ -414,6 +442,11 @@ namespace NexusEngine {
                                             moveToFolder = std::make_pair(rows_[*root].key, name);
                                         ImGui::EndDragDropTarget();
                                     }
+                                }
+                                if (editFolders && dragging && (dragging->IsDataType("NEXUS_ASSET_PATH") ||
+                                        dragging->IsDataType("NEXUS_CONTENT_ITEMS")) && ImGui::BeginDragDropTarget()) {
+                                    acceptMaterial({}, name);
+                                    ImGui::EndDragDropTarget();
                                 }
                                 if (editFolders && ImGui::BeginPopupContextItem("FolderActions")) {
                                     if (ImGui::MenuItem(context.text.Text("outliner.rename").c_str())) startFolderDialog(name);
@@ -688,6 +721,46 @@ namespace NexusEngine {
         }
         if(unpackPrefab) {
             context.sceneEdits.UnpackPrefab(*unpackPrefab);
+            return;
+        }
+        if (materialDrop && context.content) {
+            const auto& drop = *materialDrop;
+            auto reference = context.content->StableReference(drop.file);
+            std::filesystem::path engineContent;
+            if (context.browser) {
+                for (const auto& root : context.browser->roots) {
+                    if (root.engine) { engineContent = root.catalog->Root(); break; }
+                }
+                if (!reference) {
+                    const auto root = context.browser->RootFor(drop.file);
+                    if (root && context.browser->roots[*root].engine) {
+                        reference = context.browser->roots[*root].catalog->StableReference(drop.file);
+                        if (reference) reference->insert(0, "engine://");
+                    }
+                }
+            }
+            if (!reference) {
+                NEXUS_LOG_WARNING("Outliner", "The dropped material is not a project or Engine Content asset.");
+                return;
+            }
+            std::vector<PersistentId> targets;
+            if (drop.object.IsValid()) {
+                targets.push_back(drop.object);
+            } else {
+                for (const auto root : roots_) {
+                    const auto member = folders_.membership.find(rows_[root].key);
+                    if (member != folders_.membership.end() && member->second == drop.folder)
+                        targets.push_back(rows_[root].id);
+                }
+            }
+            const auto changed = context.sceneEdits.AssignHierarchyMaterial(targets, context.content->Root(), engineContent, *reference);
+            if (!changed) {
+                NEXUS_LOG_WARNING("Outliner", changed.error().GetMessageText());
+            } else {
+                NEXUS_LOG_INFO("Outliner", *changed ? "Material applied to " + std::to_string(*changed) + " object(s)."
+                                                    : "The target objects already use this material.");
+                if (context.browser) context.browser->ClearSelection();
+            }
             return;
         }
         if(placePrefab && context.content) {

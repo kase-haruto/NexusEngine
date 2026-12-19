@@ -48,7 +48,7 @@ void ViewportRenderingTests(bool warp) {
     }
     GraphicsSystem graphics;
     GraphicsSystemDesc description;
-    description.useWarpAdapter = warp; description.enableVSync = false;
+    description.useWarpAdapter = warp; description.enableVSync = !warp;
     description.enableDebugLayer = true; description.enableGpuBasedValidation = true;
     description.shaderDirectory = L"Project/Shaders";
     ScreenEffect engineEffect; engineEffect.shaderPath = L"PostProcess/Vignette.hlsl"; engineEffect.parameters[0] = 0.25f;
@@ -56,6 +56,13 @@ void ViewportRenderingTests(bool warp) {
     ScreenEffect gameEffect; gameEffect.shaderPath = std::filesystem::absolute(L"Project/Tests/ScreenEffectTest.hlsl");
     gameEffect.parameters[0] = 0.8f; main.effects.push_back(gameEffect);
     Check(graphics.Initialize({window.handle,320,240}, description));
+    Require(graphics.IsVSyncEnabled() == description.enableVSync, "VSync startup setting was ignored.");
+    ConsoleService console;
+    int colliderMode = 0;
+    bool disabled = false, grid = true, guides = true, gizmo = true, diagnostics = true;
+    RegisterEditorDebugCommands(console, colliderMode, disabled, grid, guides, gizmo, diagnostics,
+        [] { return true; }, nullptr, nullptr,
+        {[&] { return graphics.IsVSyncEnabled(); }, [&](bool enabled) { graphics.SetVSyncEnabled(enabled); }});
     Check(graphics.EnableSceneViewport()); Check(graphics.AttachRenderer(&main));
     Check(graphics.ReplaceCameraPreviewRenderer(&preview));
     graphics.SetCameraPreviewActive(true);
@@ -65,6 +72,12 @@ void ViewportRenderingTests(bool warp) {
     Require(graphics.RequestCameraPreviewCapture(), "Could not request the thumbnail capture.");
     Require(!graphics.RequestCameraPreviewCapture(), "Two thumbnail captures were queued at once.");
     for(int i=0;i<3;++i) {
+        if (i > 0) {
+            const bool enabled = !graphics.IsVSyncEnabled();
+            const auto result = console.Execute("/debug vsync toggle");
+            Require(result.text == (enabled ? "vsync = on" : "vsync = off") &&
+                graphics.IsVSyncEnabled() == enabled, "Console did not set the live VSync mode.");
+        }
         if(i == 1) main.effects.push_back(gameEffect);
         if(i == 2) main.effects[0].enabled = false;
         Check(graphics.RenderFrame());
@@ -120,6 +133,11 @@ void ViewportRenderingTests(bool warp) {
     Check(graphics.RenderFrame()); Check(graphics.WaitForIdle());
     Require(replacement.renders == 2, "Released preview could not recreate its resources.");
     // GPU検証を有効にして、深度・HDR・出力先の状態遷移と解放順序も確認する。
+    Require(console.Execute("/debug vsync off").text == "vsync = off", "Could not disable VSync before resize.");
+    Check(graphics.Resize(352, 264));
+    Check(graphics.RenderFrame()); Check(graphics.WaitForIdle());
+    Require(console.Execute("/debug vsync on").text == "vsync = on", "Could not re-enable VSync after resize.");
+    Check(graphics.RenderFrame()); Check(graphics.WaitForIdle());
     auto info = main.info;
     graphics.Shutdown();
     Require(main.shutdowns == 1 && replacement.shutdowns == 2, "Preview shutdown lifecycle is incorrect.");

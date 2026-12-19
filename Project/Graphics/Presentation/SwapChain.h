@@ -107,6 +107,7 @@ namespace NexusEngine {
 		Microsoft::WRL::ComPtr<IDXGISwapChain3>							 swapChain_;   //< 表示とBackBufferローテーション
 		std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, kBufferCount> backBuffers_; //< 表示用Buffer
 		DescriptorAllocator* rtvAllocator_ = nullptr; //< DescriptorManager所有RTV allocatorの非所有参照
+		UINT creationFlags_ = 0;
 		DescriptorHandle rtvDescriptors_; //< BackBuffer用の連続RTV領域
 		uint32_t width_				= 0; //< 現在の描画幅
 		uint32_t height_			= 0; //< 現在の描画高

@@ -121,7 +121,8 @@ void EditorWorkspace::SetRenderingSettingsDrawer(std::function<void(const Locali
 }
 
 void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::vector<std::function<void(EditorWorkspace&)>>& extensions,
-                                 const std::filesystem::path& engineRoot, const ProjectContext* project) {
+                                 const std::filesystem::path& engineRoot, const ProjectContext* project,
+                                 std::function<bool()> readVSync, std::function<void(bool)> writeVSync) {
     settings_.Load(root, project); recent_ = settings_.user.recentLevels;
     const auto collisionFile = (project ? project->Config() : std::filesystem::absolute(root) / "Config") / "PhysicsLayers.settings";
     Report(collisionLayers_.Initialize(session_, collisionFile));
@@ -390,10 +391,11 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
             "Use entity.info @selected to see components, properties and value formats.\n";
         return result;
     });
+    EditorDebugSwitch vsync{std::move(readVSync), std::move(writeVSync)};
     RegisterEditorDebugCommands(console_, viewportTools_.colliderDisplay_, viewportTools_.disabledColliders_,
         settings_.editor.grid, viewportTools_.guidesVisible_, viewportTools_.gizmoVisible_,
         viewportTools_.showDiagnostics_, [this] { return static_cast<bool>(settings_.SaveEditor()); },
-        &viewportTools_.showPerformanceStats_, &viewportTools_.showDebugMessages_);
+        &viewportTools_.showPerformanceStats_, &viewportTools_.showDebugMessages_, std::move(vsync));
     console_.Register("echo", [](auto argument) { return std::string(argument); });
     console_.Register("log.clear", [this](auto) { logs_->Clear(); return std::string{}; });
     console_.Register("editor.undo", [this](auto) { return ConsoleService::Output{commands_.Execute("edit.undo") ? "" : "console.unavailable", true}; });

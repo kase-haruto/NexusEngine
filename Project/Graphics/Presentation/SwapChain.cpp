@@ -47,6 +47,15 @@ namespace NexusEngine {
 		desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
 		desc.BufferCount = kBufferCount;
 		desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        // Enable the capability up front so a window launched with VSync on can switch live.
+        Microsoft::WRL::ComPtr<IDXGIFactory5> featureFactory;
+        BOOL supported = FALSE;
+        if (SUCCEEDED(factory->QueryInterface(IID_PPV_ARGS(&featureFactory))) &&
+            SUCCEEDED(featureFactory->CheckFeatureSupport(
+                DXGI_FEATURE_PRESENT_ALLOW_TEARING, &supported, sizeof(supported))) && supported) {
+            desc.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+        }
+        creationFlags_ = desc.Flags;
 
 		// CreateSwapChainForHwndの戻り型から、BackBuffer index取得に必要なSwapChain3へ昇格する。
 		Microsoft::WRL::ComPtr<IDXGISwapChain1> swapChain1;
@@ -100,6 +109,7 @@ namespace NexusEngine {
 		rtvDescriptors_ = {};
 		rtvAllocator_ = nullptr;
 		swapChain_.Reset();
+        creationFlags_ = 0;
 		width_ = 0;
 		height_ = 0;
 	}
@@ -119,7 +129,7 @@ namespace NexusEngine {
 		// ResizeBuffersは外部BackBuffer参照が残っていると失敗するため、全ComPtrを先に解放する。
 		// GPU側の利用完了はGraphicsSystemがWaitForIdleで保証してから本関数を呼ぶ。
 		ReleaseRenderTargets();
-		const HRESULT result = swapChain_->ResizeBuffers(kBufferCount, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
+		const HRESULT result = swapChain_->ResizeBuffers(kBufferCount, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, creationFlags_);
 		if(FAILED(result)) {
 			return std::unexpected(MakeDirectXError(kResizeFailed, result, "Failed to resize swap chain buffers."));
 		}
@@ -134,8 +144,10 @@ namespace NexusEngine {
 	/////////////////////////////////////////////////////////////////////////////////////////
 	Result<void> SwapChain::Present(const bool enableVSync) {
 		// VSync有効時は次の垂直帰線を待ち、無効時は即時Presentを要求する。
-		// Tearing flagはSwapChain生成時に有効化していないためPresent flagは常に0とする。
-		const HRESULT result = swapChain_->Present(enableVSync ? 1U : 0U, 0);
+        // Reuse the swap-chain creation capability for an uncapped window.
+		const UINT flags = !enableVSync && (creationFlags_ & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0
+            ? DXGI_PRESENT_ALLOW_TEARING : 0U;
+        const HRESULT result = swapChain_->Present(enableVSync ? 1U : 0U, flags);
 		if(FAILED(result)) {
 			return std::unexpected(MakeDirectXError(kPresentFailed, result, "Failed to present swap chain."));
 		}

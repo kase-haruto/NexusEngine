@@ -15,6 +15,7 @@
 #include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
 #include <algorithm>
 #include <cstring>
+#include <cstdlib>
 #include <set>
 #include <limits>
 #include <cstdio>
@@ -22,6 +23,13 @@
 namespace NexusEngine {
 ViewportTools::ViewportTools(EditorSession& session, PropertyEditService& properties)
     : session_(session), properties_(properties), gizmo_(session, properties) {
+    // 起動元だけが指定できる初期表示。レベルの物理設定や他のエディターには影響しない。
+    char colliderMode[2]{};
+    size_t modeLength = 0;
+    if (getenv_s(&modeLength, colliderMode, sizeof(colliderMode), "NEXUS_EDITOR_COLLIDERS") == 0 &&
+        modeLength == sizeof(colliderMode) && colliderMode[0] >= '0' && colliderMode[0] <= '2') {
+        colliderDisplay_ = colliderMode[0] - '0';
+    }
     const auto add = [&](const char* id, const char* label, ViewportToolGlyph glyph, int mode, int key, const char* shortcut, const char* group) {
         EditorCommandRegistry::Command command;
         command.execute = [this,id,mode] { ActivateTool(id,mode); };

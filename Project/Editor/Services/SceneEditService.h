@@ -33,6 +33,9 @@ public:
     /** Place a static model as editable scene entities in a single Undo action. */
     Result<void> PlaceModelNodes(std::string name, std::string reference, const ModelAssetData& model,
         Vector3 position = {});
+    /** Apply one Material or Material Instance to every rendered mesh under the given roots, as one Undo. */
+    Result<size_t> AssignHierarchyMaterial(std::span<const PersistentId> roots, const std::filesystem::path& assets,
+        const std::filesystem::path& engineContent, const std::string& reference);
     struct Placeable {
         std::string_view id;
         std::string_view category;

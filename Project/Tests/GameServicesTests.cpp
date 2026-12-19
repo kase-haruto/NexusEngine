@@ -763,6 +763,61 @@ void OffsetCapsuleLands() {
     assert(box.GetComponent<TransformComponent>()->translation.y < 0);
 }
 
+void ParentedStaticColliderOperations() {
+    Level level;
+    assert(level.LoadEmpty());
+    auto stage = level.CreateEntity("Stage group");
+    auto collision = level.CreateEntity("Collision group");
+    auto floor = level.CreateEntity("Floor collider");
+    collision.AddComponent<HierarchyComponent>()->parent = stage.GetId();
+    floor.AddComponent<HierarchyComponent>()->parent = collision.GetId();
+    auto* stageTransform = stage.GetComponent<TransformComponent>();
+    stageTransform->translation = {10, 2, 20};
+    stageTransform->rotation = Quaternion::FromEulerRadians({0, 1.570796327f, 0});
+    stageTransform->scale = {2, 3, 4};
+    floor.GetComponent<TransformComponent>()->translation = {2, 0, 0};
+    auto* collider = floor.AddComponent<ColliderComponent>();
+    collider->halfExtent = {1, 1, 1};
+    collider->center = {.5f, 0, 0};
+
+    // Query without running the transform system; the authored ancestor poses must be current.
+    auto hit = level.Raycast({10, 10, 15}, {0, -1, 0}, 10);
+    assert(hit && hit->entity == floor.GetId() && std::abs(hit->point[1] - 5) < 1e-4f);
+    hit = level.Raycast({13.5f, 10, 15}, {0, -1, 0}, 10);
+    assert(hit && hit->entity == floor.GetId());
+    hit = level.Raycast({10, 10, 17.5f}, {0, -1, 0}, 10);
+    assert(hit && !hit->entity.IsValid());
+
+    PhysicsWorld::WireframeOptions options;
+    options.all = true;
+    std::vector<DebugDrawLine> lines;
+    auto stats = level.CollectColliderWireframe(options, lines);
+    assert(stats.drawn == 1 && stats.skipped == 0 && lines.size() == 12);
+
+    // Move and rescale a grandparent, then query again without rendering.
+    stageTransform->translation.y = 4;
+    stageTransform->scale = {2, 2, 2};
+    floor.GetComponent<TransformComponent>()->rotation = Quaternion::FromEulerRadians({0, .2f, 0});
+    hit = level.Raycast({10, 10, 15}, {0, -1, 0}, 10);
+    assert(hit && hit->entity == floor.GetId() && std::abs(hit->point[1] - 6) < 1e-4f);
+
+    // That same rotated child would shear underneath a nonuniformly scaled parent.
+    stageTransform->scale = {2, 3, 4};
+    assert(!level.SynchronizePhysics());
+    stats = level.CollectColliderWireframe(options, lines);
+    assert(stats.drawn == 0 && stats.skipped == 1 && lines.empty());
+    stageTransform->scale = {2, 2, 2};
+    auto* body = floor.AddComponent<RigidBodyComponent>();
+    body->motion = 1;
+    assert(!level.SynchronizePhysics());
+    body->motion = 2;
+    assert(!level.SynchronizePhysics());
+    body->motion = 0;
+    assert(level.SynchronizePhysics());
+    stageTransform->scale.x = -2;
+    assert(!level.SynchronizePhysics());
+}
+
 /** Joltと同じ寸法規則・cooking・ローカル配置で線を生成することを確認する。 */
 void ColliderWireframeOperations() {
     Level level;
@@ -896,6 +951,7 @@ void ColliderWireframeOperations() {
 #include "InputConfigurationTests.inl"
 /** \\brief Editor統合テストから物理だけを選んで実行する。 */
 void RunPhysicsSystemTests() {
+    ParentedStaticColliderOperations();
     ColliderWireframeOperations();
     CollisionLayerOperations();
     PhysicsOperations();

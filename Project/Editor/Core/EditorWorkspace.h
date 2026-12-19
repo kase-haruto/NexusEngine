@@ -41,7 +41,8 @@ namespace NexusEngine {
         /** \brief ImGui初期化後にPanelとサービスを接続する */
         void Initialize(const std::filesystem::path &root,
                         const std::vector<std::function<void(EditorWorkspace &)>> &extensions = {},
-                        const std::filesystem::path &engineRoot = {}, const ProjectContext *project = nullptr);
+                        const std::filesystem::path &engineRoot = {}, const ProjectContext *project = nullptr,
+                        std::function<bool()> readVSync = {}, std::function<void(bool)> writeVSync = {});
         /** \brief OSとメニューから同じ未保存確認を要求する */
         void RequestExit();
         /** \brief OSのDPI変更を次frameのStyleへ反映する */

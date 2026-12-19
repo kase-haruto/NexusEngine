@@ -35,8 +35,18 @@ void ShadowRaygen()
     Texture2D<float> depthTexture = ResourceDescriptorHeap[shadowIndices.x];
     RWTexture2D<float> mask = ResourceDescriptorHeap[shadowIndices.z];
     const float depth = depthTexture.Load(int3(pixel, 0));
-    if (depth >= 1.0f) { mask[pixel] = 1.0f; return; }
-    const float3 position = ReconstructShadowSurface(pixel, depth);
+    // The opaque DXR receiver uses reversed Z; depth zero is the background.
+    if (depth <= 0.0f) { mask[pixel] = 1.0f; return; }
+    const float cameraSideDepth = asfloat(min(asuint(depth) + 2u, asuint(1.0f)));
+    float3 position = ReconstructShadowSurface(pixel, cameraSideDepth);
+    // The inverse projection's depth row is the homogeneous derivative.
+    // Offset toward the visible side even when a grazing light ray adds almost
+    // no perpendicular bias. It works for both perspective and orthographic views.
+    const float4 depthRow = inverseViewProjection[2];
+    const float3 towardCamera = depthRow.xyz - position * depthRow.w;
+    const float lengthSq = dot(towardCamera, towardCamera);
+    if (lengthSq > 1.0e-12f)
+        position += towardCamera * (4.0f * shadowBiases.x * rsqrt(lengthSq));
     float visibility = 0.0f;
     for (uint sampleIndex = 0; sampleIndex < shadowIndices.w; ++sampleIndex)
     {

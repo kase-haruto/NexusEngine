@@ -3,19 +3,30 @@
 #include <array>
 
 namespace NexusEngine {
+struct EditorDebugSwitch {
+    std::function<bool()> get;
+    std::function<void(bool)> set;
+    explicit operator bool() const noexcept { return get && set; }
+};
 inline void RegisterEditorDebugCommands(ConsoleService& console, int& colliders,
     bool& disabledColliders, bool& grid, bool& guides, bool& gizmo, bool& diagnostics,
-    std::function<bool()> saveGrid, bool* performanceStats = nullptr, bool* debugMessages = nullptr) {
+    std::function<bool()> saveGrid, bool* performanceStats = nullptr, bool* debugMessages = nullptr,
+    EditorDebugSwitch vsync = {}) {
     constexpr std::string_view usage =
         "debug status (or list) | colliders [off|selected|all|toggle] | "
-        "collider-disabled|grid|guides|gizmo|diagnostics|stats|messages [on|off|toggle]";
+        "collider-disabled|grid|guides|gizmo|diagnostics|stats|messages|vsync [on|off|toggle]";
     constexpr std::array<std::string_view, 3> modes{"off", "selected", "all"};
-    const std::array options{
-        std::pair{"collider-disabled", &disabledColliders}, std::pair{"grid", &grid},
-        std::pair{"guides", &guides}, std::pair{"gizmo", &gizmo}, std::pair{"diagnostics", &diagnostics},
-        std::pair{"stats", performanceStats}, std::pair{"messages", debugMessages}
+    const auto bind = [](bool* value) -> EditorDebugSwitch {
+        if (!value) return {};
+        return {[value] { return *value; }, [value](bool enabled) { *value = enabled; }};
     };
-    console.Register("debug", [&colliders, &grid, options, modes,
+    const std::array options{
+        std::pair{"collider-disabled", bind(&disabledColliders)}, std::pair{"grid", bind(&grid)},
+        std::pair{"guides", bind(&guides)}, std::pair{"gizmo", bind(&gizmo)},
+        std::pair{"diagnostics", bind(&diagnostics)}, std::pair{"stats", bind(performanceStats)},
+        std::pair{"messages", bind(debugMessages)}, std::pair{"vsync", std::move(vsync)}
+    };
+    console.Register("debug", [&colliders, options, modes,
         saveGrid = std::move(saveGrid), usage](std::string_view input) -> ConsoleService::Output {
         const auto trim = [](std::string_view v) {
             const auto first = v.find_first_not_of(" \t");
@@ -36,7 +47,7 @@ inline void RegisterEditorDebugCommands(ConsoleService& console, int& colliders,
         if ((name == "list" || name == "status") && arg.empty()) {
             auto result = describeColliders();
             for (const auto& [key, value] : options)
-                if (value) result += "\n" + describe(key, *value ? "on" : "off");
+                if (value) result += "\n" + describe(key, value.get() ? "on" : "off");
             return result;
         }
         if (name == "colliders") {
@@ -51,16 +62,20 @@ inline void RegisterEditorDebugCommands(ConsoleService& console, int& colliders,
         }
         for (const auto& [key, value] : options) {
             if (name != key || !value) continue;
-            const bool before = *value;
-            if (arg == "toggle") *value = !before;
-            else if (arg == "on") *value = true;
-            else if (arg == "off") *value = false;
+            const bool before = value.get();
+            bool enabled = before;
+            if (arg == "toggle") enabled = !before;
+            else if (arg == "on") enabled = true;
+            else if (arg == "off") enabled = false;
             else if (!arg.empty()) return "Usage: debug " + std::string(name) + " [on|off|toggle]";
-            if (value == &grid && before != *value && !saveGrid()) {
-                *value = before;
-                return {"settings.saveFailed", true};
+            if (enabled != before) {
+                value.set(enabled);
+                if (name == "grid" && !saveGrid()) {
+                    value.set(before);
+                    return {"settings.saveFailed", true};
+                }
             }
-            return describe(name, *value ? "on" : "off");
+            return describe(name, value.get() ? "on" : "off");
         }
         return std::string(usage);
     }, [options, modes](std::string_view input) {

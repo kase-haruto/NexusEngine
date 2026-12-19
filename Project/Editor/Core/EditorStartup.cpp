@@ -134,7 +134,10 @@ namespace NexusEngine {
     ////////////////////////////////////////////////////////////////////////////////////////////
     Result<void> EditorStartup::BuildWorkspace(EditorApplication& app, float dpiScale) {
         app.workspace_ = std::make_unique<EditorWorkspace>(app.session_);
-        app.workspace_->Initialize(app.paths_.projectRoot, app.editorExtensions_, app.paths_.engineRoot, app.paths_.project.get());
+        app.workspace_->Initialize(app.paths_.projectRoot, app.editorExtensions_, app.paths_.engineRoot,
+            app.paths_.project.get(),
+            [graphics = app.graphicsSystem_] { return graphics->IsVSyncEnabled(); },
+            [graphics = app.graphicsSystem_](bool enabled) { graphics->SetVSyncEnabled(enabled); });
         app.workspace_->SetDpiScale(dpiScale);
         app.workspace_->ViewportEditor().SetModel(*app.modelAsset_, app.modelPose_);
         // 表示中はpath解決も再走査しない。失敗もcacheし、明示Refreshでだけ更新する。

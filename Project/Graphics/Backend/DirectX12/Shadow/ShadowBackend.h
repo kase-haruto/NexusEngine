@@ -143,12 +143,12 @@ namespace NexusEngine {
 		static void CompleteRecording(void* owner, bool submitted, uint32_t frame) noexcept;
 		[[nodiscard]] ShadowStatistics GetStatistics() const noexcept;
 		/** \brief 共有Descriptor管理でDepthまたはMaskを作成する。旧資源破棄はIdle後のみ */
-		[[nodiscard]] Result<void> CreateTexture(ShadowTexture& texture, uint32_t width, uint32_t height, bool depth);
+		[[nodiscard]] Result<void> CreateTexture(ShadowTexture& texture, uint32_t width, uint32_t height, bool depth, float clearDepth = 1.f);
 		void ReleaseTexture(ShadowTexture& texture) noexcept;
 		void Transition(ID3D12GraphicsCommandList* commands, ShadowTexture& texture, D3D12_RESOURCE_STATES state);
 		/** \brief 同一Draw snapshotをLight/Camera行列でRasterizeする */
 		[[nodiscard]] Result<void> Rasterize(GraphicsContext&, ID3D12GraphicsCommandList*, ShadowTexture&,
-			const Matrix4x4&, std::span<const ShadowDrawItem>, ShadowGpuConstants);
+			const Matrix4x4&, std::span<const ShadowDrawItem>, ShadowGpuConstants, bool reversedDepth = false);
 		[[nodiscard]] Result<uint64_t> WriteConstants(uint32_t frame, const ShadowGpuConstants& constants);
 		/** \brief Pipeline初期化時だけ共通DXC経路でShaderをcompileする */
 		[[nodiscard]] Result<std::vector<uint8_t>> Compile(const wchar_t* relativePath, const wchar_t* entry, const wchar_t* profile);
@@ -162,8 +162,10 @@ namespace NexusEngine {
 		uint32_t framesInFlight = 0;
 		Microsoft::WRL::ComPtr<ID3D12RootSignature> root; //< 共通Shadow定数/AS binding
 		ShadowTexture surface; //< Camera Surface Depth
+        ShadowTexture raySurface_; // Reversed-Z receiver depth for opaque DXR shadows.
 		ShadowTexture mask; //< 共通Visibility Mask
 	private:
+        Microsoft::WRL::ComPtr<ID3D12PipelineState> rayDepthPipeline_;
         Microsoft::WRL::ComPtr<ID3D12PipelineState> maskedDepthPipeline_;
 		Microsoft::WRL::ComPtr<ID3D12PipelineState> depthPipeline_; //< 共通Depth Raster
 		std::unique_ptr<ShadowMapTechnique> map_; //< Map資源所有者
@@ -180,6 +182,7 @@ namespace NexusEngine {
 		ShadowTechnique selected_ = ShadowTechnique::Disabled; //< ログ/Editor用
 		ShadowMode previousMode_ = ShadowMode::Auto; //< 明示RT変更時のFallback警告を省かない
 		D3D12_RESOURCE_STATES initialSurfaceState_ = D3D12_RESOURCE_STATE_COMMON;
+        D3D12_RESOURCE_STATES initialRaySurfaceState_ = D3D12_RESOURCE_STATE_COMMON;
 		D3D12_RESOURCE_STATES initialMaskState_ = D3D12_RESOURCE_STATE_COMMON;
 		bool recording_ = false; //< Texture状態snapshotが今回記録に対応するか
 	};

@@ -50,6 +50,9 @@ namespace NexusEngine {
 		 * \return フレーム描画結果
 		 */
 		[[nodiscard]] Result<void> RenderFrame();
+        /** Editor/frame thread only. Applied on the next presentation without recreating the swap chain. */
+        void SetVSyncEnabled(bool enabled) noexcept;
+        [[nodiscard]] bool IsVSyncEnabled() const noexcept;
         /** \brief 次のローカルViewport出力を一度だけ取得する */
         bool RequestViewportCapture() noexcept;
         /** \brief 完了済みのコピーだけを回収する。空画像は転送失敗 */

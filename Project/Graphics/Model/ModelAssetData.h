@@ -72,6 +72,7 @@ namespace NexusEngine {
 		uint64_t baseColorImageId = NextModelResourceIdentity(), normalImageId = NextModelResourceIdentity();
 		uint64_t metallicRoughnessImageId = NextModelResourceIdentity(), emissiveImageId = NextModelResourceIdentity();
 		uint64_t occlusionImageId = NextModelResourceIdentity();
+		float alphaCutoff = -1.0f; //< glTF MASK のみ有効。負値なら既存の不透明描画を維持する。
 	};
 
 	/** Model hierarchy上のNode。Meshを持たないTransform Nodeも許可する。 */

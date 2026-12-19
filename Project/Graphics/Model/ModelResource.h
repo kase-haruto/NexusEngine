@@ -39,6 +39,7 @@ namespace NexusEngine {
 		std::array<float, 3> emissiveFactor {};
 		float occlusionStrength = 1;
         uint8_t textureChannels = 6;
+		float alphaCutoff = -1.0f; //< glTF MASK のみ有効。負値なら既存の不透明描画を維持する。
 	};
 
 	/*-----------------------------------------------------------------------------------------

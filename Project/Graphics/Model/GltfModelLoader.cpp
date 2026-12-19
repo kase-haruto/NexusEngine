@@ -406,6 +406,14 @@ namespace NexusEngine {
 			material.metallicFactor = source.pbr_metallic_roughness.metallic_factor;
 			material.roughnessFactor = source.pbr_metallic_roughness.roughness_factor;
 			material.normalScale = source.normal_texture.scale;
+            // cgltf は MASK のしきい値が省略された場合に 0.5 を設定する。
+            // OPAQUE と BLEND の alphaCutoff はクリップ判定に使わない。
+            if (source.alpha_mode == cgltf_alpha_mode_mask) {
+                if (!std::isfinite(source.alpha_cutoff) || source.alpha_cutoff < 0.0f) {
+                    return std::unexpected(MakeGltfError(filePath, kGltfInvalidData, "invalid MASK alphaCutoff"));
+                }
+                material.alphaCutoff = source.alpha_cutoff;
+            }
 			auto readMap = [&](const cgltf_texture_view& view, std::vector<uint8_t>& bytes, SamplerDesc& sampler) -> Result<void> {
 				if(view.texture == nullptr) return {};
 				if(view.texcoord != 0 || view.has_transform || view.texture->image == nullptr)

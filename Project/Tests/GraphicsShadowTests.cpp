@@ -1,4 +1,4 @@
-﻿// Native integration tests live outside Runtime/Renderer. They exercise the real DX12
+// Native integration tests live outside Runtime/Renderer. They exercise the real DX12
 // backend without a Window/ImGui session and fail on GPU validation errors.
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
@@ -205,13 +205,13 @@ namespace {
 			ModelNodeAssetData node; node.meshIndices = {0}; asset.nodes.push_back(node); asset.materials.emplace_back();
 		}
 		std::vector<float> Frame(ShadowSettings settings, uint32_t frame = 0, Matrix4x4 world = {}, uint32_t width = 64,
-            std::array<float, 3> lightDirection = {0.7f, 0, -1}) {
+            std::array<float, 3> lightDirection = {0.7f, 0, -1}, Matrix4x4 viewProjection = Matrix4x4::Identity()) {
 			Check(queue.WaitForIdle()); Native(allocator->Reset()); Native(commands->Reset(allocator.Get(), nullptr));
 			bindless.Bind(commands.Get());
 			auto context = GraphicsBackendTestAccess::Context(commands.Get(), bindless, frame, width, 64);
 			ShadowDrawItem draw; draw.mesh = &mesh; draw.world = world; draw.instanceId = 1;
 			DirectionalLightData light; light.direction = lightDirection;
-			Check(shadows.Render(context, commands.Get(), Matrix4x4::Identity(), light, { &draw, 1 }, settings));
+			Check(shadows.Render(context, commands.Get(), viewProjection, light, { &draw, 1 }, settings));
 			if(!settings.enabled) {
 				Native(commands->Close()); queue.Execute(commands.Get()); ShadowBackend::CompleteRecording(&shadows, true, frame); Check(queue.WaitForIdle()); return {};
 			}
@@ -386,6 +386,9 @@ namespace {
             if(pbrVariant == 9 || pbrVariant == 10) test.asset.materials[0].roughnessFactor = pbrVariant == 9 ? 0.0f : 0.05f;
         }
         if(uvTest) {
+            if (!opticalDemo) {
+                test.asset.materials[0].alphaCutoff = .37f;
+            }
             // 2色の繰り返しTextureで、UV変更が画素へ反映されることを検証する。
             std::vector<uint8_t> bitmap(62, 0);
             bitmap[0] = 'B';
@@ -713,6 +716,15 @@ namespace {
                 }
                 std::cout << "PASS: world-projection phase under nonuniform scale.\n";
 
+                // 参照マテリアルなしでもインポートしたしきい値と描画の色を影まで維持する。
+                const auto centerPixel = (static_cast<size_t>(height / 2) * width + 10) * 4;
+                item.tint[3] = .25f;
+                const auto importedMask = render(ShadowMode::Auto, true);
+                Require(importedMask[centerPixel + 3] == 0, "Imported alpha cutoff did not clip a tinted pixel.");
+                Require(renderer.GetShadows().GetStatistics().technique == ShadowTechnique::ShadowMap,
+                    "Imported alpha mask did not select the masked shadow path.");
+                item.tint[3] = 1;
+                std::cout << "PASS: imported MASK material and shadow routing." << std::endl;
                 item.assetSurface.enabled = true;
                 item.assetSurface.baseColor = {1, 1, 1, 1};
                 item.assetUnlit = true;
@@ -1188,6 +1200,7 @@ namespace {
 #include "DebugDrawRenderingTests.inl"
 #include "EnvironmentLightingTests.inl"
 #include "SkyRenderingTests.inl"
+#include "Editor/Services/EditorDebugCommands.h"
 #include "ViewportRenderingTests.inl"
 #include "BackgroundAssetTests.inl"
 #include "MeshAssignmentProfileTests.inl"
@@ -1201,6 +1214,10 @@ int main(int argc, char** argv) {
 	Logger::Get().InitializeDefaultSinks();
 
 	try {
+        if (argc == 2 && std::strcmp(argv[1], "--shadow-perspective-dxr") == 0) {
+            PerspectiveRayTracedShadowTest();
+            return 0;
+        }
         if(argc == 2 && std::strcmp(argv[1], "--shadow-grazing") == 0)
         {
             ShadowGrazingTests(false);
@@ -1212,7 +1229,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if(argc==2 && std::strcmp(argv[1],"--shadow-stability")==0) {
-            Run(false); Run(true); Run(true,true); return 0;
+            Run(false); Run(true); Run(true,true); AccelerationFailureFallback(); return 0;
         }
         if(argc==2 && std::strcmp(argv[1],"--polished")==0) {
             std::filesystem::create_directories("Generated");

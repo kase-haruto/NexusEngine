@@ -89,9 +89,9 @@ void EditableModelNodes() {
         "asset":{"version":"2.0"}, "scene":0, "scenes":[{"nodes":[0]}],
         "nodes":[{"name":"Room","children":[1,2],"translation":[1,0,0],"rotation":[0,0.247404,0,0.968912],"scale":[2,1,3]},
                  {"name":"Door","mesh":0,"translation":[1,0,2],"rotation":[0,0.124675,0,0.992198]},
-                 {"name":"Wall","mesh":0,"translation":[2,0,2],"rotation":[0,0.124675,0,0.992198]}],
-        "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],
-        "materials":[{"name":"BlockoutRed","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}}],
+                 {"name":"Wall","mesh":1,"translation":[2,0,2],"rotation":[0,0.124675,0,0.992198]}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0},{"attributes":{"POSITION":0},"indices":1,"material":1}]},{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":1}]}],
+        "materials":[{"name":"BlockoutRed","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},{"name":"Trim"}],
         "buffers":[{"byteLength":42}], "bufferViews":[{"buffer":0,"byteLength":36,"target":34962},
           {"buffer":0,"byteOffset":36,"byteLength":6,"target":34963}],
         "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-0.5,-0.5,0],"max":[0.5,0.5,0]},
@@ -118,7 +118,7 @@ void EditableModelNodes() {
         glb.write(reinterpret_cast<const char*>(indices.data()), sizeof(indices));
         assert(glb.good());
     }
-    const AssetCatalog catalog(assets);
+    AssetCatalog catalog(assets);
     const auto reference = catalog.StableReference(file);
     assert(reference);
     ModelAssetLibrary library(assets, ModelAssetData{});
@@ -204,6 +204,51 @@ void EditableModelNodes() {
     const auto* original = level->FindEntity(door).GetComponent<PrimitiveRenderComponent>();
     assert(persisted && persisted->useModelNodePivot && persisted->nodeIndex == 1);
     assert(original && persisted->nodePivotOffset == original->nodePivotOffset);
+    auto rootRender = level->FindEntity(group).AddComponent<PrimitiveRenderComponent>();
+    rootRender->shape = PrimitiveShape::Cube;
+    auto outside = level->CreateEntity("Outside");
+    outside.AddComponent<PrimitiveRenderComponent>()->shape = PrimitiveShape::Sphere;
+    auto collision = level->CreateEntity("Collider only");
+    collision.AddComponent<HierarchyComponent>()->parent = level->FindEntity(group).GetId();
+    collision.AddComponent<ColliderComponent>()->halfExtent = {4, 2, 3};
+    ContentBrowserServices browser;
+    browser.AddRoot("Content", "Project Content", "content", catalog);
+    const auto material = browser.CreateMaterial(assets, "Bulk", "Blockout");
+    assert(material);
+    const auto base = browser.Reference(*material);
+    assert(base);
+    const auto instance = browser.CreateMaterial(assets, "BulkInstance", {}, base->reference);
+    assert(instance);
+    const auto variant = browser.Reference(*instance);
+    assert(variant);
+    const std::array roots{group, door}; // Overlapping roots still edit each mesh once.
+    assert(!f.edits.AssignHierarchyMaterial(roots, assets, {}, "Missing.nxmat"));
+    const auto changed = f.edits.AssignHierarchyMaterial(roots, assets, {}, variant->reference);
+    assert(changed && *changed == 3);
+    const auto render = [&](PersistentId id) {
+        return level->FindEntity(id).GetComponent<PrimitiveRenderComponent>();
+    };
+    assert(render(group)->materialAsset == variant->reference && render(group)->submeshMaterials.empty());
+    assert(render(door)->materialAsset == variant->reference && !render(door)->submeshMaterials.empty());
+    for (const auto& binding : render(door)->submeshMaterials) assert(binding.second == variant->reference);
+    assert(render(wall)->materialAsset == variant->reference && render(wall)->submeshMaterials.empty());
+    assert(render(wall)->materialSlotName == "Trim");
+    assert(outside.GetComponent<PrimitiveRenderComponent>()->materialAsset.empty());
+    assert(!collision.HasComponent<PrimitiveRenderComponent>());
+    assert(collision.GetComponent<ColliderComponent>()->halfExtent[0] == 4);
+    const auto unchanged = f.edits.AssignHierarchyMaterial(roots, assets, {}, variant->reference);
+    assert(unchanged && *unchanged == 0);
+    assert(f.properties.Undo());
+    for (auto id : {group, door, wall}) {
+        assert(render(id)->materialAsset.empty() && render(id)->submeshMaterials.empty() && render(id)->materialSlotName.empty());
+    }
+    assert(f.properties.Redo());
+    assert(render(wall)->materialAsset == variant->reference && render(wall)->materialSlotName == "Trim");
+    auto* wallRenderer = render(wall);
+    wallRenderer->meshAsset = "Missing.glb";
+    assert(!f.edits.AssignHierarchyMaterial(roots, assets, {}, base->reference));
+    assert(render(group)->materialAsset == variant->reference && render(door)->materialAsset == variant->reference);
+    std::cout << "PASS: batch material/instance assignment, non-render isolation, imported slots, one Undo and atomic rejection.\n";
     std::filesystem::remove_all(assets);
     std::cout << "PASS: GLB import, editable node placement and picking, pivot, sibling isolation, Undo/Redo and level round trip.\n";
 }

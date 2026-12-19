@@ -20,6 +20,8 @@
 #include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
 #include "Runtime/Scene/Components/ScriptComponent.h"
 #include <algorithm>
+#include <map>
+#include <set>
 #include <fstream>
 #include <iterator>
 
@@ -571,6 +573,128 @@ bool SceneEditService::CreateModels(std::span<const std::pair<std::string, std::
         return true;
     });
 }
+Result<size_t> SceneEditService::AssignHierarchyMaterial(std::span<const PersistentId> roots,
+    const std::filesystem::path& assets, const std::filesystem::path& engineContent, const std::string& reference) {
+    const auto invalid = [](const char* message) {
+        return std::unexpected(Error(ErrorCategory::Scene, 1, message));
+    };
+    auto* level = session_.GetLevel();
+    if (!level || !level->GetScene() || session_.IsPlaying() || session_.HasAnimationPreview() || roots.empty()) {
+        return invalid("Drop a single material onto a scene object or folder in edit mode.");
+    }
+    const auto material = LoadMaterialAsset(assets, engineContent, reference);
+    if (!material) return std::unexpected(material.error());
+    std::vector<Entity> pending;
+    for (const auto id : roots) {
+        const auto entity = level->FindEntity(id);
+        if (!entity.IsAlive()) return invalid("The target object is no longer in the scene.");
+        pending.push_back(entity);
+    }
+
+    using EntityKey = std::pair<uint32_t, uint32_t>;
+    const auto key = [](EntityId id) { return EntityKey{id.index, id.generation}; };
+    std::map<EntityKey, std::vector<Entity>> children;
+    level->GetScene()->ForEach<HierarchyComponent>([&](Entity entity, const auto& hierarchy) {
+        if (hierarchy.parent.IsValid()) children[key(hierarchy.parent)].push_back(entity);
+    });
+    ModelAssetLibrary models(std::make_shared<ModelAssetData>(), assets, {}, engineContent);
+    struct ModelBindings {
+        const ModelAssetData* model;
+        SubmeshMaterials parts;
+        std::string encoded;
+    };
+    std::map<std::string, ModelBindings> modelBindings;
+    std::set<EntityKey> visited;
+    std::vector<PropertyHandle> handles;
+    std::vector<PropertyValue> values;
+    size_t changed = 0;
+    size_t eligible = 0;
+    while (!pending.empty()) {
+        const auto entity = pending.back();
+        pending.pop_back();
+        const auto id = key(entity.GetId());
+        if (!visited.insert(id).second) continue;
+        if (auto it = children.find(id); it != children.end()) {
+            pending.insert(pending.end(), it->second.begin(), it->second.end());
+        }
+        const auto* renderer = entity.GetComponent<PrimitiveRenderComponent>();
+        const auto* owner = entity.GetComponent<PersistentIdComponent>();
+        if (!owner || !renderer || (renderer->shape == PrimitiveShape::Asset && renderer->meshAsset.empty())) continue;
+
+        // Slot zero uses the main field. Every instance of one model uses the same
+        // remaining bindings; nodeIndex still controls what that entity draws. Distinct
+        // per-node binding lists would upload a separate full-model GPU variant per node.
+        const SubmeshMaterials* bindings = nullptr;
+        const std::string* encoded = nullptr;
+        std::string slotName;
+        if (renderer->shape == PrimitiveShape::Asset) {
+            auto found = modelBindings.find(renderer->meshAsset);
+            if (found == modelBindings.end()) {
+                const auto model = models.Model(renderer->meshAsset);
+                if (!model) return std::unexpected(model.error());
+                const auto& data = **model;
+                ModelBindings modelPlan{&data, {}, {}};
+                for (uint32_t mesh = 0; mesh < data.meshes.size(); ++mesh) {
+                    const auto& submeshes = data.meshes[mesh].submeshes;
+                    for (uint32_t part = 0; part < submeshes.size(); ++part) {
+                        if (submeshes[part].indexCount && submeshes[part].materialSlot != 0)
+                            modelPlan.parts.emplace_back(SubmeshKey{mesh, part}, reference);
+                    }
+                }
+                modelPlan.encoded = SerializeSubmeshMaterials(modelPlan.parts);
+                found = modelBindings.emplace(renderer->meshAsset, std::move(modelPlan)).first;
+            }
+            const auto& data = *found->second.model;
+            const auto index = renderer->nodeIndex;
+            if (index != PrimitiveRenderComponent::kAllNodes && index >= data.nodes.size()) {
+                return invalid("A descendant points to a missing model node; no materials were changed.");
+            }
+            bindings = &found->second.parts;
+            encoded = &found->second.encoded;
+            if (index != PrimitiveRenderComponent::kAllNodes) {
+                uint32_t slot = UINT32_MAX;
+                bool multiSlot = false;
+                for (const auto mesh : data.nodes[index].meshIndices) {
+                    if (mesh >= data.meshes.size()) continue;
+                    for (const auto& part : data.meshes[mesh].submeshes) {
+                        if (!part.indexCount) continue;
+                        if (slot == UINT32_MAX) slot = part.materialSlot;
+                        else if (slot != part.materialSlot) multiSlot = true;
+                    }
+                }
+                if (!multiSlot && slot < data.materials.size()) {
+                    const auto& name = data.materials[slot].name;
+                    if (slot == 0 || (!name.empty() && std::ranges::count(data.materials, name, &ModelMaterialAssetData::name) == 1)) {
+                        if (slot != 0) slotName = name;
+                        bindings = nullptr;
+                        encoded = nullptr;
+                    }
+                }
+            }
+        }
+        ++eligible;
+        if (renderer->materialAsset == reference && renderer->materialSlotName == slotName &&
+            (bindings ? renderer->submeshMaterials == *bindings : renderer->submeshMaterials.empty())) continue;
+        ++changed;
+        handles.push_back({owner->value, "PrimitiveRender", "materialAsset"});
+        handles.push_back({owner->value, "PrimitiveRender", "materialSlotName"});
+        handles.push_back({owner->value, "PrimitiveRender", "submeshMaterials"});
+        values.emplace_back(reference);
+        values.emplace_back(std::move(slotName));
+        values.emplace_back(encoded ? *encoded : "[]");
+    }
+    if (eligible == 0) return invalid("No renderable objects under this target.");
+    if (changed != 0) {
+        properties_.Commit();
+        if (!properties_.PreviewValues(handles, values)) {
+            properties_.Cancel();
+            return invalid("Material assignment was rejected; no materials were changed.");
+        }
+        properties_.Commit();
+    }
+    return changed;
+}
+
 Result<void> SceneEditService::PlaceModelNodes(std::string name, std::string reference, const ModelAssetData& model,
     Vector3 position) {
     const auto invalid = [](const char* message) {

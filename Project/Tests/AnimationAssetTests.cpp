@@ -37,6 +37,25 @@ void RunAnimationAssetTests(const char* externalModel) {
     }
     std::ifstream input(original / "SimpleSkin.gltf");
     auto json = nlohmann::json::parse(input);
+    {
+        // 標準値、明示値、不透明材質の無視を同一ファイルで検証する。
+        auto masks = json;
+        masks["materials"] = nlohmann::json::array({
+            {{"alphaMode", "MASK"}}, {{"alphaMode", "MASK"}, {"alphaCutoff", 0.37}},
+            {{"alphaMode", "OPAQUE"}, {"alphaCutoff", 0.9}}, {{"alphaMode", "BLEND"}}
+        });
+        const auto file = folder / "material-mask.gltf";
+        std::ofstream(file) << masks.dump();
+        auto model = ModelLoader{}.LoadGltf(file);
+        RequireAnimation(model);
+        ExpectAnimation(model->materials.size() >= 4 && model->materials[0].alphaCutoff == .5f &&
+            std::abs(model->materials[1].alphaCutoff - .37f) < 1.e-6f &&
+            model->materials[2].alphaCutoff < 0 && model->materials[3].alphaCutoff < 0,
+            "glTF alpha mask import or default threshold failed.");
+        masks["materials"][0]["alphaCutoff"] = -1;
+        std::ofstream(file) << masks.dump();
+        ExpectAnimation(!ModelLoader{}.LoadGltf(file), "Accepted a negative MASK threshold.");
+    }
     for(std::size_t index = 0; index < json["nodes"].size(); ++index) {
         json["nodes"][index]["name"] = "Node" + std::to_string(index);
     }

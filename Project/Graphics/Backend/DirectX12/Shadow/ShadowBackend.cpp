@@ -152,18 +152,27 @@ namespace NexusEngine {
         if (FAILED(nativeResult)) {
             return std::unexpected(MakeDirectXError(kShadowFailure, nativeResult, "Masked shadow depth PSO creation failed."));
         }
+        if (capabilities.SupportsRayTracing()) {
+            desc.PS = {};
+            desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER;
+            nativeResult = device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&rayDepthPipeline_));
+            if (FAILED(nativeResult)) {
+                NEXUS_LOG_WARNING("Shadow", "Reversed-Z receiver pipeline unavailable; using ShadowMap.");
+                rtFailed_ = true;
+            }
+        }
 		map_ = std::make_unique<ShadowMapTechnique>();
 		return map_->Initialize(*this);
 	}
 
-	Result<void> ShadowBackend::CreateTexture(ShadowTexture& texture, const uint32_t width, const uint32_t height, const bool depth) {
+	Result<void> ShadowBackend::CreateTexture(ShadowTexture& texture, const uint32_t width, const uint32_t height, const bool depth, const float clearDepth) {
 		D3D12_HEAP_PROPERTIES heap {}; heap.Type = D3D12_HEAP_TYPE_DEFAULT;
 		D3D12_RESOURCE_DESC desc {};
 		desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; desc.Width = width; desc.Height = height;
 		desc.DepthOrArraySize = 1; desc.MipLevels = 1; desc.SampleDesc.Count = 1;
 		desc.Format = depth ? DXGI_FORMAT_R32_TYPELESS : DXGI_FORMAT_R32_FLOAT;
 		desc.Flags = depth ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-		D3D12_CLEAR_VALUE clear {}; clear.Format = DXGI_FORMAT_D32_FLOAT; clear.DepthStencil.Depth = 1;
+		D3D12_CLEAR_VALUE clear {}; clear.Format = DXGI_FORMAT_D32_FLOAT; clear.DepthStencil.Depth = clearDepth;
 		texture.state = depth ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 		const HRESULT result = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
 			texture.state, depth ? &clear : nullptr, IID_PPV_ARGS(&texture.resource));
@@ -231,15 +240,16 @@ namespace NexusEngine {
 		return buffer.GetGpuAddress(frame);
 	}
 	Result<void> ShadowBackend::Rasterize(GraphicsContext& context, ID3D12GraphicsCommandList* commands,
-		ShadowTexture& target, const Matrix4x4& viewProjection, std::span<const ShadowDrawItem> draws, ShadowGpuConstants constants) {
+		ShadowTexture& target, const Matrix4x4& viewProjection, std::span<const ShadowDrawItem> draws, ShadowGpuConstants constants, const bool reversedDepth) {
 		Transition(commands, target, D3D12_RESOURCE_STATE_DEPTH_WRITE);
 		const auto dsv = descriptors->DepthStencils().GetCpuHandle(target.dsv);
 		commands->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
-		commands->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
+		commands->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, reversedDepth ? 0.f : 1.f, 0, 0, nullptr);
 		const D3D12_VIEWPORT viewport { 0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1 };
 		const D3D12_RECT scissor { 0, 0, static_cast<LONG>(target.width), static_cast<LONG>(target.height) };
 		commands->RSSetViewports(1, &viewport); commands->RSSetScissorRects(1, &scissor);
-		commands->SetGraphicsRootSignature(root.Get()); commands->SetPipelineState(depthPipeline_.Get());
+		auto* opaqueDepth = reversedDepth ? rayDepthPipeline_.Get() : depthPipeline_.Get();
+        commands->SetGraphicsRootSignature(root.Get()); commands->SetPipelineState(opaqueDepth);
 		context.SetPrimitiveTopology(PrimitiveTopology::TriangleList);
         size_t drawIndex = 0;
 		for(const auto& draw : draws) {
@@ -309,7 +319,7 @@ namespace NexusEngine {
                         }
                         context.DrawIndexed(submesh.indexCount, 1, submesh.firstIndex, submesh.vertexOffset);
                         commands->SetGraphicsRootSignature(root.Get());
-                        commands->SetPipelineState(depthPipeline_.Get());
+                        commands->SetPipelineState(opaqueDepth);
                         commands->SetGraphicsRootConstantBufferView(0, *address);
                         continue;
                     }
@@ -334,7 +344,7 @@ namespace NexusEngine {
                     commands->SetPipelineState(maskedDepthPipeline_.Get());
                     commands->SetGraphicsRootConstantBufferView(0, *alphaAddress);
                     context.DrawIndexed(submesh.indexCount, 1, submesh.firstIndex, submesh.vertexOffset);
-                    commands->SetPipelineState(depthPipeline_.Get());
+                    commands->SetPipelineState(opaqueDepth);
                     commands->SetGraphicsRootConstantBufferView(0, *address);
                 } else {
                     context.DrawIndexed(submesh.indexCount, 1, submesh.firstIndex, submesh.vertexOffset);
@@ -362,15 +372,28 @@ namespace NexusEngine {
 			!std::isfinite(light.angularRadius) || light.angularRadius < 0 || light.angularRadius > 1.57f) {
 			return std::unexpected(Error(ErrorCategory::Graphics, kShadowFailure, "Invalid shadow camera or light."));
 		}
-		if(!surface.resource || !mask.resource || !surface.srv.IsValid() || !mask.uav.IsValid() ||
-			surface.width != context.GetRenderWidth() || surface.height != context.GetRenderHeight() ||
-			mask.width != context.GetRenderWidth() || mask.height != context.GetRenderHeight()) {
+        // Keep native clear values for both depth conventions. The shadow-map receiver
+        // is also available if a DXR dispatch has to fall back during this frame.
+        const bool needsRaySurface = settings.mode != ShadowMode::ShadowMap && capabilities.SupportsRayTracing() && !rtFailed_;
+        if (!surface.resource || !mask.resource || !surface.srv.IsValid() || !mask.uav.IsValid() ||
+            (needsRaySurface && (!raySurface_.resource || !raySurface_.srv.IsValid() ||
+                raySurface_.width != context.GetRenderWidth() || raySurface_.height != context.GetRenderHeight())) ||
+            surface.width != context.GetRenderWidth() || surface.height != context.GetRenderHeight() ||
+            mask.width != context.GetRenderWidth() || mask.height != context.GetRenderHeight()) {
 			// Resize is infrequent; keep the existing engine's Queue-idle resize contract.
 			// Shared textures are ordered on the Direct Queue; Frame constants/TLAS stay separate.
 			auto wait = queue->WaitForIdle(); if(!wait) return std::unexpected(std::move(wait.error()));
-			ReleaseTexture(surface); ReleaseTexture(mask);
+			ReleaseTexture(surface); ReleaseTexture(raySurface_); ReleaseTexture(mask);
 			auto result = CreateTexture(surface, context.GetRenderWidth(), context.GetRenderHeight(), true);
 			if(!result) return std::unexpected(std::move(result.error()));
+            if (needsRaySurface) {
+                result = CreateTexture(raySurface_, context.GetRenderWidth(), context.GetRenderHeight(), true, 0.f);
+                if (!result) {
+                    ReleaseTexture(raySurface_);
+                    LogRayTracingError(result.error());
+                    rtFailed_ = true;
+                }
+            }
 			result = CreateTexture(mask, context.GetRenderWidth(), context.GetRenderHeight(), false);
 			if(!result) return std::unexpected(std::move(result.error()));
 		}
@@ -400,6 +423,7 @@ namespace NexusEngine {
 		}
 		ShadowGpuConstants constants;
 		initialSurfaceState_ = surface.state;
+        initialRaySurfaceState_ = raySurface_.state;
 		initialMaskState_ = mask.state;
 		recording_ = true;
 		constants.inverseViewProjection = *inverse;
@@ -409,14 +433,32 @@ namespace NexusEngine {
 		constants.biases = { settings.rayOriginBias, settings.rayTMin, settings.rayTMax, settings.shadowMapBias };
 		constants.indices = { surface.srv.index, 0, mask.uav.index, settings.softShadow ? settings.sampleCount : 1U };
 		constants.dimensions = { mask.width, mask.height, 0, 0 };
-		auto result = Rasterize(context, commands, surface, vp, draws, constants);
-		if(!result) return std::unexpected(std::move(result.error()));
-		Transition(commands, mask, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-		result = current_->Render(*this, context, commands, draws, constants, settings);
-		if(!result && selected_ == ShadowTechnique::RayTracing) {
+
+        auto rayConstants = constants;
+        auto rayVp = vp;
+        if (selected_ == ShadowTechnique::RayTracing) {
+            // Reverse clip Z before rasterization, not after the D32 quantization.
+            // This also avoids subtracting near-equal terms in the far-depth unprojection.
+            for (size_t row = 0; row < 4; ++row)
+                rayVp.At(row, 2) = vp.At(row, 3) - vp.At(row, 2);
+            const auto rayInverse = TryInverse(rayVp);
+            if (!rayInverse)
+                return std::unexpected(Error(ErrorCategory::Graphics, kShadowFailure, "Invalid reversed shadow camera."));
+            rayConstants.inverseViewProjection = *rayInverse;
+            rayConstants.indices[0] = raySurface_.srv.index;
+        }
+        const bool rayTracing = selected_ == ShadowTechnique::RayTracing;
+        auto result = rayTracing ? Rasterize(context, commands, raySurface_, rayVp, draws, rayConstants, true)
+            : Rasterize(context, commands, surface, vp, draws, constants);
+        if (!result) return std::unexpected(std::move(result.error()));
+        Transition(commands, mask, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        result = current_->Render(*this, context, commands, draws, rayTracing ? rayConstants : constants, settings);
+        if (!result && rayTracing) {
 			LogRayTracingError(result.error());
 			NEXUS_LOG_WARNING("Shadow", "Ray Tracing unavailable. Falling back to Shadow Map.");
 			rtFailed_ = true; fallback_ = true; current_ = map_.get(); selected_ = ShadowTechnique::ShadowMap;
+            result = Rasterize(context, commands, surface, vp, draws, constants);
+            if (!result) return std::unexpected(std::move(result.error()));
 			result = current_->Render(*this, context, commands, draws, constants, settings);
 		}
 		if(!result) return std::unexpected(std::move(result.error()));
@@ -434,6 +476,7 @@ namespace NexusEngine {
 		auto& backend = *static_cast<ShadowBackend*>(owner);
 		if(backend.recording_ && !submitted) {
 			backend.surface.state = backend.initialSurfaceState_;
+            backend.raySurface_.state = backend.initialRaySurfaceState_;
 			backend.mask.state = backend.initialMaskState_;
 		}
 		if(backend.map_) backend.map_->CompleteRecording(submitted);
@@ -450,9 +493,10 @@ namespace NexusEngine {
 		if(rayTracing_) rayTracing_->Shutdown(*this);
 		if(map_) map_->Shutdown(*this);
 		rayTracing_.reset(); map_.reset(); current_ = nullptr;
-		ReleaseTexture(surface); ReleaseTexture(mask); constants_.clear();
+		ReleaseTexture(surface); ReleaseTexture(raySurface_); ReleaseTexture(mask); constants_.clear();
         graphConstants_.clear();
         paletteBuffers_.clear();
+        rayDepthPipeline_.Reset();
         maskedDepthPipeline_.Reset();
 		depthPipeline_.Reset(); root.Reset(); device.Reset();
 		resources = nullptr; queue = nullptr; descriptors = nullptr; bindless = nullptr;

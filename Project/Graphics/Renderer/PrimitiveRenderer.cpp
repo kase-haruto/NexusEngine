@@ -660,15 +660,39 @@ namespace NexusEngine {
                 objectPoses[index] = &pose;
             }
         }
-        std::vector<DeformationData> deformation(objectCount * model_.GetNodes().size());
-        for(size_t object = 0; object < objectCount; ++object) {
-            for(uint32_t node = 0; node < model_.GetNodes().size(); ++node) {
-                const auto prepared = PrepareDeformation(object, node, *objectPoses[object], frameIndex);
-                if(!prepared) {
+        // Every render pass consumes the same compact list of selected model nodes.
+        // The model library may contain a full copy of a GLB for each material variant.
+        struct ObjectNodes {
+            size_t begin, end, deformationOffset;
+        };
+        const size_t nodeCount = model_.GetNodes().size();
+        std::vector<ObjectNodes> objectNodes;
+        objectNodes.reserve(objectCount);
+        size_t deformationCount = 0;
+        for (const auto& object : renderScene_->primitives) {
+            size_t begin = std::min<size_t>(object.nodeBegin, nodeCount);
+            size_t end = std::clamp<size_t>(object.nodeEnd, begin, nodeCount);
+            if (object.nodeIndex != PrimitiveRenderItem::kAllNodes) {
+                if (object.nodeIndex >= begin && object.nodeIndex < end) {
+                    begin = object.nodeIndex;
+                    end = begin + 1;
+                } else {
+                    end = begin;
+                }
+            }
+            objectNodes.push_back({begin, end, deformationCount});
+            deformationCount += end - begin;
+        }
+        std::vector<DeformationData> deformation(deformationCount);
+        for (size_t object = 0; object < objectCount; ++object) {
+            const auto& nodes = objectNodes[object];
+            for (auto node = nodes.begin; node < nodes.end; ++node) {
+                const auto prepared = PrepareDeformation(object, static_cast<uint32_t>(node), *objectPoses[object], frameIndex);
+                if (!prepared) {
                     NEXUS_LOG_ERROR("Deformation", prepared.error().GetMessageText());
                     return;
                 }
-                deformation[object * model_.GetNodes().size() + node] = *prepared;
+                deformation[nodes.deformationOffset + node - nodes.begin] = *prepared;
             }
         }
 		const Matrix4x4 projection	= renderScene_->camera->viewProjectionMatrix;
@@ -842,9 +866,8 @@ namespace NexusEngine {
             const auto& object = renderScene_->primitives[objectIndex];
             const auto* objectPose = objectPoses[objectIndex];
             const auto& shadowNodeTransforms = objectPose->GetNodeWorldTransforms();
-			for(size_t nodeIndex = 0; nodeIndex < model_.GetNodes().size(); ++nodeIndex) {
-				if(object.nodeIndex != PrimitiveRenderItem::kAllNodes && object.nodeIndex != nodeIndex) continue;
-                if(nodeIndex < object.nodeBegin || nodeIndex >= object.nodeEnd) continue;
+            const auto& nodes = objectNodes[objectIndex];
+            for (auto nodeIndex = nodes.begin; nodeIndex < nodes.end; ++nodeIndex) {
 				const auto& node = model_.GetNodes()[nodeIndex];
 				for(const uint32_t meshIndex : node.meshIndices) {
 					const auto* mesh = model_.GetMesh(meshIndex);
@@ -854,7 +877,7 @@ namespace NexusEngine {
 					ShadowDrawItem draw;
 					draw.mesh		= mesh;
                     draw.deformation = mesh->GetDeformation();
-                    const auto& poseData = deformation[objectIndex * model_.GetNodes().size() + nodeIndex];
+                    const auto& poseData = deformation[nodes.deformationOffset + nodeIndex - nodes.begin];
                     draw.deformation.poseBuffer = poseData.poseBuffer;
                     draw.deformation.jointCount = poseData.jointCount;
                     draw.deformation.weightOffset = poseData.weightOffset;
@@ -872,7 +895,34 @@ namespace NexusEngine {
                         draw.deformationSource = &modelAsset_->meshes[meshIndex];
                         draw.morphWeights = objectPose->GetMorphWeights(static_cast<uint32_t>(nodeIndex));
                     }
-                    if ((object.assetAlphaBlend || object.assetAlphaCutoff >= 0) &&
+                    // glTF は primitive ごとに独立した MeshResource になる。
+                    // 別スロットの明示マテリアルで葉や標識の影を上書きしない。
+                    const auto& sections = mesh->GetSubmeshes();
+                    const uint32_t importedSlot = sections.size() == 1 ? sections.front().materialSlot : UINT32_MAX;
+                    if (importedSlot < model_.GetMaterials().size() && importedSlot < materialResources_.size() &&
+                        importedSlot >= object.materialBegin && model_.GetMaterials()[importedSlot].alphaCutoff >= 0 &&
+                        !object.assetSurface.AppliesTo(importedSlot, object.materialBegin)) {
+                        const auto& imported = model_.GetMaterials()[importedSlot];
+                        const auto& texture = materialResources_[importedSlot];
+                        draw.materialSlot = importedSlot;
+                        draw.alphaTexture = texture.textureRef.index;
+                        draw.alphaSampler = texture.samplerRef.index;
+                        draw.alphaCutoff = imported.alphaCutoff;
+                        float opacity = object.material.AppliesTo(importedSlot, object.materialBegin) ?
+                            object.material.baseColor[3] : imported.baseColorFactor[3];
+                        const auto localSlot = importedSlot - object.materialBegin;
+                        const auto saved = object.slotMaterialOverrides.find(localSlot);
+                        if (saved != object.slotMaterialOverrides.end() && saved->second.baseColor) {
+                            opacity = (*saved->second.baseColor)[3];
+                        }
+                        if (object.dynamicMaterial && localSlot == static_cast<uint32_t>(object.assetSurface.slot) &&
+                            object.dynamicMaterial->baseColor) {
+                            opacity = (*object.dynamicMaterial->baseColor)[3];
+                        }
+                        draw.alphaFactor = opacity * object.tint[3];
+                        draw.uvTransform = object.uvTransform;
+                        draw.projection = object.textureProjection;
+                    } else if ((object.assetAlphaBlend || object.assetAlphaCutoff >= 0) &&
                         object.materialBegin + static_cast<uint32_t>(object.assetSurface.slot) < materialResources_.size()) {
                         draw.materialSlot = object.materialBegin + static_cast<uint32_t>(object.assetSurface.slot);
                         const auto& gpu = materialResources_[draw.materialSlot];
@@ -970,10 +1020,8 @@ namespace NexusEngine {
             const auto* objectPose = objectPoses[objectIndex];
             const auto& nodeTransforms = objectPose->GetNodeWorldTransforms();
 			const Matrix4x4 instanceWorld = renderScene_->primitives[objectIndex].worldMatrix;
-			for(std::size_t nodeIndex = 0; nodeIndex < model_.GetNodes().size(); ++nodeIndex) {
-				const auto selectedNode = renderScene_->primitives[objectIndex].nodeIndex;
-				if(selectedNode != PrimitiveRenderItem::kAllNodes && selectedNode != nodeIndex) continue;
-                if(nodeIndex < renderScene_->primitives[objectIndex].nodeBegin || nodeIndex >= renderScene_->primitives[objectIndex].nodeEnd) continue;
+            const auto& nodes = objectNodes[objectIndex];
+            for (auto nodeIndex = nodes.begin; nodeIndex < nodes.end; ++nodeIndex) {
 				const ModelNode& node = model_.GetNodes()[nodeIndex];
 				if(node.meshIndices.empty()) continue;
 				const uint32_t skinIndex = model_.GetMeshSkinIndex(node.meshIndices.front());
@@ -994,7 +1042,7 @@ namespace NexusEngine {
 					const MeshResource* mesh = model_.GetMesh(meshIndex);
 					if(mesh == nullptr) continue;
                     drawData_.deformation = mesh->GetDeformation();
-                    const auto& poseData = deformation[objectIndex * model_.GetNodes().size() + nodeIndex];
+                    const auto& poseData = deformation[nodes.deformationOffset + nodeIndex - nodes.begin];
                     drawData_.deformation.poseBuffer = poseData.poseBuffer;
                     drawData_.deformation.jointCount = poseData.jointCount;
                     drawData_.deformation.weightOffset = poseData.weightOffset;
@@ -1020,7 +1068,7 @@ namespace NexusEngine {
                         }
                         const bool blended = part ? part->alphaBlend : assetSlot && object.assetAlphaBlend;
                         const bool unlit = part ? part->unlit : assetSlot && object.assetUnlit;
-                        drawData_.padding = part ? part->alphaCutoff : assetSlot ? object.assetAlphaCutoff : -1;
+                        drawData_.padding = part ? part->alphaCutoff : assetSlot ? object.assetAlphaCutoff : material.alphaCutoff;
                         drawData_.opticalPadding = {unlit ? 1U : 0U, blended ? 1U : 0U};
 						drawData_.samplerIndex				   = gpuMaterial.samplerRef.index;
 						drawData_.normalTextureIndex = gpuMaterial.normalRef.index;
