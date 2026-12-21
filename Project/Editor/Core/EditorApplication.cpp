@@ -80,7 +80,23 @@ namespace NexusEngine {
     }
 
     Result<void> EditorApplication::PrepareRender(const uint32_t width, const uint32_t height) {
-        return EditorRenderPreparation::Prepare(*this, width, height);
+        auto prepared = EditorRenderPreparation::Prepare(*this, width, height);
+        if (!prepared || !workspace_) return prepared;
+
+        const auto& settings = workspace_->EditorPreferences();
+        const auto applyCpuOptimizations = [&](PrimitiveRenderer* renderer) {
+            if (!renderer) return;
+            auto options = renderer->GetCpuOptimizationSettings();
+            if (options.cacheShadowCbvAddresses == settings.experimentalShadowDrawConstantVaReuse &&
+                options.reuseOpaqueMeshBindings == settings.experimentalMeshletBindingReuse) return;
+            options.cacheShadowCbvAddresses = settings.experimentalShadowDrawConstantVaReuse;
+            options.reuseOpaqueMeshBindings = settings.experimentalMeshletBindingReuse;
+            renderer->SetCpuOptimizationSettings(options);
+        };
+        applyCpuOptimizations(materialRenderer_);
+        // Preparation can adopt a new preview renderer. Apply the preferences to it before Graphics renders.
+        applyCpuOptimizations(cameraPreviewRenderer_.get());
+        return prepared;
     }
 
     ////////////////////////////////////////////////////////////////////////////////////////////

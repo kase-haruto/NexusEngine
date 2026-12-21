@@ -12,6 +12,37 @@
 
 namespace NexusEngine {
     ////////////////////////////////////////////////////////////////////////////////////////////
+
+    std::optional<EditorRayBudgets> EditorRendererDiagnostics::CurrentRayBudgets(const EditorApplication& app) {
+        if(!app.shadows_ || !app.optics_) return std::nullopt;
+        const EditorRayBudgets budgets{app.optics_->GetSettings().reflectionSamples,
+            app.shadows_->GetSettings().sampleCount, app.renderScene_.ddgi.raysPerProbe,
+            app.renderScene_.globalIllumination.samplesPerPixel};
+        return budgets.Valid() ? std::optional{budgets} : std::nullopt;
+    }
+
+    Result<void> EditorRendererDiagnostics::ApplyRayBudgets(EditorApplication& app, const EditorRayBudgets& budgets) {
+        if(!budgets.Valid() || !app.shadows_ || !app.optics_)
+            return std::unexpected(Error(ErrorCategory::Graphics, 70, "Invalid or unavailable ray budgets."));
+        const auto oldOptics = app.optics_->GetSettings();
+        auto optics = oldOptics;
+        auto shadows = app.shadows_->GetSettings();
+        optics.reflectionSamples = budgets.reflection;
+        shadows.sampleCount = budgets.shadow;
+        if(auto r = app.optics_->SetSettings(optics); !r) return r;
+        if(auto r = app.shadows_->SetSettings(shadows); !r) {
+            static_cast<void>(app.optics_->SetSettings(oldOptics));
+            return r;
+        }
+        auto& ddgi = app.renderScene_.ddgi;
+        if(ddgi.raysPerProbe != budgets.ddgi) {
+            ddgi.raysPerProbe = budgets.ddgi;
+            ++ddgi.revision; // Reallocate/reset through the normal DDGI path, never reuse differently sized history.
+        }
+        app.renderScene_.globalIllumination.samplesPerPixel = budgets.rtgi;
+        return {};
+    }
+
     void EditorRendererDiagnostics::DrawRenderingSettings(EditorApplication& app, const LocalizationService& text) {
         // 設定パネルのスクロール領域に描画する。シーン側の変更は次フレームの描画から反映される。
         const auto label = [&text](const char* key) {
@@ -21,6 +52,91 @@ namespace NexusEngine {
         auto& ddgi = app.renderScene_.ddgi;
         auto& baked = app.renderScene_.bakedLighting;
         auto& gi = app.renderScene_.globalIllumination;
+        if (app.workspace_) {
+            ImGui::SeparatorText(text.Text("render.rayPreset.title").c_str());
+            const auto stored = app.workspace_->EditorPreferences().rayQualityPreset;
+            const auto live = CurrentRayBudgets(app);
+            if(live) {
+                auto shown = stored.WithManual(*live);
+                const auto selected = shown.selected;
+                const auto name = [&](EditorRayPreset v) {
+                    switch(v) {
+                        case EditorRayPreset::Highest: return text.Text("render.rayPreset.highest");
+                        case EditorRayPreset::High: return text.Text("render.rayPreset.high");
+                        case EditorRayPreset::Custom: return text.Text("render.rayPreset.custom");
+                        default: return text.Text("render.rayPreset.unchanged");
+                    }
+                };
+                const auto activate = [&](EditorRayQuality candidate) {
+                    const auto requested = candidate.Selected();
+                    if(!requested) return;
+                    const auto apply = ApplyRayBudgets(app, *requested);
+                    if(!apply) { app.workspace_->Report(apply); return; }
+                    if(!app.workspace_->SaveRayQualityPreset(candidate)) {
+                        static_cast<void>(ApplyRayBudgets(app, *live));
+                        app.workspace_->Report(std::unexpected(Error(ErrorCategory::FileSystem, 150, text.Text("settings.saveFailed"))));
+                    }
+                };
+                ImGui::BeginDisabled(!stored.highest.Valid());
+                if(ImGui::BeginCombo(label("render.rayPreset.title").c_str(), name(selected).c_str())) {
+                    for(auto option : {EditorRayPreset::Highest, EditorRayPreset::High, EditorRayPreset::Custom}) {
+                        if(option == EditorRayPreset::Custom && !shown.custom.Valid()) continue;
+                        const auto title = name(option);
+                        if(ImGui::Selectable(title.c_str(), option == selected)) {
+                            auto candidate = shown;
+                            candidate.selected = option;
+                            activate(candidate);
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::EndDisabled();
+                const auto confirmTitle = label("render.rayPreset.captureTitle");
+                if(ImGui::Button(label("render.rayPreset.capture").c_str()))
+                    ImGui::OpenPopup(confirmTitle.c_str());
+                if(ImGui::BeginPopupModal(confirmTitle.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                    ImGui::TextWrapped("%s", text.Text("render.rayPreset.captureWarning").c_str());
+                    ImGui::Text(text.Text("render.rayPreset.configured").c_str(),
+                                live->reflection, live->shadow, live->ddgi, live->rtgi);
+                    if(ImGui::Button(label("render.rayPreset.captureConfirm").c_str())) {
+                        auto candidate = shown;
+                        candidate.highest = *live;
+                        candidate.selected = EditorRayPreset::Highest;
+                        activate(candidate);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::SameLine();
+                    if(ImGui::Button(label("render.rayPreset.captureCancel").c_str())) ImGui::CloseCurrentPopup();
+                    ImGui::EndPopup();
+                }
+                const auto actual = CurrentRayBudgets(app).value_or(*live);
+                ImGui::Text(text.Text("render.rayPreset.configured").c_str(),
+                            actual.reflection, actual.shadow, actual.ddgi, actual.rtgi);
+                const auto shadow = app.shadows_->GetSettings();
+                const auto shadowTechnique = app.shadows_->GetStatistics().technique;
+                const auto optics = app.optics_->GetSettings();
+                const char* active = "render.rayPreset.yes";
+                const char* inactive = "render.rayPreset.no";
+                const auto state = [&](bool on) { return text.Text(on ? active : inactive); };
+                ImGui::Text(text.Text("render.rayPreset.activity").c_str(),
+                    state(optics.enabled && optics.metallicReflections).c_str(),
+                    state(shadow.enabled && shadowTechnique == ShadowTechnique::RayTracing).c_str(),
+                    state(ddgi.enabled && !ddgi.freeze && app.optics_->IsDDGIActive()).c_str(),
+                    state(gi.enabled && app.materialRenderer_ && app.materialRenderer_->IsGlobalIlluminationActive()).c_str());
+                if(ddgi.enabled) {
+                    const auto effective = app.optics_->GetDDGIDrawData();
+                    if(app.optics_->IsDDGIActive())
+                        ImGui::Text(text.Text("render.rayPreset.ddgiLive").c_str(),
+                                    effective.counts[3], app.optics_->GetDDGIFrameCount());
+                    ImGui::TextWrapped("%s", text.Text("render.rayPreset.ddgiWarmup").c_str());
+                }
+                if(shadow.enabled && shadowTechnique == ShadowTechnique::RayTracing && !shadow.softShadow)
+                    ImGui::TextUnformatted(text.Text("render.rayPreset.hardShadow").c_str());
+                ImGui::TextWrapped("%s", text.Text("render.rayPreset.help").c_str());
+            }
+        }
+        bool manualCommit = false;
+
         if (app.shadows_ && ImGui::CollapsingHeader(label("render.settings.shadows").c_str())) {
             const auto capabilities = app.shadows_->GetCapabilities();
             const auto statistics = app.shadows_->GetStatistics();
@@ -32,9 +148,21 @@ namespace NexusEngine {
             ImGui::Text(text.Text("render.settings.ray_tracing_tier_s").c_str(), tier.c_str());
             const std::string technique =
                 statistics.technique == ShadowTechnique::RayTracing
-                    ? text.Text("render.settings.raytracing")
+                    ? text.Text(statistics.rayTracingWithNativeAlpha ? "render.settings.raytracing_native_alpha"
+                        : (statistics.rayTracingWithMaskedShadowMap
+                            ? "render.settings.raytracing_masked_map" : "render.settings.raytracing"))
                     : (statistics.technique == ShadowTechnique::ShadowMap ? text.Text("render.settings.shadowmap") : text.Text("render.settings.off"));
             ImGui::Text(text.Text("render.settings.current_shadow_technique_s").c_str(), technique.c_str());
+            const char* reason = nullptr;
+            switch (statistics.fallbackReason) {
+                case ShadowFallbackReason::None: break;
+                case ShadowFallbackReason::UnsupportedDevice: reason = "render.settings.shadow_fallback_gpu"; break;
+                case ShadowFallbackReason::RayTracingFailure: reason = "render.settings.shadow_fallback_error"; break;
+                case ShadowFallbackReason::AutoAlphaMaterials: reason = "render.settings.shadow_fallback_auto_alpha"; break;
+                case ShadowFallbackReason::UnsupportedAlphaMaterials: reason = "render.settings.shadow_fallback_alpha"; break;
+                case ShadowFallbackReason::NoOpaqueCasters: reason = "render.settings.shadow_fallback_opaque"; break;
+            }
+            if (reason) ImGui::TextWrapped("%s", text.Text(reason).c_str());
             ImGui::Text(text.Text("render.settings.blas_count_u_tlas_instances_u").c_str(), statistics.blasCount,
                         statistics.tlasInstanceCount);
             ImGui::Text(text.Text("render.settings.blas_builds_llu_tlas_builds_llu_updates_llu").c_str(),
@@ -59,6 +187,7 @@ namespace NexusEngine {
                 settings.sampleCount = static_cast<uint32_t>(samples);
                 changed = true;
             }
+            manualCommit |= ImGui::IsItemDeactivatedAfterEdit();
             changed |= ImGui::DragFloat(label("render.settings.shadow_map_bias").c_str(), &settings.shadowMapBias, 0.0001f, 0, 0.1f, "%.4f");
             changed |= ImGui::DragFloat(label("render.settings.shadow_map_extent").c_str(), &settings.shadowMapExtent, 1, 1, 1000);
             changed |= ImGui::DragFloat(label("render.settings.ray_tmax").c_str(), &settings.rayTMax, 1, 1, 100000);
@@ -99,6 +228,7 @@ namespace NexusEngine {
             if (ImGui::SliderInt(label("render.settings.ddgi_rays_x32").c_str(), &rayLevel, 0, 7)) {
                 ddgi.raysPerProbe = static_cast<uint32_t>(rayLevel + 1) * 32;
             }
+            manualCommit |= ImGui::IsItemDeactivatedAfterEdit();
             ImGui::SliderFloat(label("render.settings.ddgi_hysteresis").c_str(), &ddgi.hysteresis, 0, .995f);
             ImGui::SliderFloat(label("render.settings.ddgi_intensity").c_str(), &ddgi.intensity, 0, 10);
             ImGui::DragFloat(label("render.settings.ddgi_normal_bias").c_str(), &ddgi.normalBias, .001f, 0, 1);
@@ -121,6 +251,7 @@ namespace NexusEngine {
             if (ImGui::SliderInt(label("render.settings.gi_samples_per_pixel").c_str(), &giSamples, 1, 64)) {
                 gi.samplesPerPixel = static_cast<uint32_t>(giSamples);
             }
+            manualCommit |= ImGui::IsItemDeactivatedAfterEdit();
             if (ImGui::SliderInt(label("render.settings.gi_diffuse_segments").c_str(), &giBounces, 1, 4)) {
                 gi.maxBounces = static_cast<uint32_t>(giBounces);
             }
@@ -205,6 +336,7 @@ namespace NexusEngine {
                 settings.reflectionSamples = static_cast<uint32_t>(reflectionSamples);
                 changed = true;
             }
+            manualCommit |= ImGui::IsItemDeactivatedAfterEdit();
             int bounces = static_cast<int>(settings.maxBounces);
             if (ImGui::SliderInt(label("render.settings.max_optical_bounces").c_str(), &bounces, 1, 12)) {
                 settings.maxBounces = static_cast<uint32_t>(bounces);
@@ -301,6 +433,30 @@ namespace NexusEngine {
             }
         }
 
+        if (app.materialRenderer_ && ImGui::CollapsingHeader(label("render.settings.render_visibility").c_str())) {
+            auto& settings = app.materialRenderer_->GetVisibilitySettings();
+            ImGui::Checkbox(label("render.settings.object_frustum").c_str(), &settings.frustum);
+            ImGui::DragFloat(label("render.settings.max_cull_distance").c_str(), &settings.maxDistance, 1.f, 0.f, 100000.f, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Checkbox(label("render.settings.show_culling_bounds").c_str(), &settings.showBounds);
+            if (settings.showBounds) ImGui::TextWrapped("%s", text.Text("render.settings.culling_bounds_legend").c_str());
+            const auto& stats = app.materialRenderer_->GetVisibilityStatistics();
+            const auto value = [](uint64_t count) { return static_cast<unsigned long long>(count); };
+            const float culledPercent = stats.candidates ? static_cast<float>(
+                100.0 * double(stats.frustumRejected + stats.distanceRejected) / double(stats.candidates)) : 0.f;
+            ImGui::Text(text.Text("render.settings.culling_objects").c_str(), value(stats.candidates), value(stats.visible), value(stats.submitted), culledPercent);
+            ImGui::Text(text.Text("render.settings.culling_reasons").c_str(), value(stats.frustumRejected), value(stats.distanceRejected), value(stats.withoutBounds));
+            ImGui::Text(text.Text("render.settings.culling_draws").c_str(), value(stats.drawCommands), value(stats.meshDispatches), value(stats.submittedTriangles));
+            if (app.shadows_) {
+                const auto shadow = app.shadows_->GetStatistics();
+                const auto report = [&](const char* labelKey, const ShadowVisibilityStatistics& p) {
+                    ImGui::Text(text.Text("render.settings.culling_shadow_draws").c_str(), text.Text(labelKey).c_str(),
+                        value(p.meshCandidates), value(p.meshesRejected), value(p.drawCommands), value(p.submittedTriangles));
+                };
+                report("render.settings.culling_receivers", shadow.receivers);
+                report("render.settings.culling_casters", shadow.casters);
+            }
+        }
+
         if (app.materialRenderer_ && ImGui::CollapsingHeader(label("render.settings.mesh_shader").c_str())) {
             const bool available = app.materialRenderer_->AreMeshShadersAvailable();
             ImGui::TextUnformatted(available ? text.Text("render.settings.mesh_shader_tier_1_pipeline_ready").c_str()
@@ -312,12 +468,33 @@ namespace NexusEngine {
             int mode = static_cast<int>(settings.visualization);
             const auto modeChoices = text.Text("render.settings.normal") + '\0' +
                 text.Text("render.settings.meshlet_color") + '\0' +
-                text.Text("render.settings.culling_result") + '\0';
+                text.Text("render.settings.culling_result") + '\0' +
+                text.Text("render.settings.meshlet_cull_game_camera") + '\0';
             if (ImGui::Combo(label("render.settings.debug_visualization").c_str(), &mode, modeChoices.c_str())) {
                 settings.visualization = static_cast<MeshletVisualization>(mode);
             }
+            if (available && settings.enabled && UsesGameCameraForMeshletDebug(settings.visualization)) {
+                const char* status = !app.renderScene_.meshletDebugGameViewProjection
+                    ? "render.settings.meshlet_game_camera_missing"
+                    : settings.visualization == MeshletVisualization::CullingResult
+                        ? "render.settings.meshlet_game_camera_result" : "render.settings.meshlet_game_camera_hide";
+                ImGui::TextWrapped("%s", text.Text(status).c_str());
+                ImGui::TextWrapped("%s", text.Text("render.settings.meshlet_game_camera_scope").c_str());
+            }
             ImGui::EndDisabled();
         }
+        // Slider changes affect rendering immediately, but drag frames never do synchronous project file I/O.
+        if(app.workspace_ && manualCommit) {
+            if(const auto live = CurrentRayBudgets(app)) {
+                const auto previous = app.workspace_->EditorPreferences().rayQualityPreset;
+                const auto manual = previous.WithManual(*live);
+                if(manual != previous && !app.workspace_->SaveRayQualityPreset(manual)) {
+                    if(const auto saved = previous.Selected()) static_cast<void>(ApplyRayBudgets(app, *saved));
+                    app.workspace_->Report(std::unexpected(Error(ErrorCategory::FileSystem, 150, text.Text("settings.saveFailed"))));
+                }
+            }
+        }
+
     }
 
     ////////////////////////////////////////////////////////////////////////////////////////////

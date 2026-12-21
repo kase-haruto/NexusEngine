@@ -34,6 +34,7 @@ namespace NexusEngine {
 		/** \brief AS BackendだけがGeometry Resourceを非所有参照する */
 		[[nodiscard]] void* GetNativeResource() const noexcept;
 		[[nodiscard]] uint32_t GetStride() const noexcept;
+        [[nodiscard]] uint64_t GetGpuAddress() const noexcept;
 		void Commit(void* nativeResource, uint32_t sizeInBytes, uint32_t stride, uint32_t vertexCount);
 		void Bind(void* nativeCommandList) const noexcept;
 		class Impl;

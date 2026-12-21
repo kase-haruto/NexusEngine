@@ -3,6 +3,7 @@
 // c++
 #include <array>
 #include <cstdint>
+#include <cstddef>
 #include <filesystem>
 #include "Graphics/PostProcess/PostProcessSettings.h"
 #include "Graphics/PostProcess/ScreenEffect.h"
@@ -39,6 +40,7 @@ namespace NexusEngine {
 		bool enableDred = kDefaultGraphicsDiagnosticsEnabled;
 		bool useWarpAdapter = false;
 		bool enableVSync = true;
+        uint8_t backBufferCount = 2; //< 2 または 3。既存の clearColor 前のパディングを使う
 		std::array<float, 4> clearColor = { 0.08f, 0.12f, 0.20f, 1.0f }; // Linear Rec.709 RGB; alpha is linear.
 		std::filesystem::path shaderDirectory = L"Shaders";
 		std::filesystem::path assetDirectory = L"Resources/Assets";
@@ -48,5 +50,11 @@ namespace NexusEngine {
 		uint32_t rtvDescriptorCapacity = 256; //< BackBufferとRenderTarget用RTV数
 		uint32_t dsvDescriptorCapacity = 128; //< Depth/Shadow用DSV数
 	};
+
+    static_assert(offsetof(GraphicsSystemDesc, backBufferCount) ==
+        offsetof(GraphicsSystemDesc, enableVSync) + sizeof(bool));
+    static_assert(offsetof(GraphicsSystemDesc, clearColor) ==
+        (offsetof(GraphicsSystemDesc, enableVSync) + sizeof(bool) + alignof(float) - 1) /
+        alignof(float) * alignof(float));
 
 } // namespace NexusEngine

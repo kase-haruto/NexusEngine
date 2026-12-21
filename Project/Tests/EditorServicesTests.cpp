@@ -18,6 +18,7 @@
 #include "ThirdParty/imgui/imgui.h"
 #include "ThirdParty/ImGuizmo/ImGuizmo.h"
 #include "Runtime/Rendering/RenderSceneExtractor.h"
+#include "Runtime/Application/DisplaySettings.h"
 #include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
 #include "Runtime/Scene/Components/AnimationPlayerComponent.h"
 #include "Graphics/Model/ModelAssetLibrary.h"
@@ -1346,6 +1347,60 @@ void MaterialEditorLayoutAndDraftTests() {
     std::ifstream saved(*base);
     assert(std::string(std::istreambuf_iterator<char>(saved), {}) == graph);
 }
+void DisplayPreferencesPersistence() {
+    const auto uuid = CreateUuid();
+    assert(uuid);
+    const auto root = std::filesystem::temp_directory_path() / ("NexusDisplayPreferences-" + *uuid);
+    const auto config = root / "Config";
+    const auto display = config / "Display.settings";
+    std::filesystem::create_directories(config);
+
+    EditorSettingsStore preferences;
+    preferences.Load(root);
+    assert(!preferences.editor.tripleBuffering && preferences.editor.displayVSync);
+    assert(preferences.SetTripleBuffering(false) && preferences.SetDisplayVSync(true));
+    assert(!std::filesystem::exists(display));
+    std::ofstream(display) << "unknownSetting \"keep me\"\n";
+
+    assert(preferences.SetTripleBuffering(true) && preferences.SetDisplayVSync(false));
+    EditorSettingsStore restored;
+    restored.Load(root);
+    assert(restored.editor.tripleBuffering && !restored.editor.displayVSync);
+    assert(LoadBackBufferCount(config) == 3 && !LoadDisplayVSync(config));
+    assert(restored.SetTripleBuffering(false) && restored.SetDisplayVSync(true));
+    preferences.Load(root);
+    assert(!preferences.editor.tripleBuffering && preferences.editor.displayVSync);
+    assert(LoadBackBufferCount(config) == 2 && LoadDisplayVSync(config));
+    {
+        std::ifstream input(display);
+        const std::string saved(std::istreambuf_iterator<char>(input), {});
+        assert(saved.find("backBufferCount \"2\"") != std::string::npos);
+        assert(saved.find("enableVSync \"true\"") != std::string::npos);
+        assert(saved.find("unknownSetting \"keep me\"") != std::string::npos);
+    }
+
+    // 末尾にゴミがある最後の行が正しい先行行より優先される。別キーの保存でも有効値に化けない。
+    std::ofstream(display, std::ios::trunc) << "backBufferCount \"3\"\nbackBufferCount \"3\"abc\n"
+        "enableVSync \"false\"\nenableVSync \"false\"abc\nunknownSetting \"keep me\"\n";
+    preferences.Load(root);
+    assert(!preferences.editor.tripleBuffering && preferences.editor.displayVSync);
+    assert(preferences.SetTripleBuffering(true));
+    assert(LoadBackBufferCount(config) == 3 && LoadDisplayVSync(config));
+    assert(preferences.SetDisplayVSync(false));
+    assert(LoadBackBufferCount(config) == 3 && !LoadDisplayVSync(config));
+
+    // VSyncも単独で同じ不正値を正しい値で上書きできる。
+    std::ofstream(display, std::ios::trunc) << "backBufferCount \"3\"\n"
+        "enableVSync \"false\"\nenableVSync \"false\"abc\n";
+    preferences.Load(root);
+    assert(preferences.editor.tripleBuffering && preferences.editor.displayVSync);
+    assert(preferences.SetDisplayVSync(false));
+    assert(LoadBackBufferCount(config) == 3 && !LoadDisplayVSync(config));
+
+    std::filesystem::remove(display);
+    std::filesystem::remove(config);
+    std::filesystem::remove(root);
+}
 void CacheAndWorkspaceIntegration() {
     BufferedLogBuffer buffer; uint64_t version = 0;
     assert(buffer.SnapshotIfChanged(version)); assert(!buffer.SnapshotIfChanged(version));
@@ -1381,6 +1436,48 @@ void CacheAndWorkspaceIntegration() {
     std::ofstream(settingsRoot / "Config/Editor.settings", std::ios::trunc) << "giMode \"Invalid\"\n";
     giSettings.Load(settingsRoot);
     assert(giSettings.editor.giMode == "Off");
+    assert(!giSettings.editor.experimentalShadowDrawConstantVaReuse && !giSettings.editor.experimentalMeshletBindingReuse);
+    assert(!giSettings.editor.experimentalRetainedRenderPreparation);
+    static_assert(EditorRetainedPreparationMode::Resolve(false, {}, {}) == EditorRetainedPreparationMode{});
+    static_assert(EditorRetainedPreparationMode::Resolve(true, {}, {}) == EditorRetainedPreparationMode{true, true});
+    static_assert(EditorRetainedPreparationMode::Resolve(true, false, {}) == EditorRetainedPreparationMode{false, true});
+    static_assert(EditorRetainedPreparationMode::Resolve(false, {}, true) == EditorRetainedPreparationMode{false, true});
+    static_assert([] {
+        EditorRetainedPreparationMode mode;
+        return mode.Update({true, true}) && !mode.Update({true, true}) && mode.Update({}) &&
+            !mode.Update({}) && mode.Update({true, true});
+    }());
+    // Rendering experiments round-trip separately, remain project-local, and do not change GI.
+    giSettings.editor.giMode = "Baked";
+    for(const bool shadow : {false, true}) for(const bool mesh : {false, true}) {
+        giSettings.editor.experimentalShadowDrawConstantVaReuse = shadow;
+        giSettings.editor.experimentalMeshletBindingReuse = mesh;
+        giSettings.editor.experimentalRetainedRenderPreparation = shadow != mesh;
+        assert(giSettings.SaveEditor());
+        EditorSettingsStore restored; restored.Load(settingsRoot);
+        assert(restored.editor.experimentalShadowDrawConstantVaReuse == shadow);
+        assert(restored.editor.experimentalMeshletBindingReuse == mesh);
+        assert(restored.editor.experimentalRetainedRenderPreparation == (shadow != mesh));
+        assert(restored.editor.giMode == "Baked");
+    }
+    const auto another = settingsRoot / "OtherProject";
+    std::filesystem::create_directories(another / "Config");
+    EditorSettingsStore newProject; newProject.Load(another);
+    assert(!newProject.editor.experimentalShadowDrawConstantVaReuse && !newProject.editor.experimentalMeshletBindingReuse);
+    assert(!newProject.editor.experimentalRetainedRenderPreparation);
+    giSettings.editor.experimentalRetainedRenderPreparation = true;
+    assert(giSettings.editor.ResetExperimentalCpuOptimizations());
+    assert(!giSettings.editor.experimentalRetainedRenderPreparation);
+    assert(!giSettings.editor.ResetExperimentalCpuOptimizations() && giSettings.editor.giMode == "Baked");
+    assert(giSettings.SaveEditor());
+    EditorSettingsStore reset; reset.Load(settingsRoot);
+    assert(!reset.editor.experimentalShadowDrawConstantVaReuse && !reset.editor.experimentalMeshletBindingReuse);
+    std::ofstream(settingsRoot / "Config/Editor.settings", std::ios::trunc)
+        << "experimentalShadowDrawConstantVaReuse \"yes\"\nexperimentalMeshletBindingReuse \"1\"\n"
+        << "experimentalRetainedRenderPreparation \"True\"\n";
+    reset.Load(settingsRoot);
+    assert(!reset.editor.experimentalShadowDrawConstantVaReuse && !reset.editor.experimentalMeshletBindingReuse);
+    assert(!reset.editor.experimentalRetainedRenderPreparation);
     // 旧Propertiesだけを表示していた設定を、Sceneや他の個人設定を変えずDetailsへ移行する。
     EditorSettingsStore legacySettings; legacySettings.Load(std::filesystem::absolute("Project"));
     legacySettings.user.panels["Details"] = false; legacySettings.user.panels["Properties"] = true;
@@ -2127,6 +2224,7 @@ int main(int argc, char** argv) {
     EditorToolbarTests();
     EditorTitleMenuTests();
     EditorToolbarSettingsTests();
+    DisplayPreferencesPersistence();
     AxisWidgetInteraction();
     ComponentAndAssetEditing();
     RuntimePropertyEditing();

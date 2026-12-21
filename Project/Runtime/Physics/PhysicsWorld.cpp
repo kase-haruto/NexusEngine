@@ -34,6 +34,7 @@
 #include <numbers>
 #include <stdexcept>
 #include <tuple>
+#include <vector>
 
 namespace NexusEngine {
 CollisionMatrix DefaultCollisionMatrix() noexcept {
@@ -252,9 +253,46 @@ struct PhysicsWorld::Impl {
     /** \brief 全入力を検証後、同じScene内の世代付きEntityIdをBodyへ同期する */
     Result<void> Sync(Scene& value) {
         if(thread!=std::this_thread::get_id()) return std::unexpected(Failure("Physics requires its owner thread."));
+        const auto* rigidStorage = value.FindStorage<RigidBodyComponent>();
+        const auto* colliderStorage = value.FindStorage<ColliderComponent>();
+        const auto rigidCount = rigidStorage ? rigidStorage->GetSize() : 0;
+        const auto colliderCount = colliderStorage ? colliderStorage->GetSize() : 0;
+        std::vector<uint32_t> candidateIndices;
+        candidateIndices.reserve((std::min)(rigidCount + colliderCount, value.GetEntityCount()));
+        if (rigidCount + colliderCount > value.entitySlots_.size() / 4) {
+            // 対象の密度が高いSceneではslot順の一走査で候補を確定し、ソートを避ける。
+            for (size_t i = 0; i < value.entitySlots_.size(); ++i) {
+                const auto index = static_cast<uint32_t>(i);
+                if (value.entitySlots_[i].alive &&
+                    ((rigidStorage && rigidStorage->Get(index)) || (colliderStorage && colliderStorage->Get(index)))) {
+                    candidateIndices.push_back(index);
+                }
+            }
+        } else {
+            // 疎なSceneでは物理Componentだけを読み、元のForEachEntityと同じslot順に揃える。
+            if (rigidStorage) {
+                const auto indices = rigidStorage->GetEntityIndices();
+                candidateIndices.insert(candidateIndices.end(), indices.begin(), indices.end());
+            }
+            if (colliderStorage) {
+                for (const auto index : colliderStorage->GetEntityIndices()) {
+                    if (!rigidStorage || !rigidStorage->Get(index)) {
+                        candidateIndices.push_back(index);
+                    }
+                }
+            }
+            std::sort(candidateIndices.begin(), candidateIndices.end());
+        }
+        const auto forEachCandidate = [&](const auto& inspect) {
+            // 検証・適用ともに元の構造変更ガードを維持する。
+            Scene::IterationGuard guard(value.iterationDepth_);
+            for (const auto index : candidateIndices) {
+                inspect(value.GetEntity({index, value.entitySlots_[index].generation}));
+            }
+        };
         // 全入力を先に検証する。不正Entityの検出前に一部bodyだけ更新しない。
         bool valid=true; size_t count=0; std::set<uint64_t> keep;
-        value.ForEachEntity([&](Entity entity) {
+        forEachCandidate([&](Entity entity) {
             RigidBodyComponent component;
             if(!ResolvePhysicsBody(entity,component)) return;
             keep.insert(Key(entity.GetId()));
@@ -292,7 +330,7 @@ struct PhysicsWorld::Impl {
             wakeDynamics=true;
             api.RemoveBody(it->second.id); api.DestroyBody(it->second.id); it=bodies.erase(it);
         }
-        value.ForEachEntity([&](Entity entity) {
+        forEachCandidate([&](Entity entity) {
             RigidBodyComponent component;
             if(!ResolvePhysicsBody(entity,component)) return;
             const auto pose=ResolveBodyPose(value, entity, component.motion);

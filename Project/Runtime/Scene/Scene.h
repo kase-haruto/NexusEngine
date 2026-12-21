@@ -158,7 +158,30 @@ namespace NexusEngine {
 		template<typename... Components, typename Function>
 		void ForEach(Function&& function);
 
+        // Required components and optional lookups are borrowed read-only during one visit.
+        // Uses the usual structural mutation guard; neither storage handles nor a cache escape the visit.
+        template<typename... Components> struct OptionalReads {};
+
+        template<typename... Required, typename... Optional, typename Function>
+        void ForEachWithOptionalRead(OptionalReads<Optional...>, Function&& function) {
+            static_assert(sizeof...(Optional) > 0);
+            static_assert(((!std::is_const_v<Optional> && !std::is_reference_v<Optional>) && ...));
+            const std::tuple<const ComponentStorage<Optional>*...> optional {
+                std::as_const(*this).FindStorage<Optional>()...
+            };
+            ForEach<Required...>([&](Entity entity, Required&... required) {
+                // ForEach already checked the living slot and supplies the current generation.
+                const uint32_t index = entity.GetId().index;
+                std::apply([&](auto*... storage) {
+                    function(entity, std::as_const(required)..., (storage ? storage->Get(index) : nullptr)...);
+                }, optional);
+            });
+        }
+
 	private:
+		friend class TransformSystem;
+		friend class PhysicsWorld;
+
 		struct EntitySlot {
 			uint32_t generation = 1; //< 再利用時に古いEntity Handleを無効化する世代番号
 			bool alive = false;       //< 現在Entityとして公開されているか

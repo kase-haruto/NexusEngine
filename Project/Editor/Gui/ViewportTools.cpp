@@ -1083,6 +1083,31 @@ void ViewportTools::DrawSceneGuides(float x, float y, float width, float height)
         localLine({-.3f,.2f,0},{.3f,.2f,0}); localLine({.3f,.2f,0},{0,.5f,0}); localLine({0,.5f,0},{-.3f,.2f,0});
         localLine({}, {0,0,1});
     }
+    // アイコン用の短いガイドとは別に、実際にカリングに使用した視錐台を示す。
+    if (frame_->meshletDebugGameViewProjection) {
+        if (const auto inverse = TryInverse(*frame_->meshletDebugGameViewProjection)) {
+            std::array<Vector3, 8> corners;
+            bool valid = true;
+            for (size_t i = 0; i < corners.size(); ++i) {
+                const auto p = Unproject({i % 4 == 0 || i % 4 == 3 ? -1.f : 1.f,
+                    i % 4 < 2 ? -1.f : 1.f, i < 4 ? 0.f : 1.f}, *inverse);
+                if (!p) {
+                    valid = false;
+                    break;
+                }
+                corners[i] = *p;
+            }
+            if (valid) {
+                constexpr ImU32 gameColor = IM_COL32(115, 205, 255, 245);
+                for (size_t i = 0; i < 4; ++i) {
+                    const auto next = (i + 1) % 4;
+                    line(corners[i], corners[next], gameColor);
+                    line(corners[i + 4], corners[next + 4], gameColor);
+                    line(corners[i], corners[i + 4], gameColor);
+                }
+            }
+        }
+    }
     scene.ForEach<TransformComponent,DirectionalLightComponent>([&](Entity entity,TransformComponent& transform,DirectionalLightComponent& light) {
         if(!light.IsValid()) return;
         // The component stores surface-to-light; arrows show photons travelling in the opposite direction.

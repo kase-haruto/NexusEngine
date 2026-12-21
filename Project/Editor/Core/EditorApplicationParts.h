@@ -64,6 +64,8 @@ namespace NexusEngine {
          * \param app Editorのセッションと描画資源の所有者。
          */
         static void DrawRenderingSettings(EditorApplication& app, const LocalizationService& text);
+        [[nodiscard]] static Result<void> ApplyRayBudgets(EditorApplication& app, const EditorRayBudgets& budgets);
+        [[nodiscard]] static std::optional<EditorRayBudgets> CurrentRayBudgets(const EditorApplication& app);
         /** \brief 有効な主カメラの重複を診断する。
          * \param app Editorのセッションと描画資源の所有者。
          * \param preview 現在描画対象になっているLevel。

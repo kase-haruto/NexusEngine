@@ -1,8 +1,14 @@
 #include "OpticalBackend.h"
 #include <algorithm>
+#include <array>
+#include <execution>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <chrono>
+#include <Windows.h>
+#include <new>
+#include <unordered_set>
 #include "Graphics/Core/CommandQueue.h"
 #include "Graphics/Descriptor/BindlessDescriptorTable.h"
 #include "Graphics/Renderer/GraphicsContext.h"
@@ -19,6 +25,31 @@
 
 namespace NexusEngine {
 	namespace {
+        bool OpticalPreparationRequested() noexcept {
+            // 比較試験で明示的に 0 を指定した場合のみ全件再構築する。
+            static const bool enabled = [] {
+                wchar_t value[2]{};
+                return GetEnvironmentVariableW(L"NEXUS_TEST_OPTICAL_CACHE", value, 2) != 1 || value[0] != L'0';
+            }();
+            return enabled;
+        }
+
+        bool OpticalPreparationProfileRequested() noexcept {
+            static const bool enabled = [] {
+                wchar_t value[2]{};
+                return GetEnvironmentVariableW(L"NEXUS_TEST_OPTICAL_CACHE_LOG", value, 2) == 1 && value[0] == L'1';
+            }();
+            return enabled;
+        }
+
+        bool ParallelOpticalComparisonRequested() noexcept {
+            // 同じキャッシュ条件で逐次比較の計測結果を取得できるようにする。
+            static const bool enabled = [] {
+                wchar_t value[2]{};
+                return GetEnvironmentVariableW(L"NEXUS_TEST_PARALLEL_OPTICS", value, 2) != 1 || value[0] != L'0';
+            }();
+            return enabled;
+        }
 		Result<void> UploadBuffer(ID3D12Device* device, uint64_t size, Microsoft::WRL::ComPtr<ID3D12Resource>& buffer) {
 			D3D12_HEAP_PROPERTIES heap {}; heap.Type = D3D12_HEAP_TYPE_UPLOAD;
 			D3D12_RESOURCE_DESC desc {}; desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
@@ -46,6 +77,9 @@ namespace NexusEngine {
 		const auto hr = static_cast<ID3D12Device*>(device)->QueryInterface(IID_PPV_ARGS(&device_));
 		if(FAILED(hr)) return std::unexpected(MakeDirectXError(70, hr, "Optical Device5 unavailable."));
 		metadata_.resize(frames); hitTables_.resize(frames); activeGenerations_.resize(frames);
+        if (OpticalPreparationRequested()) {
+            preparationCache_.Configure(frames);
+        }
 		auto result = factory->CreateConstantBuffer(constants_, sizeof(Constants));
 		if(!result) return result;
 		result=factory->CreateConstantBuffer(probeConstants_,sizeof(Constants));if(!result) return result;
@@ -284,184 +318,387 @@ namespace NexusEngine {
 	Result<ShaderResourceRef> OpticalBackend::Render(GraphicsContext& context, void* nativeCommands, const Matrix4x4& vp,
 		const DirectionalLightData& light, std::span<const OpticalDrawItem> draws,
 		std::span<const OpticalSurfaceMaterial> materials, const OpticalSettings& settings, const std::array<float, 3>& ambientIrradiance, const EnvironmentDrawData& environment, const GlobalIlluminationSettings& gi, const BakedLightingDrawData& baked, const DDGISettings& ddgi) {
-		bool optical=false,localReflections=false;
-		// Unused materials in the shared asset must not enable a full-screen ray/filter pass.
-		for(const auto& draw:draws) {
-			if(!draw.geometry.mesh || !draw.geometry.mesh->IsInitialized())
-				return std::unexpected(Error(ErrorCategory::Graphics,70,"Optical mesh is invalid."));
-			for(const auto& sub:draw.geometry.mesh->GetSubmeshes()) {
-				if(sub.materialSlot>=materials.size()) return std::unexpected(Error(ErrorCategory::Graphics,70,"Optical material slot out of range."));
-				auto m=materials[sub.materialSlot];
-                if (draw.assetSurface.AppliesTo(sub.materialSlot, draw.materialBegin)) {
-                    draw.assetSurface.Apply(m.color, m.pbr, m.emissiveOcclusion);
-                }
-                if(draw.material.AppliesTo(sub.materialSlot, draw.materialBegin))
-                    draw.material.Apply(m.color, m.pbr, m.emissiveOcclusion);
-                if (draw.slotMaterialOverrides) {
-                    const auto layer = draw.slotMaterialOverrides->find(sub.materialSlot - draw.materialBegin);
-                    if (layer != draw.slotMaterialOverrides->end()) {
-                        layer->second.Apply(m.color, m.pbr, m.emissiveOcclusion);
+        const uint32_t frame = context.GetFrameIndex();
+        const bool cacheRequested = OpticalPreparationRequested();
+        const bool cacheCandidate = cacheRequested && supported_ && settings.enabled &&
+            settings.metallicReflections && !gi.enabled;
+        const auto cpuStart = cacheRequested ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        const auto recordPreparation = [&](const char* mode, bool reused, bool rebuilt) {
+            if (!cacheRequested) {
+                return;
+            }
+            const double elapsed = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - cpuStart).count();
+            preparationCache_.RecordStatistics(reused, rebuilt, elapsed);
+            const auto& stats = preparationCache_.GetStatistics();
+            if (OpticalPreparationProfileRequested() && (stats.checked == 1 || stats.checked % 120 == 0)) {
+                NEXUS_LOG_INFO("Optics.Preparation", std::format(
+                    "CPU preparation mode={} checked={} reused={} rebuilt={} bypassed={} last_ms={:.3f}",
+                    mode, stats.checked, stats.reused, stats.rebuilt, stats.bypassed, stats.lastCpuMilliseconds));
+            }
+        };
+        auto drawView = [](const OpticalDrawItem& draw) noexcept -> OpticalPreparationDrawView {
+            const auto* mesh = draw.geometry.mesh;
+            if (!mesh || !mesh->IsInitialized()) {
+                return {draw, 0, {}};
+            }
+            return {draw, mesh->GetGeometryGeneration(), mesh->GetSubmeshes()};
+        };
+        // Allocator slot の Fence は GraphicsSystem で待機済み。比較中は現在のスロットを読める。
+        const auto canReuseSlot = [&] {
+            return preparationCache_.SlotReady(frame) && pipelineReady_ &&
+                frame < metadata_.size() && metadata_[frame] && hitTables_[frame] && scene_.GetTlasAddress(frame) != 0;
+        };
+        constexpr uint8_t transformChanged = 1;
+        constexpr uint8_t hasSkin = 2;
+        std::vector<uint8_t> differences;
+        bool matches = cacheCandidate && preparationCache_.MatchesMaterials(draws.size(), materials);
+        if (matches) {
+            struct DrawRange {
+                size_t begin;
+                size_t end;
+            };
+            const auto& cache = preparationCache_;
+            const auto& rayScene = scene_;
+            const auto matchesRange = [&](const DrawRange& range) noexcept {
+                for (size_t i = range.begin; i < range.end; ++i) {
+                    const auto& draw = draws[i];
+                    if (!cache.MatchesSurface(i, drawView(draw))) {
+                        return false;
+                    }
+                    if (!differences.empty()) {
+                        const auto& geometry = draw.geometry;
+                        const bool changed = !rayScene.MatchesTransform(frame, i, geometry.world);
+                        const bool skinned = !geometry.jointPalette.empty();
+                        differences[i] = static_cast<uint8_t>((changed ? transformChanged : 0) | (skinned ? hasSkin : 0));
                     }
                 }
-                if (draw.dynamicMaterial && sub.materialSlot == draw.materialBegin + static_cast<uint32_t>(draw.assetSurface.slot)) {
-                    draw.dynamicMaterial->Apply(m.color, m.pbr, m.emissiveOcclusion);
+                return true;
+            };
+            if (draws.size() >= 4096 && ParallelOpticalComparisonRequested()) {
+                if (canReuseSlot()) {
+                    differences.resize(draws.size());
                 }
-				localReflections|=settings.enabled && settings.metallicReflections && m.pbr[0]>0 && (m.pbr[1]<.5f || m.metallicRoughnessTexture.IsValid());
-				optical|=m.optics.IsOptical();
+                // 描画入力とキャッシュを読み取るだけの連続範囲を割り当てる。
+                // 差分フラグは範囲ごとに独立し、全範囲が一致した場合にだけ使用する。
+                std::array<DrawRange, 8> ranges{};
+                const size_t chunkSize = draws.size() / ranges.size();
+                const size_t remainder = draws.size() % ranges.size();
+                size_t begin = 0;
+                for (size_t i = 0; i < ranges.size(); ++i) {
+                    const size_t end = begin + chunkSize + (i < remainder);
+                    ranges[i] = {begin, end};
+                    begin = end;
+                }
+                matches = std::all_of(std::execution::par, ranges.cbegin(), ranges.cend(), matchesRange);
+            } else {
+                matches = matchesRange({0, draws.size()});
+            }
+        }
+        std::vector<size_t> graphDraws;
+        std::vector<std::string_view> graphs;
+        const auto graphSource = [](const OpticalDrawItem& draw) -> const std::string& {
+            return draw.graph.parameters[3] ? draw.graph.program->dynamicSwitchSource : draw.graph.program->pixelSource;
+        };
+        const auto collectGraphs = [&] {
+            std::unordered_set<const std::string*> seenSources;
+            std::unordered_set<std::string_view> uniqueSources;
+            for (size_t i = 0; i < draws.size(); ++i) {
+                if (draws[i].graph.program) {
+                    graphDraws.push_back(i);
+                    const auto& source = graphSource(draws[i]);
+                    if (seenSources.insert(&source).second && uniqueSources.insert(source).second) {
+                        graphs.push_back(source);
+                    }
+                }
+            }
+            std::ranges::sort(graphs);
+        };
+        bool collectedGraphs = false;
+        if (matches && !pipelineGraphs_.empty()) {
+            collectGraphs();
+            collectedGraphs = true;
+            // Graphのstate objectが変わると、全スロットのhit identifierを作り直す。
+            matches = std::ranges::equal(graphs, pipelineGraphs_);
+        }
+        if (cacheRequested && !matches) {
+            preparationCache_.Invalidate();
+        }
+        // BLAS/TLAS とヒットテーブルは前回提出したスロットの所有を維持する。
+        bool reusePreparation = matches && (!differences.empty() || canReuseSlot());
+        // カメラ・照明・DDGI は毎回更新する。形状と材質が一致した場合だけ
+        // スロットごとの移動差分を収集し、別スロットで進行中の GPU 入力には触れない。
+        std::vector<RayTracingScene::RigidChange> changes;
+        std::vector<RayTracingScene::SkinChange> skins;
+        if (reusePreparation) {
+            for (size_t index = 0; index < draws.size(); ++index) {
+                const uint8_t flags = differences.empty() ? 0 : differences[index];
+                if (!differences.empty() && flags == 0) {
+                    continue;
+                }
+                const auto& geometry = draws[index].geometry;
+                const bool skinned = differences.empty() ? !geometry.jointPalette.empty() : (flags & hasSkin) != 0;
+                if (skinned) {
+                    if (!scene_.CanUpdateSkin(frame, index)) {
+                        reusePreparation = false;
+                        changes.clear();
+                        skins.clear();
+                        break;
+                    }
+                    skins.push_back({index, &geometry});
+                }
+                const bool changed = differences.empty() ? !scene_.MatchesTransform(frame, index, geometry.world)
+                    : (flags & transformChanged) != 0;
+                if (changed) {
+                    changes.push_back({index, geometry.world});
+                }
+            }
+        }
+        if (!reusePreparation || !changes.empty() || !skins.empty()) {
+            // 途中失敗や記録破棄後に部分更新したメタデータを再使用しない。
+            preparationCache_.InvalidateSlot(frame);
+        }
+        bool optical = false;
+        bool localReflections = reusePreparation;
+        bool canCaptureSnapshot = cacheCandidate && !matches;
+        if (!reusePreparation) {
+			// Unused materials in the shared asset must not enable a full-screen ray/filter pass.
+			for(const auto& draw:draws) {
+				if(!draw.geometry.mesh || !draw.geometry.mesh->IsInitialized())
+					return std::unexpected(Error(ErrorCategory::Graphics,70,"Optical mesh is invalid."));
+                const auto& ranges = draw.geometry.mesh->GetSubmeshes();
+                // 既存の材質走査に合わせ、動的な Draw が一つでもあれば CPU キーの
+                // スナップショット構築前に止める。静的パスの判定や描画値は変えない。
+                if (canCaptureSnapshot && !OpticalPreparationCache::CanCaptureDraw(
+                    {draw, draw.geometry.mesh->GetGeometryGeneration(), ranges})) {
+                    canCaptureSnapshot = false;
+                }
+				for(const auto& sub:ranges) {
+					if(sub.materialSlot>=materials.size()) return std::unexpected(Error(ErrorCategory::Graphics,70,"Optical material slot out of range."));
+					auto m=materials[sub.materialSlot];
+                    if (draw.assetSurface.AppliesTo(sub.materialSlot, draw.materialBegin)) {
+                        draw.assetSurface.Apply(m.color, m.pbr, m.emissiveOcclusion);
+                    }
+                    if(draw.material.AppliesTo(sub.materialSlot, draw.materialBegin))
+                        draw.material.Apply(m.color, m.pbr, m.emissiveOcclusion);
+                    if (draw.slotMaterialOverrides) {
+                        const auto layer = draw.slotMaterialOverrides->find(sub.materialSlot - draw.materialBegin);
+                        if (layer != draw.slotMaterialOverrides->end()) {
+                            layer->second.Apply(m.color, m.pbr, m.emissiveOcclusion);
+                        }
+                    }
+                    if (draw.dynamicMaterial && sub.materialSlot == draw.materialBegin + static_cast<uint32_t>(draw.assetSurface.slot)) {
+                        draw.dynamicMaterial->Apply(m.color, m.pbr, m.emissiveOcclusion);
+                    }
+					localReflections|=settings.enabled && settings.metallicReflections && m.pbr[0]>0 && (m.pbr[1]<.5f || m.metallicRoughnessTexture.IsValid());
+					optical|=m.optics.IsOptical();
+				}
 			}
-		}
+        }
+        const bool hasAuthoredOptics = optical;
 		optical|=localReflections;
-		if(((!settings.enabled || !optical) && !gi.enabled && !ddgi.enabled) || draws.empty()) return ShaderResourceRef {};
+        if (((!settings.enabled || !optical) && !gi.enabled && !ddgi.enabled) || draws.empty()) {
+            recordPreparation("no-optical-pass", false, false);
+            return ShaderResourceRef {};
+        }
 		if(!supported_) {
+            recordPreparation("no-dxr", false, false);
 			if(!warned_) { NEXUS_LOG_WARNING("Optics", "DXR GI/optical rendering unavailable; using raster/IBL fallback."); warned_ = true; }
 			return ShaderResourceRef {};
 		}
-		for(const auto& material : materials) {
-			const auto& o = material.optics;
-			if(!std::isfinite(o.reflectivity) || o.reflectivity < 0 || o.reflectivity > 1 ||
-				!std::isfinite(o.transmission) || o.transmission < 0 || o.transmission > 1 ||
-				!std::isfinite(o.indexOfRefraction) || o.indexOfRefraction < 1 || o.indexOfRefraction > 3)
-				return std::unexpected(Error(ErrorCategory::Graphics, 70, "Invalid optical material coefficients."));
-			for(float value : o.absorption) if(!std::isfinite(value) || value < 0)
-				return std::unexpected(Error(ErrorCategory::Graphics, 70, "Invalid absorption coefficient."));
-		}
+        // 一致済みのキャッシュ内の材質は初回生成時に全件検証済み。
+        if (!reusePreparation) {
+			for(const auto& material : materials) {
+				const auto& o = material.optics;
+				if(!std::isfinite(o.reflectivity) || o.reflectivity < 0 || o.reflectivity > 1 ||
+					!std::isfinite(o.transmission) || o.transmission < 0 || o.transmission > 1 ||
+					!std::isfinite(o.indexOfRefraction) || o.indexOfRefraction < 1 || o.indexOfRefraction > 3)
+					return std::unexpected(Error(ErrorCategory::Graphics, 70, "Invalid optical material coefficients."));
+				for(float value : o.absorption) if(!std::isfinite(value) || value < 0)
+					return std::unexpected(Error(ErrorCategory::Graphics, 70, "Invalid absorption coefficient."));
+			}
+        }
 		const auto inverse = TryInverse(vp);
 		if(!inverse) return std::unexpected(Error(ErrorCategory::Graphics, 70, "Optical camera matrix is singular."));
-        std::vector<std::string_view> graphs;
-        for (const auto& draw : draws) {
-            if (draw.graph.program) {
-                graphs.push_back(draw.graph.parameters[3] ? draw.graph.program->dynamicSwitchSource : draw.graph.program->pixelSource);
+        if (!reusePreparation) {
+            if (!collectedGraphs) {
+                collectGraphs();
             }
-        }
-        std::ranges::sort(graphs);
-        graphs.erase(std::unique(graphs.begin(), graphs.end()), graphs.end());
-        if (!pipelineReady_ || !std::ranges::equal(graphs, pipelineGraphs_)) {
-            if (pipelineReady_) {
-                // 旧 state object とシェーダーテーブルを参照するフレームの完了を待つ。
-                const auto idle = queue_->WaitForIdle();
-                if (!idle) {
-                    return std::unexpected(idle.error());
+            if (!pipelineReady_ || !std::ranges::equal(graphs, pipelineGraphs_)) {
+                preparationCache_.Invalidate();
+                if (pipelineReady_) {
+                    // 旧 state object とシェーダーテーブルを参照するフレームの完了を待つ。
+                    const auto idle = queue_->WaitForIdle();
+                    if (!idle) {
+                        return std::unexpected(idle.error());
+                    }
                 }
-            }
-            pipelineReady_ = false;
-            std::vector<std::string> sources;
-            sources.reserve(graphs.size());
-            for (const auto graph : graphs) {
-                sources.emplace_back(graph);
-            }
-            auto result = CreatePipeline(sources);
-            if (!result) {
-                return std::unexpected(result.error());
-            }
-            pipelineGraphs_ = std::move(sources);
-            if (!pipelineGraphs_.empty()) {
-                NEXUS_LOG_INFO("Optics", "Material Graph evaluators installed in the DXR hit pipeline.");
+                pipelineReady_ = false;
+                std::vector<std::string> sources;
+                sources.reserve(graphs.size());
+                for (const auto graph : graphs) {
+                    sources.emplace_back(graph);
+                }
+                auto result = CreatePipeline(sources);
+                if (!result) {
+                    return std::unexpected(result.error());
+                }
+                pipelineGraphs_ = std::move(sources);
+                if (!pipelineGraphs_.empty()) {
+                    NEXUS_LOG_INFO("Optics", "Material Graph evaluators installed in the DXR hit pipeline.");
+                }
             }
         }
 		const bool screenPass=(settings.enabled && optical) || gi.enabled;
 		if(localReflections) {auto filter=CreateReflectionFilter();if(!filter) return std::unexpected(std::move(filter.error()));}
 		if(screenPass) {auto resized = Resize(context.GetRenderWidth(), context.GetRenderHeight()); if(!resized) return std::unexpected(std::move(resized.error()));}
 		if(ddgi.enabled) {auto prepared=ddgi_.Prepare(ddgi);if(!prepared) return std::unexpected(std::move(prepared.error()));}
-		instances_.clear(); geometries_.clear(); accelerationDraws_.clear(); hitGroupOffsets_.clear();
+        size_t instanceBytes = 0;
+        uint64_t hitTableBytes = 0;
         bool hasAlphaGeometry = false;
-		auto& active = activeGenerations_.at(context.GetFrameIndex()); active.clear();
-		for(const auto& draw : draws) {
-			const auto* mesh = draw.geometry.mesh;
-			if(!mesh || !mesh->IsInitialized()) return std::unexpected(Error(ErrorCategory::Graphics, 70, "Optical mesh is invalid."));
-			const auto worldInverse = TryInverse(draw.geometry.world);
-			if(!worldInverse) return std::unexpected(Error(ErrorCategory::Graphics, 70, "Optical instance transform is singular."));
-			auto views = GetViews(*mesh); if(!views) return std::unexpected(std::move(views.error()));
-			active.push_back(mesh->GetGeometryGeneration());
-			InstanceData instance; instance.normalTransform = Transpose(*worldInverse);
-			hitGroupOffsets_.push_back(static_cast<uint32_t>(geometries_.size()));
-			instance.geometryBase[0] = static_cast<uint32_t>(geometries_.size()); instances_.push_back(instance);
-			accelerationDraws_.push_back(draw.geometry);
-			for(const auto& submesh : mesh->GetSubmeshes()) {
-				if(submesh.materialSlot >= materials.size()) return std::unexpected(Error(ErrorCategory::Graphics, 70, "Optical material slot out of range."));
-				auto m = materials[submesh.materialSlot]; GeometryData geometry;
-                // Rasterと同じCPU値をFrame metadataへコピーし、共有Materialは書き換えない。
-                if (draw.assetSurface.AppliesTo(submesh.materialSlot, draw.materialBegin)) {
-                    draw.assetSurface.Apply(m.color, m.pbr, m.emissiveOcclusion);
-                    if (draw.graph.program) {
-                        const auto& source = draw.graph.parameters[3] ? draw.graph.program->dynamicSwitchSource : draw.graph.program->pixelSource;
-                        const auto entry = std::ranges::lower_bound(pipelineGraphs_, source);
-                        geometry.graphParameters = draw.graph.parameters;
-                        geometry.graphParameters[2] = static_cast<uint32_t>(entry - pipelineGraphs_.begin() + 1);
-                        geometry.graphBaseColor = draw.graph.baseColor;
-                        geometry.graphPbr = draw.graph.pbr;
-                        geometry.graphEmissive = draw.graph.emissive;
-                        geometry.graphCamera = draw.graph.camera;
-                        geometry.graphTint = draw.tint;
-                    }
-                    if (draw.assetUnlit) {
-                        geometry.graphParameters[3] |= 8;
-                    }
+        const D3D12_RANGE noReads{0, 0};
+        void* mapped = nullptr;
+        auto& data = metadata_.at(frame);
+        auto& hitTable = hitTables_.at(frame);
+        const auto setGraphMetadata = [&](GeometryData& geometry, const OpticalDrawItem& draw) {
+            const auto entry = std::ranges::lower_bound(pipelineGraphs_, graphSource(draw));
+            geometry.graphParameters = draw.graph.parameters;
+            geometry.graphParameters[2] = static_cast<uint32_t>(entry - pipelineGraphs_.begin() + 1);
+            geometry.graphBaseColor = draw.graph.baseColor;
+            geometry.graphPbr = draw.graph.pbr;
+            geometry.graphEmissive = draw.graph.emissive;
+            geometry.graphCamera = draw.graph.camera;
+            geometry.graphTint = draw.tint;
+        };
+        if (reusePreparation) {
+            instanceBytes = preparationCache_.InstanceBytes();
+            hitTableBytes = preparationCache_.HitTableBytes();
+            hasAlphaGeometry = preparationCache_.HasAlpha();
+            if (!graphDraws.empty()) {
+                // 現在のスロットのGraph領域だけを上書きし、通常材質とhit tableは保持する。
+                const auto hr = data->Map(0, &noReads, &mapped);
+                if (FAILED(hr)) {
+                    return std::unexpected(MakeDirectXError(70, hr, "Graph optical metadata Map failed."));
                 }
-                if(draw.material.AppliesTo(submesh.materialSlot, draw.materialBegin))
-                    draw.material.Apply(m.color, m.pbr, m.emissiveOcclusion);
-                if (draw.slotMaterialOverrides) {
-                    const auto layer = draw.slotMaterialOverrides->find(submesh.materialSlot - draw.materialBegin);
-                    if (layer != draw.slotMaterialOverrides->end()) {
-                        layer->second.Apply(m.color, m.pbr, m.emissiveOcclusion);
-                    }
-                }
-                if (draw.dynamicMaterial && submesh.materialSlot == draw.materialBegin + static_cast<uint32_t>(draw.assetSurface.slot)) {
-                    draw.dynamicMaterial->Apply(m.color, m.pbr, m.emissiveOcclusion);
-                }
-                geometry.indices = {static_cast<uint32_t>(instances_.size() - 1), (*views)->indexView.index, mesh->vertexBuffer_.GetStride(),
-					mesh->indexBuffer_.GetFormat() == IndexFormat::UInt32 ? 1U : 0U, submesh.firstIndex,
-					static_cast<uint32_t>(submesh.vertexOffset), m.texture.index, m.sampler.index};
-				for(size_t i = 0; i < 4; ++i) geometry.color[i] = m.color[i] * draw.tint[i];
-				geometry.optical = {m.optics.reflectivity, m.optics.transmission, m.optics.indexOfRefraction, 0};
-                if (draw.geometry.materialSlot == submesh.materialSlot) {
-                    if (draw.geometry.alphaBlend) {
-                        geometry.graphParameters[3] |= 4;
-                        hasAlphaGeometry = true;
-                    } else if (draw.geometry.alphaCutoff >= 0) {
-                        geometry.graphParameters[3] |= 2;
-                        geometry.optical[3] = draw.geometry.alphaCutoff;
-                        hasAlphaGeometry = true;
+                constexpr size_t graphOffset = offsetof(GeometryData, graphParameters);
+                for (const size_t drawIndex : graphDraws) {
+                    const auto& draw = draws[drawIndex];
+                    size_t geometryIndex = preparationCache_.FirstSubmesh(drawIndex);
+                    for (const auto& submesh : draw.geometry.mesh->GetSubmeshes()) {
+                        const size_t offset = instanceBytes + geometryIndex * sizeof(GeometryData) + graphOffset;
+                        ++geometryIndex;
+                        if (!draw.assetSurface.AppliesTo(submesh.materialSlot, draw.materialBegin)) {
+                            continue;
+                        }
+                        GeometryData geometry;
+                        setGraphMetadata(geometry, draw);
+                        if (draw.assetUnlit) {
+                            geometry.graphParameters[3] |= 8;
+                        }
+                        if (draw.geometry.materialSlot == submesh.materialSlot) {
+                            if (draw.geometry.alphaBlend) {
+                                geometry.graphParameters[3] |= 4;
+                            } else if (draw.geometry.alphaCutoff >= 0) {
+                                geometry.graphParameters[3] |= 2;
+                            }
+                        }
+                        std::memcpy(static_cast<uint8_t*>(mapped) + offset,
+                            reinterpret_cast<const uint8_t*>(&geometry) + graphOffset, sizeof(GeometryData) - graphOffset);
                     }
                 }
-				geometry.pbr = m.pbr;
-                geometry.pbr[3] = materials[submesh.materialSlot].pbr[3];
-                geometry.uvTransform = draw.uvTransform;
-                geometry.textureProjection = draw.assetSurface.AppliesTo(submesh.materialSlot, draw.materialBegin) && draw.assetProjection[0] > 0 ?
-                    draw.assetProjection : draw.textureProjection;
-				geometry.emissiveOcclusion = m.emissiveOcclusion;
-				geometry.extraMaps = {m.emissiveTexture.index, m.emissiveSampler.index, m.occlusionTexture.index, m.occlusionSampler.index};
-				geometry.maps = {m.normalTexture.index, m.normalSampler.index, m.metallicRoughnessTexture.index, m.metallicRoughnessSampler.index};
-				std::copy(m.optics.absorption.begin(), m.optics.absorption.end(), geometry.absorption.begin()); geometries_.push_back(geometry);
+                data->Unmap(0, nullptr);
+            }
+        } else {
+			instances_.clear(); geometries_.clear(); accelerationDraws_.clear(); hitGroupOffsets_.clear();
+			auto& active = activeGenerations_.at(context.GetFrameIndex()); active.clear();
+			for(const auto& draw : draws) {
+				const auto* mesh = draw.geometry.mesh;
+				if(!mesh || !mesh->IsInitialized()) return std::unexpected(Error(ErrorCategory::Graphics, 70, "Optical mesh is invalid."));
+				const auto worldInverse = TryInverse(draw.geometry.world);
+				if(!worldInverse) return std::unexpected(Error(ErrorCategory::Graphics, 70, "Optical instance transform is singular."));
+				auto views = GetViews(*mesh); if(!views) return std::unexpected(std::move(views.error()));
+				active.push_back(mesh->GetGeometryGeneration());
+				InstanceData instance; instance.normalTransform = Transpose(*worldInverse);
+				hitGroupOffsets_.push_back(static_cast<uint32_t>(geometries_.size()));
+				instance.geometryBase[0] = static_cast<uint32_t>(geometries_.size()); instances_.push_back(instance);
+				accelerationDraws_.push_back(draw.geometry);
+				for(const auto& submesh : mesh->GetSubmeshes()) {
+					if(submesh.materialSlot >= materials.size()) return std::unexpected(Error(ErrorCategory::Graphics, 70, "Optical material slot out of range."));
+					auto m = materials[submesh.materialSlot]; GeometryData geometry;
+                    // Rasterと同じCPU値をFrame metadataへコピーし、共有Materialは書き換えない。
+                    if (draw.assetSurface.AppliesTo(submesh.materialSlot, draw.materialBegin)) {
+                        draw.assetSurface.Apply(m.color, m.pbr, m.emissiveOcclusion);
+                        if (draw.graph.program) {
+                            setGraphMetadata(geometry, draw);
+                        }
+                        if (draw.assetUnlit) {
+                            geometry.graphParameters[3] |= 8;
+                        }
+                    }
+                    if(draw.material.AppliesTo(submesh.materialSlot, draw.materialBegin))
+                        draw.material.Apply(m.color, m.pbr, m.emissiveOcclusion);
+                    if (draw.slotMaterialOverrides) {
+                        const auto layer = draw.slotMaterialOverrides->find(submesh.materialSlot - draw.materialBegin);
+                        if (layer != draw.slotMaterialOverrides->end()) {
+                            layer->second.Apply(m.color, m.pbr, m.emissiveOcclusion);
+                        }
+                    }
+                    if (draw.dynamicMaterial && submesh.materialSlot == draw.materialBegin + static_cast<uint32_t>(draw.assetSurface.slot)) {
+                        draw.dynamicMaterial->Apply(m.color, m.pbr, m.emissiveOcclusion);
+                    }
+                    geometry.indices = {static_cast<uint32_t>(instances_.size() - 1), (*views)->indexView.index, mesh->vertexBuffer_.GetStride(),
+						mesh->indexBuffer_.GetFormat() == IndexFormat::UInt32 ? 1U : 0U, submesh.firstIndex,
+						static_cast<uint32_t>(submesh.vertexOffset), m.texture.index, m.sampler.index};
+					for(size_t i = 0; i < 4; ++i) geometry.color[i] = m.color[i] * draw.tint[i];
+					geometry.optical = {m.optics.reflectivity, m.optics.transmission, m.optics.indexOfRefraction, 0};
+                    if (draw.geometry.materialSlot == submesh.materialSlot) {
+                        if (draw.geometry.alphaBlend) {
+                            geometry.graphParameters[3] |= 4;
+                            hasAlphaGeometry = true;
+                        } else if (draw.geometry.alphaCutoff >= 0) {
+                            geometry.graphParameters[3] |= 2;
+                            geometry.optical[3] = draw.geometry.alphaCutoff;
+                            hasAlphaGeometry = true;
+                        }
+                    }
+					geometry.pbr = m.pbr;
+                    geometry.pbr[3] = materials[submesh.materialSlot].pbr[3];
+                    geometry.uvTransform = draw.uvTransform;
+                    geometry.textureProjection = draw.assetSurface.AppliesTo(submesh.materialSlot, draw.materialBegin) && draw.assetProjection[0] > 0 ?
+                        draw.assetProjection : draw.textureProjection;
+					geometry.emissiveOcclusion = m.emissiveOcclusion;
+					geometry.extraMaps = {m.emissiveTexture.index, m.emissiveSampler.index, m.occlusionTexture.index, m.occlusionSampler.index};
+					geometry.maps = {m.normalTexture.index, m.normalSampler.index, m.metallicRoughnessTexture.index, m.metallicRoughnessSampler.index};
+					std::copy(m.optics.absorption.begin(), m.optics.absorption.end(), geometry.absorption.begin()); geometries_.push_back(geometry);
+				}
 			}
-		}
-		const size_t instanceBytes = instances_.size() * sizeof(InstanceData);
-		const size_t geometryBytes = geometries_.size() * sizeof(GeometryData);
-		if(instanceBytes + geometryBytes > (std::numeric_limits<uint32_t>::max)())
-			return std::unexpected(Error(ErrorCategory::Graphics, 70, "Optical metadata exceeds raw-address range."));
-		auto& data = metadata_.at(context.GetFrameIndex());
-		if(!data || data->GetDesc().Width < instanceBytes + geometryBytes) {
-			auto result = UploadBuffer(device_.Get(), instanceBytes + geometryBytes, data);
-			if(!result) return std::unexpected(std::move(result.error()));
-		}
-		void* mapped = nullptr; const D3D12_RANGE noReads {0, 0}; const auto hr = data->Map(0, &noReads, &mapped);
-		if(FAILED(hr)) return std::unexpected(MakeDirectXError(70, hr, "Optical Frame metadata Map failed."));
-		std::memcpy(mapped, instances_.data(), instanceBytes);
-		std::memcpy(static_cast<uint8_t*>(mapped) + instanceBytes, geometries_.data(), geometryBytes); data->Unmap(0, nullptr);
-		auto& hitTable = hitTables_.at(context.GetFrameIndex());
-		const uint64_t hitTableBytes = geometries_.size() * uint64_t(64);
-		if(!hitTable || hitTable->GetDesc().Width < hitTableBytes) {
-			auto result = UploadBuffer(device_.Get(), hitTableBytes, hitTable);
-			if(!result) return std::unexpected(std::move(result.error()));
-		}
-		// 実行中の全フレームから参照されなくなった属性viewだけを回収する。
-		// 通常更新時にQueueを停止せず、形状の世代交代による使用量を制限する。
-		for(auto it = views_.begin(); it != views_.end();) {
-			const bool retained = std::any_of(activeGenerations_.begin(), activeGenerations_.end(), [&](const auto& frame) {
-				return std::find(frame.begin(), frame.end(), it->first) != frame.end();
-			});
-			if(!retained) { ReleaseViews(it->second); it = views_.erase(it); } else ++it;
-		}
-		bindless_->CollectGarbage(queue_->GetCompletedFenceValue());
+			instanceBytes = instances_.size() * sizeof(InstanceData);
+			const size_t geometryBytes = geometries_.size() * sizeof(GeometryData);
+			if(instanceBytes + geometryBytes > (std::numeric_limits<uint32_t>::max)())
+				return std::unexpected(Error(ErrorCategory::Graphics, 70, "Optical metadata exceeds raw-address range."));
+			if(!data || data->GetDesc().Width < instanceBytes + geometryBytes) {
+				auto result = UploadBuffer(device_.Get(), instanceBytes + geometryBytes, data);
+				if(!result) return std::unexpected(std::move(result.error()));
+			}
+			const auto hr = data->Map(0, &noReads, &mapped);
+			if(FAILED(hr)) return std::unexpected(MakeDirectXError(70, hr, "Optical Frame metadata Map failed."));
+			std::memcpy(mapped, instances_.data(), instanceBytes);
+			std::memcpy(static_cast<uint8_t*>(mapped) + instanceBytes, geometries_.data(), geometryBytes); data->Unmap(0, nullptr);
+			hitTableBytes = geometries_.size() * uint64_t(64);
+			if(!hitTable || hitTable->GetDesc().Width < hitTableBytes) {
+				auto result = UploadBuffer(device_.Get(), hitTableBytes, hitTable);
+				if(!result) return std::unexpected(std::move(result.error()));
+			}
+			// 実行中の全フレームから参照されなくなった属性viewだけを回収する。
+			// 通常更新時にQueueを停止せず、形状の世代交代による使用量を制限する。
+			for(auto it = views_.begin(); it != views_.end();) {
+				const bool retained = std::any_of(activeGenerations_.begin(), activeGenerations_.end(), [&](const auto& generations) {
+					return std::find(generations.begin(), generations.end(), it->first) != generations.end();
+				});
+				if(!retained) { ReleaseViews(it->second); it = views_.erase(it); } else ++it;
+			}
+			bindless_->CollectGarbage(queue_->GetCompletedFenceValue());
+        }
 		Constants constants; constants.environment = environment; constants.inverseViewProjection = *inverse;
         constants.probeTrace[3] = hasAlphaGeometry ? 1U : 0U;
 		constants.lightDirection = {light.direction[0], light.direction[1], light.direction[2], light.intensity};
@@ -481,23 +718,78 @@ namespace NexusEngine {
 		initialState_ = state_; recording_ = true;
 		const uint32_t timingBase=context.GetFrameIndex()*5;
 		BeginTimings(commands.Get(),context.GetFrameIndex());
-		auto update = scene_.Update(commands.Get(), context.GetFrameIndex(), accelerationDraws_, hitGroupOffsets_);
-		if(!update) {
-            return std::unexpected(std::move(update.error()));
+        if (!changes.empty()) {
+            // 法線用の逆転置行列だけを更新し、geometryBase と材質領域は保持する。
+            const auto hr = data->Map(0, &noReads, &mapped);
+            if (FAILED(hr)) {
+                return std::unexpected(MakeDirectXError(70, hr, "Rigid optical metadata Map failed."));
+            }
+            for (const auto& change : changes) {
+                const auto inverseWorld = TryInverse(change.world);
+                if (!inverseWorld) {
+                    data->Unmap(0, nullptr);
+                    return std::unexpected(Error(ErrorCategory::Graphics, 70, "Optical instance transform is singular."));
+                }
+                const auto normal = Transpose(*inverseWorld);
+                const auto offset = change.index * sizeof(InstanceData) + offsetof(InstanceData, normalTransform);
+                std::memcpy(static_cast<uint8_t*>(mapped) + offset, &normal, sizeof(normal));
+            }
+            data->Unmap(0, nullptr);
         }
-        const auto tableMap = hitTable->Map(0, &noReads, &mapped);
-        if(FAILED(tableMap)) {
-            return std::unexpected(MakeDirectXError(70, tableMap, "Optical HitTable Map failed."));
+        if (reusePreparation && (!changes.empty() || !skins.empty())) {
+            auto update = scene_.UpdateRigid(commands.Get(), frame, changes, skins);
+            if (!update) {
+                return std::unexpected(std::move(update.error()));
+            }
         }
-        for(uint32_t i = 0; i < geometries_.size(); ++i) {
-            auto* record = static_cast<uint8_t*>(mapped) + static_cast<size_t>(i) * 64;
-            const auto vertices = scene_.GetVertexAddress(context.GetFrameIndex(), geometries_[i].indices[0]);
-            std::memset(record, 0, 64);
-            std::memcpy(record, hitIdentifier_.data(), hitIdentifier_.size());
-            std::memcpy(record + 32, &vertices, sizeof(vertices));
-            std::memcpy(record + 40, &i, sizeof(i));
+        if (!reusePreparation) {
+			auto update = scene_.Update(commands.Get(), context.GetFrameIndex(), accelerationDraws_, hitGroupOffsets_);
+			if(!update) {
+                return std::unexpected(std::move(update.error()));
+            }
+            const auto tableMap = hitTable->Map(0, &noReads, &mapped);
+            if(FAILED(tableMap)) {
+                return std::unexpected(MakeDirectXError(70, tableMap, "Optical HitTable Map failed."));
+            }
+            for(uint32_t i = 0; i < geometries_.size(); ++i) {
+                auto* record = static_cast<uint8_t*>(mapped) + static_cast<size_t>(i) * 64;
+                const auto vertices = scene_.GetVertexAddress(context.GetFrameIndex(), geometries_[i].indices[0]);
+                std::memset(record, 0, 64);
+                std::memcpy(record, hitIdentifier_.data(), hitIdentifier_.size());
+                std::memcpy(record + 32, &vertices, sizeof(vertices));
+                std::memcpy(record + 40, &i, sizeof(i));
+            }
+            hitTable->Unmap(0, nullptr);
         }
-        hitTable->Unmap(0, nullptr);
+
+        // 新しい値を所有する CPU キーを登録する。確定は録画後かつ提出成功した
+        // スロットだけであり、キャンセルや失敗で古い GPU テーブルを有効にしない。
+        bool reusableSnapshot = matches;
+        if (canCaptureSnapshot && localReflections && !hasAuthoredOptics) {
+            try {
+                preparationCache_.BeginSnapshot(draws.size(), materials);
+                reusableSnapshot = true;
+                for (const auto& draw : draws) {
+                    if (!preparationCache_.AppendDraw(drawView(draw))) {
+                        reusableSnapshot = false;
+                        break;
+                    }
+                }
+                if (reusableSnapshot) {
+                    preparationCache_.Seal(hasAlphaGeometry, instanceBytes, hitTableBytes);
+                }
+            } catch (const std::bad_alloc&) {
+                // CPU キャッシュの追加メモリを確保できなくても、このフレームは
+                // すでに通常経路で記録済みなので光学描画は継続する。
+                reusableSnapshot = false;
+            }
+            if (!reusableSnapshot) {
+                preparationCache_.Invalidate();
+            }
+        }
+        const char* cacheMode = !skins.empty() ? "updated-skin" : !changes.empty() ? "updated-rigid" : reusePreparation ? "reused-static" : reusableSnapshot ? "rebuilt-static" :
+            !cacheCandidate || hasAuthoredOptics || !pipelineGraphs_.empty() ? "legacy-optical-mode" : "legacy-draw-input";
+        recordPreparation(cacheMode, reusePreparation, reusableSnapshot && !reusePreparation);
 		commands->EndQuery(timingQueries_.Get(),D3D12_QUERY_TYPE_TIMESTAMP,timingBase+1);
 		const auto base = shaderTable_->GetGPUVirtualAddress();
 		D3D12_DISPATCH_RAYS_DESC probeDispatch {};
@@ -562,11 +854,15 @@ namespace NexusEngine {
 		// UAVからSRVへ遷移し、Rasterが光学出力・GIを読む前に書き込みを完了させる。
 		OutputBarrier(commands.Get(), output_.Get(), state_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 		OutputBarrier(commands.Get(), giOutput_.Get(), state_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE); state_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        if (reusableSnapshot) {
+            preparationCache_.RecordReady(frame);
+        }
 		return outputSrv_;
 	}
 	void OpticalBackend::CompleteRecording(void* owner, bool submitted, uint32_t frame) noexcept {
 		auto& backend = *static_cast<OpticalBackend*>(owner);
 		backend.ddgi_.CompleteRecording(submitted);
+        backend.preparationCache_.CompleteRecording(frame, submitted);
 		if(backend.recording_ && frame<backend.timingReady_.size())
 			backend.timingReady_[frame]=submitted?backend.timingRecorded_[frame]:0;
 		if(backend.recording_ && !submitted) { backend.scene_.InvalidateRecording(frame); backend.state_ = backend.initialState_; }
@@ -587,6 +883,7 @@ namespace NexusEngine {
 			ReleaseOutput(); for(auto& [generation, views] : views_) { (void)generation; ReleaseViews(views); }
 			bindless_->CollectGarbage(queue_->GetCompletedFenceValue());
 		}
+        preparationCache_.Configure(0);
 		ddgi_.Shutdown();probeConstants_.Shutdown();
 		views_.clear(); metadata_.clear(); hitTables_.clear(); activeGenerations_.clear(); scene_.Shutdown(); constants_.Shutdown();
 		shaderTable_.Reset(); pipeline_.Reset(); root_.Reset(); filterPipeline_.Reset();filterRoot_.Reset();device_.Reset(); queue_ = nullptr; bindless_ = nullptr;
@@ -594,6 +891,7 @@ namespace NexusEngine {
 		timingReadback_.Reset();timingQueries_.Reset();timingReady_.clear();timingRecorded_.clear();timings_={};
 	}
 	void OpticalBackend::ResetGeometry() noexcept {
+        preparationCache_.Invalidate();
 		for(auto& [generation, views] : views_) { (void)generation; ReleaseViews(views); }
 		views_.clear();
 		for(auto& active : activeGenerations_) active.clear();
@@ -601,6 +899,7 @@ namespace NexusEngine {
 		scene_.ResetGeometry();
 	}
 	void OpticalBackend::RetainGeometry(std::span<const uint64_t> generations) {
+        preparationCache_.Invalidate();
 		for(auto it = views_.begin(); it != views_.end();) {
 			if(std::find(generations.begin(), generations.end(), it->first) == generations.end()) {
 				ReleaseViews(it->second); it = views_.erase(it);

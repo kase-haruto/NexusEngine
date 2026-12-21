@@ -50,6 +50,8 @@ namespace NexusEngine {
 		 * \return フレーム描画結果
 		 */
 		[[nodiscard]] Result<void> RenderFrame();
+        /** \brief 2 バッファ構成で入力取得前に次の描画スロットの再利用を待つ */
+        [[nodiscard]] Result<void> WaitForFrameStart();
         /** Editor/frame thread only. Applied on the next presentation without recreating the swap chain. */
         void SetVSyncEnabled(bool enabled) noexcept;
         [[nodiscard]] bool IsVSyncEnabled() const noexcept;

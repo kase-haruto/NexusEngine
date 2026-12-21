@@ -74,6 +74,7 @@ namespace NexusEngine {
                 Error(ErrorCategory::Resource, 260, "Cannot configure Editor collision model assets."));
         }
         app.uploadedAssetRevision_ = app.modelLibrary_->Revision();
+        ++app.renderAssetPublication_;
         if (!poseResult) {
             return poseResult;
         }

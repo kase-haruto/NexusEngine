@@ -1,5 +1,5 @@
 namespace {
-void IncrementalAssetTests(bool largeScene) {
+void IncrementalAssetTests(bool largeScene, bool requestMeshShader = false) {
     performanceMeasurement = largeScene;
     Fixture test(false);
     performanceMeasurement = false;
@@ -20,10 +20,15 @@ void IncrementalAssetTests(bool largeScene) {
     auto snapshot = library.SharedSnapshot();
     ModelInstance pose; Check(pose.Initialize(*snapshot));
     PrimitiveRenderer active; active.SetModelInput(snapshot.get(), &pose);
+    if (!requestMeshShader) active.GetMeshletSettings().enabled = false;
     const GraphicsRendererInitializationContext context{test.factory,L"Project/Shaders",root};
     Check(active.Initialize(context));
     const auto initialProfile = active.GetInitializationProfile();
-    Require(initialProfile.meshletPipelineMs == 0, "Disabled mesh shaders created a pipeline.");
+    if (!requestMeshShader) Require(initialProfile.meshletPipelineMs == 0, "Disabled mesh shaders created a pipeline.");
+    const bool meshSupported = requestMeshShader && test.device.GetCapabilities().SupportsMeshShaders();
+    Require(active.GetMeshletSettings().enabled == meshSupported, "Unexpected mesh shader state.");
+    const auto* retainedMeshlets = meshSupported ? GraphicsBackendTestAccess::Meshlets(active,0) : nullptr;
+    if (meshSupported) Require(retainedMeshlets != nullptr && initialProfile.meshletPipelineMs > 0, "Missing default meshlet resources.");
     auto oldMesh = std::weak_ptr<MeshResource>{GraphicsBackendTestAccess::Mesh(active,0)};
     std::vector<uint64_t> generations;
     for(uint32_t i=0;i<snapshot->meshes.size();++i) generations.push_back(GraphicsBackendTestAccess::Mesh(active,i)->GetGeometryGeneration());
@@ -44,6 +49,7 @@ void IncrementalAssetTests(bool largeScene) {
     Check(test.queue.WaitForIdle()); active.CommitPreparedModel(prepared); prepared.Shutdown(); reuse.reset();
     for(uint32_t i=0;i<generations.size();++i)
         Require(GraphicsBackendTestAccess::Mesh(active,i)->GetGeometryGeneration()==generations[i],"GPU geometry generation changed on reuse.");
+    if (meshSupported) Require(GraphicsBackendTestAccess::Meshlets(active,0) == retainedMeshlets, "Hot reload replaced unaffected meshlet geometry.");
     const auto retainedTexture = active.GetOpticalMaterials().front().texture;
     Require(retainedTexture.index==firstTexture.index && retainedTexture.generation==firstTexture.generation &&
         retainedTexture.resourceClass==firstTexture.resourceClass,"Texture descriptor changed on reuse.");

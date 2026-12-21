@@ -172,6 +172,7 @@ function Cook-MaterialShaders {
   @('Primitive/SelectionComposite.VS.hlsl','main','vs_6_6'),
   @('Primitive/SelectionComposite.PS.hlsl','main','ps_6_6'),
   @('Shadow/Depth.VS.hlsl','main','vs_6_6'),
+  @('Shadow/DepthInstanced.VS.hlsl','main','vs_6_6'),
   @('Shadow/DepthMask.PS.hlsl','main','ps_6_6'),
   @('Shadow/Resolve.CS.hlsl','main','cs_6_6'),
   @('RayTracing/Shadow.hlsl','','lib_6_6'),
@@ -180,6 +181,10 @@ function Cook-MaterialShaders {
   @('Mesh/MeshletMS.hlsl','main','ms_6_6'),
   @('Mesh/MeshletPS.hlsl','main','ps_6_6')
  )
+ # Older installed engine packs do not carry the optional native alpha library.
+ if(Test-Path -LiteralPath (Join-Path $shaderRoot 'RayTracing/ShadowAlpha.hlsl') -PathType Leaf) {
+  $variants+=,@('RayTracing/ShadowAlpha.hlsl','','lib_6_6')
+ }
  $temporary=Join-Path $staging '.cooking.dxil'
  try {
   foreach($variant in $variants) {

@@ -22,7 +22,8 @@ namespace NexusEngine {
 	 *---------------------------------------------------------------------------------------*/
 	class SwapChain final {
 	public:
-		static constexpr uint32_t kBufferCount = 2;
+        static constexpr uint32_t kDefaultBufferCount = 2;
+        static constexpr uint32_t kMaxBufferCount = 3;
 
 		SwapChain() noexcept = default;
 		~SwapChain() noexcept;
@@ -38,6 +39,8 @@ namespace NexusEngine {
 		 * \param nativeWindow ウィンドウのネイティブハンドル
 		 * \param width 描画幅
 		 * \param height 描画高
+         * \param rtvAllocator 共有 RTV 領域の割り当て元
+         * \param requestedBufferCount 起動時の表示バッファ数
 		 * \return 初期化結果
 		 */
 		[[nodiscard]] Result<void> Initialize(
@@ -47,7 +50,8 @@ namespace NexusEngine {
 			void*				nativeWindow,
 			uint32_t			width,
 			uint32_t			height,
-			DescriptorAllocator* rtvAllocator);
+            DescriptorAllocator* rtvAllocator,
+            uint32_t requestedBufferCount = kDefaultBufferCount);
 		/**
 		 * \brief SwapChainとBackBufferを解放する
 		 */
@@ -81,6 +85,7 @@ namespace NexusEngine {
 		 * \return フレームインデックス
 		 */
 		[[nodiscard]] uint32_t GetCurrentFrameIndex() const noexcept;
+        [[nodiscard]] uint32_t GetBufferCount() const noexcept;
 		/**
 		 * \brief SwapChainの現在のBackBufferを取得する
 		 * \return BackBufferリソース
@@ -105,9 +110,10 @@ namespace NexusEngine {
 		void ReleaseRenderTargets() noexcept;
 
 		Microsoft::WRL::ComPtr<IDXGISwapChain3>							 swapChain_;   //< 表示とBackBufferローテーション
-		std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, kBufferCount> backBuffers_; //< 表示用Buffer
+		std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, kMaxBufferCount> backBuffers_; //< 表示用Buffer
 		DescriptorAllocator* rtvAllocator_ = nullptr; //< DescriptorManager所有RTV allocatorの非所有参照
 		UINT creationFlags_ = 0;
+        uint32_t bufferCount_ = kDefaultBufferCount;
 		DescriptorHandle rtvDescriptors_; //< BackBuffer用の連続RTV領域
 		uint32_t width_				= 0; //< 現在の描画幅
 		uint32_t height_			= 0; //< 現在の描画高

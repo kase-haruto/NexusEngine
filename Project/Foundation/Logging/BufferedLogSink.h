@@ -39,6 +39,23 @@ public:
         auto copy = std::vector<OwnedLogRecord>(records_.begin(), records_.end());
         revision = revision_; return copy;
     }
+    /** \brief 全件と同じ更新番号で、警告以上のログだけを取得する。 */
+    std::optional<std::vector<OwnedLogRecord>> SnapshotWarningsIfChanged(uint64_t& revision) const {
+        std::lock_guard lock(mutex_);
+        if (revision == revision_) {
+            return {};
+        }
+
+        // Infoの追加でも古い警告が押し出されるため、現在のバッファ内容から抽出する。
+        std::vector<OwnedLogRecord> warnings;
+        for (const auto& record : records_) {
+            if (record.level >= LogLevel::Warning) {
+                warnings.push_back(record);
+            }
+        }
+        revision = revision_;
+        return warnings;
+    }
     void Clear() { std::lock_guard lock(mutex_); records_.clear(); ++revision_; }
 private:
     mutable std::mutex mutex_; //< 生産者とUI取得の排他

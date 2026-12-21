@@ -91,6 +91,9 @@ namespace NexusEngine {
 		[[nodiscard]] constexpr RenderObjectId MakeRenderObjectId(const EntityId entity) noexcept {
 			return { (static_cast<uint64_t>(entity.generation) << 32) | entity.index };
 		}
+
+        Result<void> ExtractPrimaryCameraInto(Scene& scene, float aspectRatio,
+            std::optional<RenderCamera>& primary, std::vector<ScreenEffect>* effects);
 	}
 
 	Result<RenderScene> RenderSceneExtractor::Extract(Scene& scene, const float aspectRatio) const {
@@ -101,12 +104,38 @@ namespace NexusEngine {
 	}
 
 	Result<void> RenderSceneExtractor::ExtractInto(Scene& scene, const float aspectRatio, RenderScene& result, bool includePrimaryCamera) const {
+        return ExtractInto(scene, aspectRatio, result, includePrimaryCamera, nullptr);
+    }
+
+    Result<void> RenderSceneExtractor::ExtractInto(Scene& scene, const float aspectRatio, RenderScene& result, bool includePrimaryCamera,
+        std::vector<uint8_t>* primitiveRuntimeSources) const {
+        return ExtractInto(scene, aspectRatio, result, includePrimaryCamera, primitiveRuntimeSources, false);
+    }
+
+    Result<void> RenderSceneExtractor::ExtractInto(Scene& scene, const float aspectRatio, RenderScene& result,
+        bool includePrimaryCamera, std::vector<uint8_t>* primitiveRuntimeSources, bool reusePrimitiveStorage) const {
+        return ExtractInto(scene, aspectRatio, result, includePrimaryCamera, primitiveRuntimeSources,
+            reusePrimitiveStorage, false);
+    }
+
+    Result<void> RenderSceneExtractor::ExtractInto(Scene& scene, const float aspectRatio, RenderScene& result,
+        bool includePrimaryCamera, std::vector<uint8_t>* primitiveRuntimeSources, bool reusePrimitiveStorage,
+        bool hoistOptionalReads) const {
 		if(!std::isfinite(aspectRatio) || aspectRatio <= 0.0f) {
 			return std::unexpected(Error(ErrorCategory::Scene, kInvalidViewport, "Render viewport aspect ratio must be positive and finite."));
 		}
 
 		// clearはcapacityを保持するので、安定したEntity数なら毎frameの再確保は発生しない。
-		result.primitives.clear();
+        if (!reusePrimitiveStorage) result.primitives.clear();
+        // Preserve legacy output on every return, including invalid scene light/fog/camera.
+        // The unread suffix is never exposed to the caller, even when extraction fails.
+        struct TrimDraws {
+            std::vector<PrimitiveRenderItem>& items;
+            bool enabled;
+            size_t written = 0;
+            ~TrimDraws() { if (enabled) while (items.size() > written) items.pop_back(); }
+        } trim{result.primitives, reusePrimitiveStorage};
+        if (primitiveRuntimeSources) primitiveRuntimeSources->clear();
         scene.CopyDebugLines(result.debugLines);
 		result.camera.reset();
         result.screenEffects.clear();
@@ -193,42 +222,86 @@ namespace NexusEngine {
         if(invalidEnvironment) return std::unexpected(Error(ErrorCategory::Scene, 18,
             "Expected valid, unique Sky Atmosphere, Sky Light and Exponential Height Fog components."));
 
-		scene.ForEach<TransformComponent, PrimitiveRenderComponent>(
-			[&](Entity entity, TransformComponent& transform, PrimitiveRenderComponent& primitive) {
+        const auto extractPrimitive = [&](Entity entity, const TransformComponent& transform,
+            const PrimitiveRenderComponent& primitive, const AnimationPlayerComponent* player,
+            const KeyframeAnimationComponent* keyframe, const SkeletalAnimationComponent* skeletal,
+            const PersistentIdComponent* id) {
 				if(primitive.enabled) {
-					result.primitives.push_back({ MakeRenderObjectId(entity.GetId()), transform.worldMatrix, primitive.tint, primitive.nodeIndex });
-					auto& item = result.primitives.back();
+                    const auto sourceObject = MakeRenderObjectId(entity.GetId());
+                    if (reusePrimitiveStorage && trim.written < result.primitives.size()) {
+                        auto& retained = result.primitives[trim.written];
+                        retained.sourceObject = sourceObject;
+                        retained.worldMatrix = transform.worldMatrix;
+                        retained.tint = primitive.tint;
+                        retained.nodeIndex = primitive.nodeIndex;
+                        // 前フレームの選択、アセット解決、ポーズを再抽出結果へ持ち越さない。
+                        // Component から毎回取得する文字列や配列は、下で直接更新して容量を再利用する。
+                        retained.selected = false;
+                        retained.selectedSubmesh.reset();
+                        retained.meshBegin = 0;
+                        retained.nodeBegin = 0;
+                        retained.resolvedSubmeshes.reset();
+                        retained.assetUnlit = false;
+                        retained.assetAlphaBlend = false;
+                        retained.assetAlphaCutoff = -1;
+                        retained.assetProjection = {};
+                        for (auto& reference : retained.assetTextureMaps.references) {
+                            reference.clear();
+                        }
+                        retained.assetTextureMaps.channels = MaterialTextureMaps{}.channels;
+                        retained.assetTextureMapsSlot = UINT32_MAX;
+                        retained.assetTextureSlot = UINT32_MAX;
+                        retained.graphProgram.reset();
+                        retained.assetSurface = {};
+                        retained.slotMaterialOverrides.clear();
+                        retained.materialBegin = 0;
+                        retained.animation.reset();
+                        retained.dynamicMaterial.reset();
+                    } else {
+                        result.primitives.push_back({sourceObject, transform.worldMatrix, primitive.tint, primitive.nodeIndex});
+                    }
+                    auto& item = result.primitives[trim.written++];
 					item.staticLighting = primitive.staticLighting;
                     if (primitive.shape == PrimitiveShape::Asset && primitive.nodeIndex != PrimitiveRenderComponent::kAllNodes &&
                         primitive.useModelNodePivot) {
                         const auto& offset = primitive.nodePivotOffset;
                         item.worldMatrix = Multiply(MakeTranslationMatrix({offset[0], offset[1], offset[2]}), item.worldMatrix);
                     }
-                    if(const auto* player = entity.GetComponent<AnimationPlayerComponent>(); player && player->IsValid() && (!player->runtimeDriven || !player->samples.empty())) {
+                    // Export editor eligibility separately from the baked-lighting participation flag.
+                    if (primitiveRuntimeSources) primitiveRuntimeSources->push_back(static_cast<uint8_t>(
+                        player || keyframe || skeletal || !primitive.animatedMaterialSlots.empty() ||
+                        primitive.dynamicMaterial || !primitive.dynamicSlots.empty()));
+                    if(player && player->IsValid() && (!player->runtimeDriven || !player->samples.empty())) {
                         item.animation = PrimitiveRenderItem::AnimationSample{player->animationIndex, player->time, player->loop,
                             player->blendAnimationIndex, player->blendTime, player->blendLoop, player->blendWeight,
                             player->animationAsset, player->blendAnimationAsset, player->samples};
                         item.staticLighting = false;
                     }
-                    if(const auto* keyframe = entity.GetComponent<KeyframeAnimationComponent>(); keyframe && keyframe->IsValid() &&
+                    if(keyframe && keyframe->IsValid() &&
                         (!keyframe->clipAsset.empty() || !keyframe->controllerAsset.empty())) {
                         // propertyで移動する物体を、保存時の静的照明対象へ固定しない。
                         item.staticLighting = false;
                     }
-                    if(const auto* skeletal = entity.GetComponent<SkeletalAnimationComponent>(); skeletal && skeletal->IsValid() && (skeletal->timelineDriven || !skeletal->samples.empty())) {
+                    if(skeletal && skeletal->IsValid() && (skeletal->timelineDriven || !skeletal->samples.empty())) {
                         PrimitiveRenderItem::AnimationSample animation;
                         animation.layers = skeletal->samples;
                         item.animation = skeletal->samples.empty() ? std::nullopt : std::optional(std::move(animation));
                         item.staticLighting = false;
                     }
-                    item.meshAsset = primitive.meshAsset;
+                    const auto writeAuthoring = [reusePrimitiveStorage](auto& target, const auto& source) {
+                        if (!reusePrimitiveStorage || target != source) target = source;
+                    };
+                    writeAuthoring(item.meshAsset, primitive.meshAsset);
                     item.shape = primitive.shape;
-                    if(primitive.shape == PrimitiveShape::Asset && primitive.meshAsset.empty()) item.nodeEnd = 0;
-                    item.baseColorTexture = primitive.baseColorTexture;
-                    item.materialAsset = primitive.materialAsset;
-                    item.submeshMaterials = primitive.submeshMaterials;
-                    item.materialSlotName = primitive.materialSlotName;
+                    item.nodeEnd = primitive.shape == PrimitiveShape::Asset && primitive.meshAsset.empty() ?
+                        0 : PrimitiveRenderItem::kAllNodes;
+                    writeAuthoring(item.baseColorTexture, primitive.baseColorTexture);
+                    writeAuthoring(item.materialAsset, primitive.materialAsset);
+                    writeAuthoring(item.submeshMaterials, primitive.submeshMaterials);
+                    writeAuthoring(item.materialSlotName, primitive.materialSlotName);
                     item.material = primitive.material;
+                    // Always copy numeric override values, even when ordinary float equality
+                    // considers different representations (e.g. signed zero) equivalent.
                     item.namedMaterialOverrides = primitive.materialSlotOverrides;
                     // 保存値、アニメーション、スクリプトの順に合成し、スクリプトを優先する。
                     for (const auto& [slot, values] : primitive.animatedMaterialSlots) {
@@ -258,21 +331,37 @@ namespace NexusEngine {
                     }
                     item.textureProjection = {primitive.worldTileSize, primitive.projectionSharpness, 0, 0};
                     item.uvTransform = {primitive.uvScale[0], primitive.uvScale[1], primitive.uvOffset[0], primitive.uvOffset[1]};
-					if(const auto* id = entity.GetComponent<PersistentIdComponent>()) {
-						// ECSの世代番号に依存せず、Levelの永続IDから照合キーを作る。
-						item.lightingId = id->value.high ^ (id->value.low * 1099511628211ull);
-					}
+                    // ECS の世代番号に依存せず、現在の永続 ID から照合キーを作る。
+                    item.lightingId = id ? id->value.high ^ (id->value.low * 1099511628211ull) : 0;
 				}
-			});
+        };
+        if (hoistOptionalReads) {
+            scene.ForEachWithOptionalRead<TransformComponent, PrimitiveRenderComponent>(
+                Scene::OptionalReads<AnimationPlayerComponent, KeyframeAnimationComponent,
+                    SkeletalAnimationComponent, PersistentIdComponent>{}, extractPrimitive);
+        } else {
+            scene.ForEach<TransformComponent, PrimitiveRenderComponent>(
+                [&](Entity entity, const TransformComponent& transform, const PrimitiveRenderComponent& primitive) {
+                    if (primitive.enabled) extractPrimitive(entity, transform, primitive,
+                        entity.GetComponent<AnimationPlayerComponent>(), entity.GetComponent<KeyframeAnimationComponent>(),
+                        entity.GetComponent<SkeletalAnimationComponent>(), entity.GetComponent<PersistentIdComponent>());
+                });
+        }
 
 		if(!includePrimaryCamera) return {};
+		return ExtractPrimaryCameraInto(scene, aspectRatio, result.camera, &result.screenEffects);
+	}
+
+namespace {
+    Result<void> ExtractPrimaryCameraInto(Scene& scene, float aspectRatio,
+        std::optional<RenderCamera>& primary, std::vector<ScreenEffect>* effects) {
 		std::optional<Error> cameraError;
 		scene.ForEach<TransformComponent, CameraComponent>(
 			[&](Entity entity, TransformComponent& transform, CameraComponent& camera) {
 				if(cameraError.has_value() || !camera.enabled || !camera.primary) {
 					return;
 				}
-				if(result.camera.has_value()) {
+				if(primary.has_value()) {
 					cameraError = Error(ErrorCategory::Scene, kMultiplePrimaryCameras, "Scene contains multiple enabled primary cameras.");
 					return;
 				}
@@ -291,10 +380,11 @@ namespace NexusEngine {
 				}
 				const Matrix4x4 projection = MakePerspectiveFovMatrix(
 					camera.verticalFieldOfViewRadians, aspectRatio, camera.nearClip, camera.farClip);
-				result.camera = RenderCamera {
+				primary = RenderCamera {
 					MakeRenderObjectId(entity.GetId()), *viewMatrix, projection, Multiply(*viewMatrix, projection)
 				};
-                if(const auto* effect = entity.GetComponent<CameraEffectComponent>(); effect && effect->enabled && effect->IsValid()) {
+                const auto* effect = effects ? entity.GetComponent<CameraEffectComponent>() : nullptr;
+                if (effect && effect->enabled && effect->IsValid()) {
                     ScreenEffect output;
                     const auto& text = effect->shader;
                     output.shaderPath = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
@@ -304,7 +394,7 @@ namespace NexusEngine {
                         output.parameters[8 + channel] = effect->parameters2[channel];
                         output.parameters[12 + channel] = effect->parameters3[channel];
                     }
-                    result.screenEffects.push_back(std::move(output));
+                    effects->push_back(std::move(output));
                 }
 			});
 
@@ -312,6 +402,19 @@ namespace NexusEngine {
 			return std::unexpected(std::move(*cameraError));
 		}
 		return {};
-	}
+    }
+} // namespace
+
+    Result<std::optional<RenderCamera>> RenderSceneExtractor::ExtractPrimaryCamera(Scene& scene, const float aspectRatio) const {
+        if (!std::isfinite(aspectRatio) || aspectRatio <= 0.f) {
+            return std::unexpected(Error(ErrorCategory::Scene, kInvalidViewport, "Render viewport aspect ratio must be positive and finite."));
+        }
+        std::optional<RenderCamera> primary;
+        auto status = ExtractPrimaryCameraInto(scene, aspectRatio, primary, nullptr);
+        if (!status) {
+            return std::unexpected(std::move(status.error()));
+        }
+        return primary;
+    }
 
 } // namespace NexusEngine

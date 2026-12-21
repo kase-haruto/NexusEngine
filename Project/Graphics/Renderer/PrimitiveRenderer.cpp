@@ -1,6 +1,8 @@
 #include "PrimitiveRenderer.h"
+#include "RigidTransformFrameScratch.h"
 #include "Graphics/Color/ColorSpace.h"
 #include "Graphics/Meshlet/MeshletBuilder.h"
+#include "Graphics/Meshlet/MeshDispatchBindingRun.h"
 #include "Graphics/Lighting/LightmapGeometry.h"
 #include "Graphics/Lighting/LightBaker.h"
 
@@ -9,11 +11,17 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
+#include <exception>
+#include <execution>
 #include <span>
 #include <utility>
 #include <chrono>
 #include <cstring>
 #include <fstream>
+#include <new>
+#include <optional>
+#include <windows.h>
 #include <bit>
 
 // engine
@@ -27,6 +35,55 @@
 #include "Platform/FileSystem/AtomicFile.h"
 
 namespace NexusEngine {
+    namespace {
+        std::optional<bool> MeshOpaqueRunOverride() noexcept {
+            static const auto value = []() noexcept -> std::optional<bool> {
+                wchar_t token[2]{};
+                if (GetEnvironmentVariableW(L"NEXUS_TEST_KEEP_OPAQUE_MESH_BOUND", token, 2) == 1 &&
+                    (token[0] == L'0' || token[0] == L'1')) return token[0] == L'1';
+                return std::nullopt;
+            }();
+            return value;
+        }
+        bool MeshOpaqueRunFlag(const wchar_t* name) noexcept {
+            wchar_t value[2]{};
+            return GetEnvironmentVariableW(name, value, 2) == 1 && value[0] == L'1';
+        }
+        bool RigidTransformScratchRequested() noexcept {
+            wchar_t value[2]{};
+            return GetEnvironmentVariableW(L"NEXUS_TEST_REUSE_RIGID_TRANSFORMS", value, 2) != 1 || value[0] != L'0';
+        }
+
+        bool ParallelDrawListRequested() noexcept {
+            static const bool enabled = [] {
+                wchar_t value[2]{};
+                return GetEnvironmentVariableW(L"NEXUS_TEST_PARALLEL_DRAW_LIST", value, 2) != 1 || value[0] != L'0';
+            }();
+            return enabled;
+        }
+
+        bool PrepareMeshPlanesRequested() noexcept {
+            static const bool enabled = [] {
+                wchar_t value[2]{};
+                return GetEnvironmentVariableW(L"NEXUS_TEST_PREPARE_PLANES", value, 2) != 1 || value[0] != L'0';
+            }();
+            return enabled;
+        }
+
+        RenderBounds ReadStaticMeshBounds(const MeshAssetData& mesh) noexcept {
+            if (mesh.skinIndex != MeshAssetData::kNoSkin || mesh.morphTargetCount != 0 ||
+                mesh.vertexStride != sizeof(ModelVertex) || mesh.vertexData.empty() ||
+                mesh.vertexData.size() % sizeof(ModelVertex) != 0) return {};
+            RenderBounds bounds;
+            for (size_t offset = 0; offset < mesh.vertexData.size(); offset += sizeof(ModelVertex)) {
+                float p[3];
+                std::memcpy(p, mesh.vertexData.data() + offset + offsetof(ModelVertex, position), sizeof(p));
+                if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) return {};
+                bounds.Include(std::array<double, 3>{p[0], p[1], p[2]});
+            }
+            return bounds;
+        }
+    }
     void PrimitiveRenderer::SetSkeletonPreview(bool visible) noexcept {
         skeletonPreview_ = visible;
     }
@@ -58,7 +115,8 @@ namespace NexusEngine {
 		}
 		reuse->textures = modelTextures_;
 		reuse->samplers = materialSamplers_;
-		reuse->meshletsEnabled = meshletSettings_.enabled && meshPipeline_.IsInitialized();
+		// A blank startup view can defer PSO construction but still allow background meshlet preparation.
+		reuse->meshletsEnabled = meshletSettings_.enabled && AreMeshShadersAvailable();
 		return reuse;
 	}
 	Result<ShaderResourceRef> PrimitiveRenderer::GetMaterialSampler(const SamplerDesc& description, const RendererModelResources* reuse) {
@@ -173,6 +231,24 @@ namespace NexusEngine {
 				++initializationProfile_.meshesReused;
 			else ++initializationProfile_.meshesUploaded;
 		}
+        std::vector<RenderBounds> meshBounds;
+        meshBounds.reserve(asset.meshes.size());
+        for (const auto& mesh : asset.meshes) {
+            if (cancelled()) return stopped();
+            meshBounds.push_back(ReadStaticMeshBounds(mesh));
+        }
+        nodeCullGeometry_.assign(model_.GetNodes().size(), {});
+        for (size_t i = 0; i < nodeCullGeometry_.size(); ++i) {
+            auto& bounds = nodeCullGeometry_[i];
+            for (const uint32_t mesh : model_.GetNodes()[i].meshIndices) {
+                bounds.hasGeometry = true;
+                if (mesh >= meshBounds.size() || !meshBounds[mesh].IsValid()) {
+                    bounds.local = {};
+                    break;
+                }
+                bounds.local.Include(meshBounds[mesh]);
+            }
+        }
 		const auto geometryDone = std::chrono::steady_clock::now();
 		initializationProfile_.geometryMs = std::chrono::duration<double, std::milli>(geometryDone - start).count();
 		materialResources_.reserve(asset.materials.size());
@@ -231,7 +307,7 @@ namespace NexusEngine {
 			const auto start = std::chrono::steady_clock::now();
 			auto created = resources_->CreateMeshShaderPipeline(meshPipeline_, shaderDirectory_);
 			initializationProfile_.meshletPipelineMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-			if(!created) { meshShaderFailed_ = true; return created; }
+			if(!created) { meshShaderFailed_ = true; meshletSettings_.enabled = false; return created; }
 		}
 		for(uint32_t i = 0; i < model_.GetMeshCount(); ++i) {
 			if(cancellation.stop_requested()) return std::unexpected(Error(ErrorCategory::Resource, 132, "Asset preparation cancelled."));
@@ -258,6 +334,7 @@ namespace NexusEngine {
 		model_.Swap(prepared.model_); materialResources_.swap(prepared.materialResources_);
 		modelTextures_.swap(prepared.modelTextures_); materialSamplers_.swap(prepared.materialSamplers_);
 		meshletResources_.swap(prepared.meshletResources_); meshletAttempted_.swap(prepared.meshletAttempted_);
+        nodeCullGeometry_.swap(prepared.nodeCullGeometry_);
 		opticalMaterials_.swap(prepared.opticalMaterials_);
 		std::swap(modelAsset_, prepared.modelAsset_); std::swap(modelPose_, prepared.modelPose_);
 		initializationProfile_ = prepared.initializationProfile_;
@@ -272,6 +349,8 @@ namespace NexusEngine {
 		shadows_.Swap(previous.shadows_);
 		optics_.Swap(previous.optics_);
 		meshletSettings_ = previous.meshletSettings_;
+        if (!AreMeshShadersAvailable()) meshletSettings_.enabled = false;
+        visibilitySettings_ = previous.visibilitySettings_;
 	}
 	Result<void> PrimitiveRenderer::BakeLighting(const BakedLightingSettings& settings) {
 		if(!modelAsset_ || !modelPose_ || !renderScene_) return std::unexpected(Error(ErrorCategory::Resource,91,"Bake requires model and render scene."));
@@ -444,6 +523,7 @@ namespace NexusEngine {
 		resources_ = &context.resources;
 		shaderDirectory_ = context.shaderDirectory;
 		meshShadersSupported_ = resources_->GetCapabilities().SupportsMeshShaders();
+        if (!meshShadersSupported_) meshletSettings_.enabled = false;
 		// Editor起動時はworkerの結果を受け取り、その他の呼び出し元ではここで準備する。
 		auto shaders = startupShaders_.valid() ? startupShaders_.get() : CompileStartupShaders(shaderDirectory_);
 		if(!shaders) {
@@ -521,8 +601,8 @@ namespace NexusEngine {
 		if(!result) { Shutdown(); return result; }
 		bakedLighting_.Initialize(context.resources);
 		mark(initializationProfile_.viewSystemsMs);
-		if(meshletSettings_.enabled) {
-			auto meshlets = EnsureMeshlets(nullptr, {}, true);
+		if(meshletSettings_.enabled && model_.GetMeshCount() != 0) {
+			auto meshlets = EnsureMeshlets(initializationReuse_.get(), {}, true);
 			if(!meshlets) NEXUS_LOG_WARNING("Meshlet", meshlets.error().GetMessageText());
 		}
 		mark(initializationProfile_.meshletsMs);
@@ -547,6 +627,8 @@ namespace NexusEngine {
         deformationBuffers_.clear();
         animationPoses_.clear();
 		meshShadersSupported_ = false;
+        nodeCullGeometry_.clear();
+        visibilityStatistics_ = {};
         selectionDraws_.clear();
         selectionOutline_.Shutdown();
         grid_.Shutdown();
@@ -622,10 +704,8 @@ namespace NexusEngine {
         return data;
     }
 	void PrimitiveRenderer::Render(GraphicsContext& context) {
-		if(meshletSettings_.enabled && AreMeshShadersAvailable()) {
-			auto meshlets = EnsureMeshlets(nullptr, {}, true);
-			if(!meshlets) NEXUS_LOG_WARNING("Meshlet", meshlets.error().GetMessageText());
-		}
+        const auto cpuOptimization = cpuOptimizationSettings_;
+        visibilityStatistics_ = {};
 		optics_.ClearFrameOutputs();
 		drawData_.diffuseGIIndex=0;
 		drawData_.ddgi={};
@@ -640,6 +720,19 @@ namespace NexusEngine {
 
 		// Sceneがない場合は描画しない。Renderer自身がゲーム空間やCameraを補完しない。
 		if(renderScene_ == nullptr || !renderScene_->camera.has_value() || modelPose_ == nullptr) return;
+        if (meshletSettings_.enabled && AreMeshShadersAvailable() && !renderScene_->primitives.empty() &&
+            model_.GetMeshCount() != 0) {
+            auto meshlets = EnsureMeshlets(nullptr, {}, true);
+            if (!meshlets) NEXUS_LOG_WARNING("Meshlet", meshlets.error().GetMessageText());
+        }
+        const Matrix4x4 projection = renderScene_->camera->viewProjectionMatrix;
+        const auto meshletDebugFrame = PrepareMeshletDebugFrame(meshletSettings_,
+            meshletSettings_.enabled && AreMeshShadersAvailable() && renderScene_->meshletDebugGameViewProjection
+                ? &*renderScene_->meshletDebugGameViewProjection : nullptr);
+        const auto cameraWorld = TryInverse(renderScene_->camera->viewMatrix);
+        if (!cameraWorld) return;
+        const std::array<float, 3> cameraPosition{cameraWorld->At(3, 0), cameraWorld->At(3, 1), cameraWorld->At(3, 2)};
+        const RenderFrustum cameraFrustum(projection);
 		const size_t	objectCount = renderScene_->primitives.size();
         animationPoses_.resize(objectCount);
         // Sample once per object/frame. Forward, shadow and selection use the same pose.
@@ -663,12 +756,19 @@ namespace NexusEngine {
         // Every render pass consumes the same compact list of selected model nodes.
         // The model library may contain a full copy of a GLB for each material variant.
         struct ObjectNodes {
-            size_t begin, end, deformationOffset;
+            size_t begin = 0, end = 0, deformationOffset = 0;
+            RenderBounds worldBounds;
+            RenderRejectReason reject = RenderRejectReason::Visible;
+            bool submitted = false;
         };
         const size_t nodeCount = model_.GetNodes().size();
         std::vector<ObjectNodes> objectNodes;
         objectNodes.reserve(objectCount);
         size_t deformationCount = 0;
+        // 同一ビューの境界計算・影・不透明パスでのみ共有し、次フレームの姿勢は再計算する。
+        static const bool reuseRigidSetting = RigidTransformScratchRequested();
+        bool reuseRigid = reuseRigidSetting;
+        std::vector<RigidTransformFrameScratch::Node> nodeTransformsScratch;
         for (const auto& object : renderScene_->primitives) {
             size_t begin = std::min<size_t>(object.nodeBegin, nodeCount);
             size_t end = std::clamp<size_t>(object.nodeEnd, begin, nodeCount);
@@ -680,7 +780,52 @@ namespace NexusEngine {
                     end = begin;
                 }
             }
-            objectNodes.push_back({begin, end, deformationCount});
+            RenderBounds bounds;
+            bool hasGeometry = false, safe = true;
+            const auto& transforms = objectPoses[objectNodes.size()]->GetNodeWorldTransforms();
+            if (reuseRigid) {
+                const auto span = end - begin;
+                if (span > nodeTransformsScratch.max_size() ||
+                    deformationCount > nodeTransformsScratch.max_size() - span) {
+                    reuseRigid = false;
+                } else {
+                    try {
+                        nodeTransformsScratch.resize(deformationCount + span);
+                    } catch (const std::bad_alloc&) {
+                        // All previously stored bounds have the same value as the legacy route;
+                        // no forward work has been recorded. The rest of this view stays legacy.
+                        reuseRigid = false;
+                    }
+                }
+            }
+            const bool sampleRigid = reuseRigid && !object.animation;
+            for (size_t n = begin; n < end; ++n) {
+                if (n >= nodeCullGeometry_.size() || n >= transforms.size()) { safe = false; break; }
+                const auto& node = nodeCullGeometry_[n];
+                if (!node.hasGeometry) continue;
+                hasGeometry = true;
+                if (!node.local.IsValid()) { safe = false; break; }
+                const auto world = sampleRigid
+                    ? nodeTransformsScratch[deformationCount + n - begin].World(transforms[n], object.worldMatrix)
+                    : Multiply(transforms[n], object.worldMatrix);
+                const auto transformed = node.local.ToWorld(world);
+                if (!transformed.IsValid()) { safe = false; break; }
+                bounds.Include(transformed);
+            }
+            if (!safe) bounds = {};
+            // An uncertain range with selected nodes remains a candidate.
+            if (hasGeometry || (!safe && begin < end)) {
+                ++visibilityStatistics_.candidates;
+                if (!bounds.IsValid()) ++visibilityStatistics_.withoutBounds;
+            }
+            const auto reject = ClassifyRenderBounds(bounds, cameraFrustum, cameraPosition,
+                visibilitySettings_.frustum, visibilitySettings_.maxDistance);
+            if (hasGeometry || (!safe && begin < end)) {
+                if (reject == RenderRejectReason::Frustum) ++visibilityStatistics_.frustumRejected;
+                else if (reject == RenderRejectReason::Distance) ++visibilityStatistics_.distanceRejected;
+                else ++visibilityStatistics_.visible;
+            }
+            objectNodes.push_back({begin, end, deformationCount, bounds, reject, false});
             deformationCount += end - begin;
         }
         std::vector<DeformationData> deformation(deformationCount);
@@ -695,9 +840,6 @@ namespace NexusEngine {
                 deformation[nodes.deformationOffset + node - nodes.begin] = *prepared;
             }
         }
-		const Matrix4x4 projection	= renderScene_->camera->viewProjectionMatrix;
-		const auto cameraWorld = TryInverse(renderScene_->camera->viewMatrix);
-		if(!cameraWorld) return;
 		const auto environmentSettings = renderScene_->GetEnvironmentLighting();
 		auto environmentStatus = environment_.Prepare(environmentSettings);
 		if(!environmentStatus) NEXUS_LOG_ERROR("Environment", environmentStatus.error().GetMessageText());
@@ -731,7 +873,6 @@ namespace NexusEngine {
         drawData_.fogLimits = validFog ? std::array<float, 4>{fog.maxOpacity, fog.cutoffDistance, 0, 0} : std::array<float, 4>{};
 		// Extract Geometry from the already available draw snapshot, never walk Scene/ECS
 		// again. Static meshes are shared by all Instances, while transforms remain per-instance.
-		shadowDraws_.clear();
         shadowGraphConstants_.clear();
         static const auto graphStart = std::chrono::steady_clock::now();
         const float graphTime = renderScene_->materialTime.value_or(
@@ -752,6 +893,7 @@ namespace NexusEngine {
             }
         };
         // Scalar/Colorの値はVariantを増やさず、Frame別のBufferから全パスへ渡す。
+
         for (const auto& object : renderScene_->primitives) {
             // 部分指定でも同じGraphのパラメータ領域を共有し、描画前にまとめて転送する。
             if (object.resolvedSubmeshes) {
@@ -861,14 +1003,70 @@ namespace NexusEngine {
             const bool dynamicSwitches = instance != instanceGraphOffsets.end() && instance->second.second;
             data.graphParameters = {graphParameterIndex, offset, 0, dynamicSwitches ? 1u : 0u};
         };
-		opticalDraws_.clear();
-		for(size_t objectIndex = 0; objectIndex < objectCount; ++objectIndex) {
+        // コンパイル結果の取り込みと PSO の Frame 所有権確保は記録スレッドで一度だけ行う。
+        std::map<const MaterialGraphProgram*, std::array<std::optional<GraphPipelines*>, 2>> frameGraphPipelines;
+        const auto frameGraphPipeline = [&](const MaterialGraphProgram& program, bool dynamicSwitches) {
+            auto& pipeline = frameGraphPipelines[&program][dynamicSwitches ? 1 : 0];
+            if (!pipeline.has_value()) {
+                pipeline = FindMaterialGraphPipeline(program, dynamicSwitches);
+            }
+            return *pipeline;
+        };
+        const auto bindShadowGraph = [&](ShadowDrawItem& draw, const PrimitiveRenderItem& object) {
+            auto& data = shadowGraphConstants_.emplace_back();
+            setGraphInputs(data, object, draw.materialSlot);
+            auto* graph = frameGraphPipeline(*object.graphProgram, data.graphParameters[3] != 0);
+            if (!graph) {
+                shadowGraphConstants_.pop_back();
+                return;
+            }
+            const auto& gpu = materialResources_[draw.materialSlot];
+            data.graphPbr[2] = 1;
+            data.tint[3] = draw.alphaFactor;
+            data.cameraPosition = drawData_.cameraPosition;
+            data.uvTransform = draw.uvTransform;
+            data.textureProjection = draw.projection;
+            data.textureIndex = draw.alphaTexture;
+            data.samplerIndex = draw.alphaSampler;
+            data.normalTextureIndex = gpu.normalRef.index;
+            data.normalSamplerIndex = gpu.normalSamplerRef.index;
+            data.metallicRoughnessTextureIndex = gpu.metallicRoughnessRef.index;
+            data.metallicRoughnessSamplerIndex = gpu.metallicRoughnessSamplerRef.index;
+            data.extraMaps = {gpu.emissiveRef.index, gpu.emissiveSamplerRef.index,
+                gpu.occlusionRef.index, gpu.occlusionSamplerRef.index};
+            data.padding = draw.alphaCutoff;
+            draw.graphPipeline = &graph->shadow;
+            draw.graphConstants = &data;
+        };
+        struct DrawListRange {
+            size_t objectBegin = 0, objectEnd = 0;
+            size_t outputBegin = 0, outputEnd = 0;
+            std::exception_ptr failure;
+            std::vector<std::pair<size_t, const PrimitiveRenderItem*>> maskedGraphs;
+        };
+        const bool parallelDrawLists = objectCount >= 2048 && ParallelDrawListRequested();
+        std::vector<std::optional<MeshCullingPlanes>> preparedMeshPlanes;
+        if (parallelDrawLists && meshletDebugFrame.dispatchSettings.enabled && AreMeshShadersAvailable() &&
+            !meshletDebugFrame.gameViewProjection && PrepareMeshPlanesRequested() &&
+            deformationCount <= preparedMeshPlanes.max_size()) {
+            try {
+                preparedMeshPlanes.resize(deformationCount);
+            } catch (const std::bad_alloc&) {
+                // 平面用の一時領域を確保できない場合もDispatch側で従来通り計算できる。
+            }
+        }
+        const auto& meshletResources = meshletResources_;
+        const auto buildDrawListRange = [&](DrawListRange& range) {
+            size_t output = range.outputBegin;
+		for(size_t objectIndex = range.objectBegin; objectIndex < range.objectEnd; ++objectIndex) {
             const auto& object = renderScene_->primitives[objectIndex];
             const auto* objectPose = objectPoses[objectIndex];
             const auto& shadowNodeTransforms = objectPose->GetNodeWorldTransforms();
             const auto& nodes = objectNodes[objectIndex];
             for (auto nodeIndex = nodes.begin; nodeIndex < nodes.end; ++nodeIndex) {
 				const auto& node = model_.GetNodes()[nodeIndex];
+                bool considerMeshPlanes = !preparedMeshPlanes.empty() && !object.animation &&
+                    nodes.reject == RenderRejectReason::Visible;
 				for(const uint32_t meshIndex : node.meshIndices) {
 					const auto* mesh = model_.GetMesh(meshIndex);
 					if(!mesh) continue;
@@ -883,8 +1081,28 @@ namespace NexusEngine {
                     draw.deformation.weightOffset = poseData.weightOffset;
                     draw.deformation.weightCount = poseData.weightCount;
 					draw.instanceId = object.sourceObject.value;
-					draw.world		= skinned ? object.worldMatrix : Multiply(shadowNodeTransforms[nodeIndex], object.worldMatrix);
-					if(!TryInverse(draw.world)) continue; // Match Forward's non-invertible transform rejection.
+                    draw.cameraVisible = nodes.reject == RenderRejectReason::Visible;
+                    if (visibilitySettings_.frustum) draw.casterBounds = nodes.worldBounds;
+                    if (reuseRigid && !skinned && !object.animation) {
+                        auto& slot = nodeTransformsScratch[nodes.deformationOffset + nodeIndex - nodes.begin];
+                        draw.world = slot.World(shadowNodeTransforms[nodeIndex], object.worldMatrix);
+                        if (!slot.Inverse(shadowNodeTransforms[nodeIndex], object.worldMatrix)) continue;
+                    } else {
+                        draw.world = skinned ? object.worldMatrix : Multiply(shadowNodeTransforms[nodeIndex], object.worldMatrix);
+                        if (!TryInverse(draw.world)) continue;
+                    }
+                    if (considerMeshPlanes && !skinned && draw.deformation.targetCount == 0 &&
+                        meshIndex < meshletResources.size() && meshletResources[meshIndex]) {
+                        considerMeshPlanes = false;
+                        // Forwardは先頭meshのskin判定をノード内で共有する。混在時は従来の入力を使う。
+                        const bool allRigid = std::ranges::all_of(node.meshIndices, [&](uint32_t index) {
+                            return model_.GetMeshSkinIndex(index) == MeshAssetData::kNoSkin;
+                        });
+                        if (allRigid) {
+                            preparedMeshPlanes[nodes.deformationOffset + nodeIndex - nodes.begin] =
+                                PrepareMeshCullingPlanes(Multiply(draw.world, projection));
+                        }
+                    }
 					if(skinned) {
 						const auto* palette = objectPose->GetSkinPalette(skin);
 						if(!palette || palette->size() > kMaxSkinJoints) continue;
@@ -944,43 +1162,97 @@ namespace NexusEngine {
                         draw.projection = object.assetProjection[0] > 0 ? object.assetProjection : object.textureProjection;
                         if (!draw.alphaBlend && draw.alphaCutoff >= 0 && object.graphProgram &&
                             (object.graphProgram->parameters.empty() || graphParameterIndex != 0)) {
-                            auto& data = shadowGraphConstants_.emplace_back();
-                            setGraphInputs(data, object, draw.materialSlot);
-                            if (auto* graph = FindMaterialGraphPipeline(*object.graphProgram, data.graphParameters[3] != 0)) {
-                                data.graphPbr[2] = 1;
-                                data.tint[3] = draw.alphaFactor;
-                                data.cameraPosition = drawData_.cameraPosition;
-                                data.uvTransform = draw.uvTransform;
-                                data.textureProjection = draw.projection;
-                                data.textureIndex = draw.alphaTexture;
-                                data.samplerIndex = draw.alphaSampler;
-                                data.normalTextureIndex = gpu.normalRef.index;
-                                data.normalSamplerIndex = gpu.normalSamplerRef.index;
-                                data.metallicRoughnessTextureIndex = gpu.metallicRoughnessRef.index;
-                                data.metallicRoughnessSamplerIndex = gpu.metallicRoughnessSamplerRef.index;
-                                data.extraMaps = {gpu.emissiveRef.index, gpu.emissiveSamplerRef.index,
-                                    gpu.occlusionRef.index, gpu.occlusionSamplerRef.index};
-                                data.padding = draw.alphaCutoff;
-                                draw.graphPipeline = &graph->shadow;
-                                draw.graphConstants = &data;
+                            if (parallelDrawLists) {
+                                range.maskedGraphs.emplace_back(output, &object);
                             } else {
-                                shadowGraphConstants_.pop_back();
+                                bindShadowGraph(draw, object);
                             }
                         }
                     }
-                    shadowDraws_.push_back(draw);
-                    opticalDraws_.push_back({draw, object.tint, object.material, object.materialBegin,
-                                             object.uvTransform, object.assetSurface, object.assetProjection, object.textureProjection, &object.slotMaterialOverrides, object.dynamicMaterial});
-                    opticalDraws_.back().assetUnlit = object.assetUnlit;
+                    OpticalDrawItem optical{draw, object.tint, object.material, object.materialBegin,
+                        object.uvTransform, object.assetSurface, object.assetProjection, object.textureProjection,
+                        &object.slotMaterialOverrides, object.dynamicMaterial};
+                    optical.assetUnlit = object.assetUnlit;
                     if (object.graphProgram && (object.graphProgram->parameters.empty() || graphParameterIndex)) {
                         PrimitiveDrawData inputs;
                         setGraphInputs(inputs, object, object.materialBegin + static_cast<uint32_t>(object.assetSurface.slot));
-                        opticalDraws_.back().graph = {object.graphProgram.get(), inputs.graphBaseColor, inputs.graphPbr,
+                        optical.graph = {object.graphProgram.get(), inputs.graphBaseColor, inputs.graphPbr,
                             inputs.graphEmissive, drawData_.cameraPosition, inputs.graphParameters};
+                    }
+                    if (parallelDrawLists) {
+                        shadowDraws_[output] = draw;
+                        opticalDraws_[output] = std::move(optical);
+                        ++output;
+                    } else {
+                        shadowDraws_.push_back(draw);
+                        opticalDraws_.push_back(std::move(optical));
                     }
 				}
 			}
 		}
+            range.outputEnd = output;
+        };
+        if (parallelDrawLists) {
+            std::array<DrawListRange, 8> ranges{};
+            const size_t chunkSize = objectCount / ranges.size();
+            const size_t remainder = objectCount % ranges.size();
+            const auto& modelNodes = model_.GetNodes();
+            size_t objectBegin = 0, outputSize = 0;
+            // 各オブジェクトの最大出力数を使い、ワーカーごとに排他的な書き込み範囲を確保する。
+            for (size_t index = 0; index < ranges.size(); ++index) {
+                auto& range = ranges[index];
+                range.objectBegin = objectBegin;
+                range.objectEnd = objectBegin + chunkSize + (index < remainder);
+                range.outputBegin = outputSize;
+                for (size_t objectIndex = range.objectBegin; objectIndex < range.objectEnd; ++objectIndex) {
+                    const auto& nodes = objectNodes[objectIndex];
+                    for (size_t nodeIndex = nodes.begin; nodeIndex < nodes.end; ++nodeIndex) {
+                        outputSize += modelNodes[nodeIndex].meshIndices.size();
+                    }
+                }
+                objectBegin = range.objectEnd;
+            }
+            shadowDraws_.resize(outputSize);
+            opticalDraws_.resize(outputSize);
+            // モデル・姿勢は読み取り専用で、変換キャッシュもオブジェクトとノードごとに独立する。
+            // 動的材質のコピーで失敗した場合は全ワーカー終了後に呼び出し元へ戻す。
+            std::for_each(std::execution::par, ranges.begin(), ranges.end(), [&](DrawListRange& range) {
+                try {
+                    buildDrawListRange(range);
+                } catch (...) {
+                    range.failure = std::current_exception();
+                }
+            });
+            size_t output = 0;
+            for (const auto& range : ranges) {
+                if (range.failure) {
+                    std::rethrow_exception(range.failure);
+                }
+                // PSO キャッシュとマスク定数は、ワーカーの完了後に元の描画順で補う。
+                for (const auto& [index, object] : range.maskedGraphs) {
+                    auto& shadow = shadowDraws_[index];
+                    bindShadowGraph(shadow, *object);
+                    opticalDraws_[index].geometry.graphPipeline = shadow.graphPipeline;
+                    opticalDraws_[index].geometry.graphConstants = shadow.graphConstants;
+                }
+                // 無効なメッシュや変換で空いた領域は、元の描画順を保ったまま前方へ詰める。
+                if (output == range.outputBegin) {
+                    output = range.outputEnd;
+                    continue;
+                }
+                for (size_t source = range.outputBegin; source < range.outputEnd; ++source, ++output) {
+                    shadowDraws_[output] = shadowDraws_[source];
+                    opticalDraws_[output] = std::move(opticalDraws_[source]);
+                }
+            }
+            shadowDraws_.resize(output);
+            opticalDraws_.resize(output);
+        } else {
+            shadowDraws_.clear();
+            opticalDraws_.clear();
+            DrawListRange range{0, objectCount};
+            buildDrawListRange(range);
+        }
 		auto radiance = (renderScene_->environment.debugMode == LightingDebugMode::Final || renderScene_->environment.debugMode == LightingDebugMode::Indirect || realtimeGI.enabled || renderScene_->ddgi.enabled)
 			? optics_.Render(context, projection, renderScene_->directionalLight, opticalDraws_, opticalMaterials_, ambientIrradiance, drawData_.environment, realtimeGI, bakedData, renderScene_->ddgi)
 			: Result<ShaderResourceRef>{ShaderResourceRef{}};
@@ -991,7 +1263,8 @@ namespace NexusEngine {
 			drawData_.opticalRadianceIndex = 0;
 		} else
 			drawData_.opticalRadianceIndex = radiance->index;
-		auto mask = shadows_.Render(context, projection, renderScene_->directionalLight, shadowDraws_);
+		auto mask = shadows_.Render(context, projection, renderScene_->directionalLight, shadowDraws_,
+            cpuOptimization.cacheShadowCbvAddresses);
 		if(!mask) {
 			NEXUS_LOG_ERROR("Shadow", mask.error().GetMessageText());
 			drawData_.shadowMaskIndex = 0;
@@ -1008,8 +1281,25 @@ namespace NexusEngine {
             SubmeshRange submesh;
             float depth;
             GraphicsPipeline* pipeline;
+            size_t objectIndex;
+        };
+        const auto countDraw = [&](size_t objectIndex, uint32_t indexCount, bool meshDispatch = false) {
+            if (!objectNodes[objectIndex].submitted) {
+                objectNodes[objectIndex].submitted = true;
+                ++visibilityStatistics_.submitted;
+            }
+            ++visibilityStatistics_.drawCommands;
+            if (meshDispatch) ++visibilityStatistics_.meshDispatches;
+            visibilityStatistics_.submittedTriangles += indexCount / 3;
         };
         std::vector<TransparentDraw> transparentDraws;
+        const bool keepOpaqueMeshBound = MeshOpaqueRunOverride().value_or(cpuOptimization.reuseOpaqueMeshBindings);
+        static const bool countOpaqueMeshBinds = MeshOpaqueRunFlag(L"NEXUS_TEST_COUNT_OPAQUE_MESH_BINDS");
+        MeshDispatchBindingRun meshBindingProof(keepOpaqueMeshBound,countOpaqueMeshBinds);
+        auto* const opaqueMeshRun = keepOpaqueMeshBound || countOpaqueMeshBinds ? &meshBindingProof : nullptr;
+        // This loop owns a single GraphicsContext/list and the one meshPipeline_. Its only
+        // interleaved command operations occur in the explicit traditional fallback.
+        // EndRun before any future unrelated root/PSO, restore, callback or context/native call.
 		// Rendererは描画意図だけを記述し、Native Command List操作はGraphicsContextへ委譲する。
 		context.SetGraphicsPipeline(pipeline_);
 		GraphicsPipeline* activePipeline = &pipeline_;
@@ -1017,6 +1307,15 @@ namespace NexusEngine {
         selectionDraws_.clear();
 		context.SetPrimitiveTopology(PrimitiveTopology::TriangleList);
 		for(size_t objectIndex = 0; objectIndex < objectCount; ++objectIndex) {
+            // 編集カメラに映らない物体だけを前処理で省く。距離判定で赤/緑の対象を欠落させない。
+            // Forward限定のため、影の受け手・投影物や光学パスへの入力は通常どおり。
+            const auto& objectNode = objectNodes[objectIndex];
+            const bool rejectForward = meshletDebugFrame.gameViewProjection
+                ? visibilitySettings_.frustum && cameraFrustum.IsOutside(objectNode.worldBounds)
+                : objectNode.reject != RenderRejectReason::Visible;
+            if (rejectForward) {
+                continue;
+            }
             const auto* objectPose = objectPoses[objectIndex];
             const auto& nodeTransforms = objectPose->GetNodeWorldTransforms();
 			const Matrix4x4 instanceWorld = renderScene_->primitives[objectIndex].worldMatrix;
@@ -1027,13 +1326,27 @@ namespace NexusEngine {
 				const uint32_t skinIndex = model_.GetMeshSkinIndex(node.meshIndices.front());
 				const bool	   hasSkin	 = skinIndex != MeshAssetData::kNoSkin;
 				// Skin PaletteはModel空間まで変換済み。Skinned meshへnode行列を重ねて二重変換しない。
-				const Matrix4x4 world = hasSkin
-											? instanceWorld
-											: Multiply(nodeTransforms[nodeIndex], instanceWorld);
+
+                auto* rigidSlot = reuseRigid && !hasSkin && !renderScene_->primitives[objectIndex].animation
+                    ? &nodeTransformsScratch[nodes.deformationOffset + nodeIndex - nodes.begin] : nullptr;
+                const Matrix4x4 world = hasSkin ? instanceWorld : rigidSlot
+                    ? rigidSlot->World(nodeTransforms[nodeIndex], instanceWorld)
+                    : Multiply(nodeTransforms[nodeIndex], instanceWorld);
 				// Sceneから抽出されたCameraのViewProjectionを使用し、RendererにCamera設定を持たせない。
 				drawData_.worldViewProjection = Multiply(world, projection);
+                const MeshCullingPlanes* planes = nullptr;
+                if (!preparedMeshPlanes.empty()) {
+                    const auto& prepared = preparedMeshPlanes[nodes.deformationOffset + nodeIndex - nodes.begin];
+                    if (prepared) {
+                        planes = &*prepared;
+                    }
+                }
+                const MeshCullingView meshCullingView{meshletDebugFrame.gameViewProjection
+                    ? Multiply(world, *meshletDebugFrame.gameViewProjection) : drawData_.worldViewProjection, planes};
 				drawData_.world = world;
-				const auto inverseWorld		  = TryInverse(world);
+
+                const auto inverseWorld = rigidSlot ? rigidSlot->Inverse(nodeTransforms[nodeIndex], instanceWorld)
+                    : TryInverse(world);
 				if(!inverseWorld) continue;
 				drawData_.worldInverseTranspose = Transpose(*inverseWorld);
 				drawData_.skinningEnabled		= hasSkin ? 1U : 0U;
@@ -1047,7 +1360,7 @@ namespace NexusEngine {
                     drawData_.deformation.jointCount = poseData.jointCount;
                     drawData_.deformation.weightOffset = poseData.weightOffset;
                     drawData_.deformation.weightCount = poseData.weightCount;
-					context.SetMesh(*mesh);
+					bool inputAssemblerBound = false;
 					const auto& object = renderScene_->primitives[objectIndex];
 					drawData_.bakedLighting = bakedLighting_.GetDrawData(bakedSettings,
                         object.lightingId ? object.lightingId : object.sourceObject.value,static_cast<uint32_t>(nodeIndex),meshIndex,world,object.staticLighting && !hasSkin && !drawData_.deformation.targetCount);
@@ -1108,7 +1421,7 @@ namespace NexusEngine {
                         const auto* program = part ? part->graphProgram.get() : assetSlot ? object.graphProgram.get() : nullptr;
                         if (program && (program->parameters.empty() || graphParameterIndex != 0)) {
                             setGraphInputs(drawData_, object, submesh.materialSlot, part ? program : nullptr);
-                            graph = FindMaterialGraphPipeline(*program, drawData_.graphParameters[3] != 0);
+                            graph = frameGraphPipeline(*program, drawData_.graphParameters[3] != 0);
                         }
 
                         const auto        drawDataBytes = std::as_bytes(std::span(&drawData_, 1));
@@ -1154,7 +1467,7 @@ namespace NexusEngine {
                             // 深度書込みは不透明パスで完了させ、透明DrawはView空間の奥から合成する。
                             const auto view = Multiply(world, renderScene_->camera->viewMatrix);
                             transparentDraws.push_back({mesh, &drawBuffer, submesh, view.At(3, 2),
-                                graph ? &graph->blend : &transparentPipeline_});
+                                graph ? &graph->blend : &transparentPipeline_, objectIndex});
                             continue;
                         }
 						////////////////////////////////////////////////////////////////////////////////
@@ -1162,16 +1475,24 @@ namespace NexusEngine {
 						// 同じ独立 Frame CB を Material/Camera 入力に使用し、追加の毎Frame Resource を作らない。
 						////////////////////////////////////////////////////////////////////////////////
                         if(!graph && !hasSkin && drawData_.deformation.targetCount == 0 && meshIndex < meshletResources_.size() && meshletResources_[meshIndex] &&
-						   context.DispatchMeshlets(meshPipeline_, *meshletResources_[meshIndex], *mesh, drawBuffer,
-						       MeshCullingView{drawData_.worldViewProjection}, static_cast<uint32_t>(submeshIndex), meshletSettings_)) {
+						   context.DispatchMeshletsInOpaqueRun(meshPipeline_, *meshletResources_[meshIndex], *mesh, drawBuffer,
+						       meshCullingView, static_cast<uint32_t>(submeshIndex), meshletDebugFrame.dispatchSettings, opaqueMeshRun)) {
 							meshPipelineBound = true;
+                            countDraw(objectIndex, submesh.indexCount, true);
 						} else {
 						// Mesh draw の後は従来 Root Signature / PSO を復元してから Table を設定する。
+                        meshBindingProof.EndRun(); // also covers skipped/failed MS, graph and descriptor failure
 						auto* selectedPipeline = graph ? &graph->opaque : &pipeline_;
                         if (meshPipelineBound || activePipeline != selectedPipeline) {
                             context.SetGraphicsPipeline(*selectedPipeline);
                             activePipeline = selectedPipeline;
                             meshPipelineBound = false;
+                        }
+                        // Mesh Shader は SRV から直接読み取る。通常描画に切り替えたときだけ
+                        // このメッシュの頂点・インデックスを IA に設定し、後続サブメッシュと共有する。
+                        if (!inputAssemblerBound) {
+                            context.SetMesh(*mesh);
+                            inputAssemblerBound = true;
                         }
                         auto descriptorResult = context.SetGraphicsConstantBufferTable(*selectedPipeline, drawBuffer);
 						if(!descriptorResult) {
@@ -1180,12 +1501,18 @@ namespace NexusEngine {
 						}
 						context.DrawIndexed(
 							submesh.indexCount, 1, submesh.firstIndex, submesh.vertexOffset, 0);
+                        countDraw(objectIndex, submesh.indexCount);
                         }
 
 					}
 				}
 			}
 		}
+        meshBindingProof.EndRun(); // no state pass-through to grid, blend, selection, callback or next context
+        if (countOpaqueMeshBinds)
+            std::printf("MESH_BIND_PAIRS frame=%u enabled=%u subdraw=%u roots=%u psos=%u dispatch=%u\n",
+                frameIndex, unsigned(keepOpaqueMeshBound), meshBindingProof.successfulSubdraws,
+                meshBindingProof.rootSets, meshBindingProof.psoSets, meshBindingProof.dispatchCalls);
         if(renderScene_->grid.enabled) {
             auto grid = grid_.Render(context, projection,
                 {cameraWorld->At(3, 0), cameraWorld->At(3, 1), cameraWorld->At(3, 2)}, renderScene_->grid);
@@ -1204,6 +1531,7 @@ namespace NexusEngine {
                     continue;
                 }
                 context.DrawIndexed(draw.submesh.indexCount, 1, draw.submesh.firstIndex, draw.submesh.vertexOffset, 0);
+                countDraw(draw.objectIndex, draw.submesh.indexCount);
             }
         }
         auto outlined = selectionOutline_.Render(context, selectionDraws_);
@@ -1232,6 +1560,25 @@ namespace NexusEngine {
                             {to.At(3, 0), to.At(3, 1), to.At(3, 2)}, {1.0f, .65f, .2f, 1.0f}, false});
                     }
                 }
+            }
+            lines = previewLines;
+        }
+        if (visibilitySettings_.showBounds) {
+            if (!skeletonPreview_) previewLines.assign(lines.begin(), lines.end());
+            for (const auto& object : objectNodes) {
+                const auto& bounds = object.worldBounds;
+                if (!bounds.IsValid() || previewLines.size() + 12 > 16384) continue;
+                const std::array<float, 4> color = object.reject == RenderRejectReason::Frustum ?
+                    std::array<float, 4>{1, .1f, .15f, 1} : object.reject == RenderRejectReason::Distance ?
+                    std::array<float, 4>{1, .6f, .05f, 1} : std::array<float, 4>{.1f, 1, .2f, 1};
+                const auto corner = [&](size_t n) -> std::array<float, 3> {
+                    return {static_cast<float>((n & 1) ? bounds.max[0] : bounds.min[0]),
+                            static_cast<float>((n & 2) ? bounds.max[1] : bounds.min[1]),
+                            static_cast<float>((n & 4) ? bounds.max[2] : bounds.min[2])};
+                };
+                for (size_t i = 0; i < 8; ++i)
+                    for (size_t bit : {1u, 2u, 4u})
+                        if (!(i & bit)) previewLines.push_back({corner(i), corner(i | bit), color, false});
             }
             lines = previewLines;
         }

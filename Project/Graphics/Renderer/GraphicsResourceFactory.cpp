@@ -47,7 +47,8 @@ namespace NexusEngine {
             desc.Format = DXGI_FORMAT_R32_TYPELESS;
             desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
             desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            desc.Buffer.FirstElement = buffer.GetAlignedSliceSize() * frame / 4;
+            // Raw SRVの要素番号はResource先頭から数える。
+            desc.Buffer.FirstElement = (buffer.GetResourceOffset() + buffer.GetAlignedSliceSize() * frame) / 4;
             desc.Buffer.NumElements = static_cast<UINT>(buffer.GetDataSize() / 4);
             desc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
             auto view = bindlessDescriptors_->CreateShaderResourceView(static_cast<ID3D12Resource*>(buffer.NativeResource()), desc);

@@ -45,11 +45,15 @@ namespace NexusEngine {
 	}
 	Result<ShaderResourceRef> ShadowSystem::Render(GraphicsContext& context, const Matrix4x4& viewProjection,
 		const DirectionalLightData& light, const std::span<const ShadowDrawItem> draws) {
+        return Render(context, viewProjection, light, draws, false);
+    }
+    Result<ShaderResourceRef> ShadowSystem::Render(GraphicsContext& context, const Matrix4x4& viewProjection,
+        const DirectionalLightData& light, std::span<const ShadowDrawItem> draws, const bool cacheCbvAddresses) {
 		if(!impl_) return std::unexpected(Error(ErrorCategory::Graphics, 50, "ShadowSystem is not initialized."));
 		auto connection = context.RegisterRecording(&impl_->backend, &ShadowBackend::CompleteRecording);
 		if(!connection) return std::unexpected(std::move(connection.error()));
 		auto result = impl_->backend.Render(context, context.nativeCommandList_,
-			viewProjection, light, draws, settings_);
+			viewProjection, light, draws, settings_, cacheCbvAddresses);
 		// Restore even after an optional technique fails, so Lighting/ImGui cannot accidentally
 		// target the Shadow Map or inherit its resolution as the viewport.
 		context.RestoreMainRenderTargets();

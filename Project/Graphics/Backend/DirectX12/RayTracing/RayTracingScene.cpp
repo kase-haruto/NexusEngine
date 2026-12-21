@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <limits>
 
@@ -207,9 +208,32 @@ namespace NexusEngine {
         return {};
     }
 
+    RayTracingScene::StaticHitGeometry RayTracingScene::GetStaticHitGeometry(const ShadowDrawItem& draw) noexcept {
+        if (!draw.mesh || !draw.mesh->IsInitialized() || draw.mesh->submeshes_.size() != 1 ||
+            !draw.jointPalette.empty() || draw.deformation.jointCount ||
+            (draw.deformation.targetCount && draw.deformation.weightCount) ||
+            draw.mesh->vertexBuffer_.GetStride() != sizeof(ModelVertex))
+            return {};
+        const auto& section = draw.mesh->submeshes_.front();
+        const uint32_t indexCount = draw.mesh->indexBuffer_.GetIndexCount();
+        if (section.materialSlot != draw.materialSlot || section.vertexOffset < 0 || section.indexCount == 0 ||
+            section.indexCount % 3 != 0 || section.firstIndex > indexCount || section.indexCount > indexCount - section.firstIndex)
+            return {};
+        auto* vertices = static_cast<ID3D12Resource*>(draw.mesh->vertexBuffer_.GetNativeResource());
+        auto* indices = static_cast<ID3D12Resource*>(draw.mesh->indexBuffer_.GetNativeResource());
+        if (!vertices || !indices) return {};
+        static_assert(offsetof(ModelVertex, normal) == 12 && offsetof(ModelVertex, texcoord) == 24 &&
+            offsetof(ModelVertex, color) + 3 * sizeof(float) == 44 && sizeof(ModelVertex) == 104);
+        return {vertices->GetGPUVirtualAddress(), indices->GetGPUVirtualAddress(),
+            section.firstIndex, static_cast<uint32_t>(section.vertexOffset),
+            draw.mesh->indexBuffer_.GetFormat() == IndexFormat::UInt32 ? 4U : 2U, sizeof(ModelVertex)};
+    }
+
 	Result<void> RayTracingScene::Update(ID3D12GraphicsCommandList4* commands, const uint32_t frameIndex,
-		const std::span<const ShadowDrawItem> instances, const std::span<const uint32_t> hitGroupOffsets) {
-		if(!device_ || commands == nullptr || frameIndex >= frames_.size() || instances.size() > 0xFFFFFFU) {
+		const std::span<const ShadowDrawItem> instances, const std::span<const uint32_t> hitGroupOffsets,
+        const std::span<const uint8_t> forceNonOpaqueInstances) {
+		if(!device_ || commands == nullptr || frameIndex >= frames_.size() || instances.size() > 0xFFFFFFU ||
+            (!forceNonOpaqueInstances.empty() && forceNonOpaqueInstances.size() != instances.size())) {
 			return std::unexpected(Error(ErrorCategory::Graphics, kInvalidInput, "Invalid TLAS command context or instance count."));
 		}
 		auto& frame = frames_[frameIndex];
@@ -292,6 +316,8 @@ namespace NexusEngine {
 			}
 			desc.InstanceMask = 0xFF;
 			desc.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE;
+            if (!forceNonOpaqueInstances.empty() && forceNonOpaqueInstances[frame.current.size()])
+                desc.Flags |= D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE;
 			desc.AccelerationStructure = (*blas)->result->GetGPUVirtualAddress();
 			frame.current.push_back(desc);
 			frame.references.push_back(*blas);
@@ -304,6 +330,84 @@ namespace NexusEngine {
 			statistics_.blasCount = 0;
 			return {};
 		}
+        return BuildScene(commands, frame, geometryChanged);
+    }
+
+    // 直前の CPU フレームではなく、今回のフェンス完了済みスロットの GPU 入力と比較する。
+    bool RayTracingScene::MatchesTransform(uint32_t slot, size_t index, const Matrix4x4& world) const noexcept {
+        if (slot >= frames_.size() || !frames_[slot].built || index >= frames_[slot].previous.size()) {
+            return false;
+        }
+        const auto& desc = frames_[slot].previous[index];
+        for (size_t row = 0; row < 3; ++row) {
+            for (size_t column = 0; column < 4; ++column) {
+                const float value = world.At(column, row);
+                if (std::memcmp(&value, &desc.Transform[row][column], sizeof(float)) != 0) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    bool RayTracingScene::CanUpdateSkin(uint32_t slot, size_t index) const noexcept {
+        if (slot >= frames_.size()) {
+            return false;
+        }
+        const auto& frame = frames_[slot];
+        if (!frame.built || index >= frame.deformed.size() || index >= frame.references.size()) {
+            return false;
+        }
+        const auto& blas = frame.deformed[index];
+        if (!blas || blas != frame.references[index]) {
+            return false;
+        }
+        // 専有時は deformed と references が所有する。前回の記録で Build した場合は
+        // pendingBuilds も次の更新まで所有するため、その参照だけを除外して判定する。
+        const auto owners = blas.use_count();
+        return owners == 2 || (owners == 3 &&
+            std::ranges::find(frame.pendingBuilds, blas) != frame.pendingBuilds.end());
+    }
+
+    // 同じ BLAS を参照したまま移動とスキンを反映し、ヒットテーブルの頂点 VA を維持する。
+    Result<void> RayTracingScene::UpdateRigid(ID3D12GraphicsCommandList4* commands,
+        uint32_t slot, std::span<const RigidChange> changes, std::span<const SkinChange> skins) {
+        if (!commands || slot >= frames_.size() || !frames_[slot].built) {
+            return std::unexpected(Error(ErrorCategory::Graphics, kInvalidInput, "Missing rigid TLAS slot."));
+        }
+        auto& frame = frames_[slot];
+        frame.pendingBuilds.clear();
+        frame.current = frame.previous;
+        for (const auto& change : changes) {
+            if (change.index >= frame.current.size()) {
+                return std::unexpected(Error(ErrorCategory::Graphics, kInvalidInput, "Invalid rigid TLAS index."));
+            }
+            auto& desc = frame.current[change.index];
+            for (size_t row = 0; row < 3; ++row) {
+                for (size_t column = 0; column < 4; ++column) {
+                    const float value = change.world.At(column, row);
+                    if (!std::isfinite(value)) {
+                        return std::unexpected(Error(ErrorCategory::Graphics, kInvalidInput, "Invalid rigid transform."));
+                    }
+                    desc.Transform[row][column] = value;
+                }
+            }
+        }
+        for (const auto& skin : skins) {
+            if (!CanUpdateSkin(slot, skin.index) || !skin.draw) {
+                return std::unexpected(Error(ErrorCategory::Graphics, kInvalidInput, "Invalid retained skin BLAS."));
+            }
+            auto written = WriteDeformedVertices(*frame.deformed[skin.index], *skin.draw);
+            if (!written) {
+                return written;
+            }
+        }
+        // ポーズだけが変わった場合も BLAS の境界を TLAS に反映する。
+        return BuildScene(commands, frame, !skins.empty());
+    }
+
+    // 通常構築と剛体移動で同じバリア・更新条件・GPU リソース寿命を使う。
+    Result<void> RayTracingScene::BuildScene(ID3D12GraphicsCommandList4* commands, Frame& frame, bool geometryChanged) {
 		const bool sameCount = frame.previous.size() == frame.current.size();
 		bool topologyUnchanged = sameCount;
 		if(sameCount) {

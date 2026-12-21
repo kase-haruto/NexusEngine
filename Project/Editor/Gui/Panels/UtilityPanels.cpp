@@ -555,6 +555,28 @@ namespace NexusEngine {
 			changed |= ImGui::Checkbox(context.text.Label("settings.viewportStartup", "viewportStartup").c_str(), &settings_.editor.viewport);
 		} else {
 			ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.43f);
+			int buffering = settings_.editor.tripleBuffering ? 1 : 0;
+			const auto bufferingChoices = context.text.Text("settings.doubleBuffering") + '\0' +
+				context.text.Text("settings.tripleBuffering") + '\0';
+			const auto displaySaveError = context.text.Label("settings.displaySaveFailed", "DisplaySettingsSaveError");
+			if (ImGui::Combo(context.text.Label("settings.backBufferCount", "backBufferCount").c_str(),
+				&buffering, bufferingChoices.c_str()) && !settings_.SetTripleBuffering(buffering == 1)) {
+				ImGui::OpenPopup(displaySaveError.c_str());
+			}
+			ImGui::TextWrapped("%s", context.text.Text("settings.backBufferCountHelp").c_str());
+			bool displayVSync = settings_.editor.displayVSync;
+			if (ImGui::Checkbox(context.text.Label("settings.displayVSync", "displayVSync").c_str(), &displayVSync) &&
+				!settings_.SetDisplayVSync(displayVSync)) {
+				ImGui::OpenPopup(displaySaveError.c_str());
+			}
+			ImGui::TextWrapped("%s", context.text.Text("settings.displayVSyncHelp").c_str());
+			if (ImGui::BeginPopupModal(displaySaveError.c_str(),
+				nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+				if (ImGui::Button(context.text.Label("close", "closeDisplaySettingsSaveError").c_str())) {
+					ImGui::CloseCurrentPopup();
+				}
+				ImGui::EndPopup();
+			}
             const char* modes[] = {"Off", "DDGI", "RTGI", "Baked"};
 			int			mode	= 0;
 			for(int i = 0; i < 4; ++i)
@@ -565,6 +587,25 @@ namespace NexusEngine {
 				changed					= true;
 			}
 			ImGui::TextWrapped("%s", context.text.Text("settings.giHelp").c_str());
+            ImGui::SeparatorText(context.text.Text("settings.experimentalCpuOptimizations").c_str());
+            ImGui::TextWrapped("%s", context.text.Text("settings.cpuOptimizationBaseline").c_str());
+            ImGui::TextWrapped("%s", context.text.Text("settings.cpuOptimizationHelp").c_str());
+            auto& editor = settings_.editor;
+            changed |= ImGui::Checkbox(context.text.Label("settings.retainedPreparationCpuOptimization", "retainedPreparationCpuOptimization").c_str(),
+                &editor.experimentalRetainedRenderPreparation);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                ImGui::SetTooltip("%s", context.text.Text("settings.retainedPreparationCpuOptimizationHelp").c_str());
+            changed |= ImGui::Checkbox(context.text.Label("settings.shadowCbvCpuOptimization", "shadowCbvCpuOptimization").c_str(),
+                &editor.experimentalShadowDrawConstantVaReuse);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                ImGui::SetTooltip("%s", context.text.Text("settings.shadowCbvCpuOptimizationHelp").c_str());
+            changed |= ImGui::Checkbox(context.text.Label("settings.meshBindingCpuOptimization", "meshBindingCpuOptimization").c_str(),
+                &editor.experimentalMeshletBindingReuse);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                ImGui::SetTooltip("%s", context.text.Text("settings.meshBindingCpuOptimizationHelp").c_str());
+            if (ImGui::Button(context.text.Label("settings.resetExperimentalCpuOptimizations", "resetExperimentalCpuOptimizations").c_str()))
+                changed |= editor.ResetExperimentalCpuOptimizations();
+
             rendering_(context.text);
             ImGui::PopItemWidth();
 		}
@@ -894,11 +935,14 @@ namespace NexusEngine {
 						static_cast<void>(key);
 						messages.push_back(item);
 					}
-					if(logs_)
-						if(auto snapshot = logs_->SnapshotIfChanged(logRevision_)) records_ = std::move(*snapshot);
+					if (logs_) {
+						if (auto snapshot = logs_->SnapshotWarningsIfChanged(logRevision_)) {
+							records_ = std::move(*snapshot);
+						}
+					}
 					const auto cutoff = std::chrono::system_clock::now() - std::chrono::seconds(8);
 					for(auto it = records_.rbegin(); it != records_.rend(); ++it) {
-						if(it->timestamp < cutoff || it->level < LogLevel::Warning) continue;
+						if(it->timestamp < cutoff) continue;
 						const std::string message = "[" + it->category + "] " + it->message;
 						if(std::ranges::none_of(messages, [&](const auto& item) { return item.text == message; }))
 							messages.push_back({message, it->level >= LogLevel::Error});

@@ -71,6 +71,13 @@ namespace NexusEngine {
         AnimationRigDocument& AnimationRig() noexcept;
 		void SetRenderingSettingsDrawer(std::function<void(const LocalizationService&)> drawer);
         const EditorSettingsStore::Editor& EditorPreferences() const { return settings_.editor; }
+        [[nodiscard]] bool SaveRayQualityPreset(const EditorRayQuality& value) {
+            const auto previous = settings_.editor.rayQualityPreset;
+            settings_.editor.rayQualityPreset = value;
+            if(settings_.SaveEditor()) return true;
+            settings_.editor.rayQualityPreset = previous;
+            return false;
+        }
 		MainMenuBar&					   Menu() { return menu_; }
 		EditorCommandRegistry&			   Commands() { return commands_; }
 		/** \brief 拡張commandの失敗も既存のログと通知へ表示する */

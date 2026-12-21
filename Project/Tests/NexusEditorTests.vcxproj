@@ -51,6 +51,7 @@
     <ClCompile Include="..\Runtime\Scripting\CSharpRuntime.cpp" />
     <ClCompile Include="..\Runtime\Scripting\ScriptSystem.cpp" />
     <ClCompile Include="..\Runtime\Application\GameApplication.cpp" />
+    <ClCompile Include="..\Runtime\Application\DisplaySettings.cpp" />
     <ClCompile Include="..\Game\SampleGame.cpp" />
     <ClCompile Include="ReinstancingTests.cpp" />
     <ClCompile Include="..\Graphics\Model\ModelInstance.cpp" />

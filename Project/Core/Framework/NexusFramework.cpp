@@ -88,6 +88,16 @@ namespace NexusEngine {
                     }
                     }
 				}
+				// 入力を採取する前にAllocatorの再利用を待つ。最小化中は先行待機せずWin32イベントを処理する。
+				if(!IsIconic(window_.GetNativeHandle())) {
+					auto frameReady = graphicsSystem_.WaitForFrameStart();
+					if(!frameReady) {
+						NEXUS_LOG_CRITICAL("Framework", DescribeError(frameReady.error()));
+						state_ = FrameworkState::Failed;
+						Shutdown();
+						return kRuntimeFailureExitCode;
+					}
+				}
 				BeginFrame();
 				auto eventResult = ProcessEvents();
 				if(!eventResult) {

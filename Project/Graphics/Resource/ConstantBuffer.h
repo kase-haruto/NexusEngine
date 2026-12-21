@@ -14,7 +14,7 @@ namespace NexusEngine {
 
 	/*-----------------------------------------------------------------------------------------
 	 * ConstantBuffer
-	 * - CPUから頻繁に更新する定数データ用Upload Resourceを所有する
+	 * - CPUから頻繁に更新する定数データ用Upload領域を保持する
 	 * - GPU実行中のsliceを上書きしないようFrameごとに独立した領域を持つ
 	 * - CBV Descriptor、Material binding、Frame index選択は担当しない
 	 *---------------------------------------------------------------------------------------*/
@@ -39,7 +39,7 @@ namespace NexusEngine {
 		 */
 		[[nodiscard]] Result<void> Write(uint32_t frameIndex, std::span<const uint8_t> data);
 
-		/** \brief Device破棄前にmappingを解除してGPU Resourceを解放する */
+		/** \brief Upload領域の所有権を解放する */
 		void Shutdown() noexcept;
 
 		[[nodiscard]] size_t GetDataSize() const noexcept;
@@ -51,6 +51,7 @@ namespace NexusEngine {
 	private:
 		friend class GraphicsResourceFactory;
         void* NativeResource() const noexcept;
+		[[nodiscard]] size_t GetResourceOffset() const noexcept;
 		[[nodiscard]] Result<void> Initialize(void* nativeDevice, size_t dataSize, uint32_t frameCount);
 
 		class Impl;

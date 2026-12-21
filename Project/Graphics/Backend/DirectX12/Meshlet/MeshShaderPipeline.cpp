@@ -8,7 +8,27 @@
 #include <cmath>
 #include <climits>
 #include <cstddef>
+#include "Graphics/Meshlet/MeshDispatchBindingRun.h"
+
 namespace NexusEngine {
+bool UsesGameCameraForMeshletDebug(MeshletVisualization mode) noexcept {
+    return mode == MeshletVisualization::CullingResult || mode == MeshletVisualization::CullFromGameCamera;
+}
+
+MeshletDebugFrame PrepareMeshletDebugFrame(MeshletDebugSettings settings, const Matrix4x4* gameViewProjection) noexcept {
+    if (!UsesGameCameraForMeshletDebug(settings.visualization)) {
+        return {settings, nullptr};
+    }
+    // 表示専用モードではASが除外対象も赤く描く。除外を適用するモードは既存の通常ASを再利用する。
+    // 有効な主カメラがない場合は、分類を表示せず従来のカリング設定に戻る。
+    if (!gameViewProjection || settings.visualization == MeshletVisualization::CullFromGameCamera) {
+        settings.visualization = MeshletVisualization::Normal;
+    }
+    if (gameViewProjection) {
+        settings.enableCulling = true;
+    }
+    return {settings, gameViewProjection};
+}
 namespace {
 // Root index は Backend のこの定義へ集約。b0, b1, t0..t4 は HLSL と対になる。
 enum Root : uint32_t { Draw = 0, Culling = 1, Vertices = 2, Meshlets = 3, Remap = 4, Primitives = 5, Bounds = 6, RootCount = 7 };
@@ -44,7 +64,7 @@ struct Stream {
     Subobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK, UINT> mask;
 };
 struct CullingConstants {
-    std::array<std::array<float, 4>, 6> planes {}; //< 正規化済み local-space Frustum
+    MeshCullingPlanes planes {}; //< 正規化済み local-space Frustum
     uint32_t first = 0, count = 0, mode = 0, enabled = 0; //< b1 最後の16bytes
 };
 static_assert(sizeof(CullingConstants) == 112);
@@ -130,28 +150,21 @@ Result<void> MeshShaderPipeline::Initialize(void* native, const std::filesystem:
     impl_ = std::move(next);
     return {};
 }
-bool MeshShaderPipeline::Dispatch(void* native, uint64_t cb, const uint64_t* buffers,
-    const MeshCullingView& view, uint32_t first, uint32_t count, const MeshletDebugSettings& settings) const noexcept {
-    if(!impl_ || !native || !cb || !buffers || !count || uint64_t(first) + count > UINT32_MAX) return false;
-    for(size_t i = 0; i < 5; ++i) if(!buffers[i]) return false;
-    // GraphicsContext が取得・保持した interface。QueryInterface は Frame ごとに最大1回。
-    auto* commands = static_cast<ID3D12GraphicsCommandList6*>(native);
-    CullingConstants constants;
-    constants.count = count; constants.mode = static_cast<uint32_t>(settings.visualization); constants.enabled = settings.enableCulling ? 1U : 0U;
+MeshCullingPlanes PrepareMeshCullingPlanes(const Matrix4x4& m) noexcept {
     ////////////////////////////////////////////////////////////////////////////
     // D3D clip 条件 -w<=x,y<=w / 0<=z<=w の6平面を local 空間へ引き戻す。
     // Sphere を world 空間へ近似変換しないので shear / 非一様 scale でも誤 Cull しない。
     ////////////////////////////////////////////////////////////////////////////
-    const auto& m = view.localToClip;
+    MeshCullingPlanes planes{};
     for(size_t row = 0; row < 4; ++row) {
-        constants.planes[0][row] = m.At(row, 3) + m.At(row, 0);
-        constants.planes[1][row] = m.At(row, 3) - m.At(row, 0);
-        constants.planes[2][row] = m.At(row, 3) + m.At(row, 1);
-        constants.planes[3][row] = m.At(row, 3) - m.At(row, 1);
-        constants.planes[4][row] = m.At(row, 2);
-        constants.planes[5][row] = m.At(row, 3) - m.At(row, 2);
+        planes[0][row] = m.At(row, 3) + m.At(row, 0);
+        planes[1][row] = m.At(row, 3) - m.At(row, 0);
+        planes[2][row] = m.At(row, 3) + m.At(row, 1);
+        planes[3][row] = m.At(row, 3) - m.At(row, 1);
+        planes[4][row] = m.At(row, 2);
+        planes[5][row] = m.At(row, 3) - m.At(row, 2);
     }
-    for(auto& plane : constants.planes) {
+    for(auto& plane : planes) {
         const double length = std::sqrt(double(plane[0])*plane[0] + double(plane[1])*plane[1] + double(plane[2])*plane[2]);
         bool valid = std::isfinite(length) && length > 1e-20;
         for(float component : plane) valid &= std::isfinite(component);
@@ -162,7 +175,26 @@ bool MeshShaderPipeline::Dispatch(void* native, uint64_t cb, const uint64_t* buf
             if(!valid) plane = {};
         }
     }
-    commands->SetGraphicsRootSignature(impl_->root.Get()); commands->SetPipelineState(impl_->pso.Get());
+    return planes;
+}
+bool MeshShaderPipeline::Dispatch(void* native, uint64_t cb, const uint64_t* buffers,
+    const MeshCullingView& view, uint32_t first, uint32_t count, const MeshletDebugSettings& settings,
+    bool keepBound, MeshDispatchBindingRun* run) const noexcept {
+    if(!impl_ || !native || !cb || !buffers || !count || uint64_t(first) + count > UINT32_MAX) return false;
+    for(size_t i = 0; i < 5; ++i) if(!buffers[i]) return false;
+    // GraphicsContext が取得・保持した interface。QueryInterface は Frame ごとに最大1回。
+    auto* commands = static_cast<ID3D12GraphicsCommandList6*>(native);
+    CullingConstants constants;
+    constants.count = count; constants.mode = static_cast<uint32_t>(settings.visualization); constants.enabled = settings.enableCulling ? 1U : 0U;
+    constants.planes = view.preparedPlanes ? *view.preparedPlanes : PrepareMeshCullingPlanes(view.localToClip);
+    const bool countCommands = run && run->countCommands;
+    if (!keepBound) {
+        commands->SetGraphicsRootSignature(impl_->root.Get());
+        if (countCommands) ++run->rootSets;
+        commands->SetPipelineState(impl_->pso.Get());
+        if (countCommands) ++run->psoSets;
+    }
+    if (countCommands) ++run->successfulSubdraws;
     commands->SetGraphicsRootConstantBufferView(Draw, cb);
     for(uint32_t i = 0; i < 5; ++i) commands->SetGraphicsRootShaderResourceView(Vertices + i, buffers[i]);
     ////////////////////////////////////////////////////////////////////////////
@@ -175,6 +207,7 @@ bool MeshShaderPipeline::Dispatch(void* native, uint64_t cb, const uint64_t* buf
         constants.first = first + offset; constants.count = batch;
         commands->SetGraphicsRoot32BitConstants(Culling, kCullingDwords, &constants, 0);
         commands->DispatchMesh((batch + NEXUS_MESHLET_AS_THREADS - 1) / NEXUS_MESHLET_AS_THREADS, 1, 1);
+        if (countCommands) ++run->dispatchCalls;
         offset += batch;
     }
     return true;
