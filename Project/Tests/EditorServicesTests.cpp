@@ -866,7 +866,7 @@ void StructuralHistory() {
     f.properties.MarkSaved();
     f.session.Select(parent); assert(f.edits.DeleteSelection());
     assert(!f.session.GetLevel()->FindEntity(parent).IsAlive());
-    assert(!f.session.GetLevel()->FindEntity(child).GetComponent<HierarchyComponent>()->parent.IsValid());
+    assert(!f.session.GetLevel()->FindEntity(child).IsAlive());
     assert(f.properties.Undo()); assert(!f.properties.IsDirty());
     auto restored = f.session.GetLevel()->FindEntity(parent);
     assert(restored.GetComponent<CustomComponent>()->value == "preserved");
@@ -882,6 +882,44 @@ void StructuralHistory() {
     assert(current.AddComponent<MoveOnlyComponent>());
     f.session.Select(parent);
     assert(!f.edits.DeleteSelection()); assert(f.session.GetLevel()->FindEntity(parent).IsAlive());
+}
+void DeleteHierarchyHistory() {
+    Fixture f;
+    const auto create = [&]() {
+        assert(f.edits.Create("Entity"));
+        return f.session.GetSelection();
+    };
+    const auto root = create();
+    const auto child = create();
+    const auto grandchild = create();
+    const auto sibling = create();
+    const auto untouched = create();
+    const auto untouchedChild = create();
+    assert(f.edits.Reparent(child, root));
+    assert(f.edits.Reparent(grandchild, child));
+    assert(f.edits.Reparent(sibling, root));
+    assert(f.edits.Reparent(untouchedChild, untouched));
+
+    const std::vector<PersistentId> selected{child, root};
+    f.session.Selection().Replace(selected);
+    const auto find = [&](PersistentId id) { return f.session.GetLevel()->FindEntity(id); };
+    const auto checkRemoved = [&]() {
+        for (const auto id : {root, child, grandchild, sibling}) {
+            assert(!find(id).IsAlive());
+        }
+        assert(find(untouched).IsAlive());
+        assert(find(untouchedChild).GetComponent<HierarchyComponent>()->parent == find(untouched).GetId());
+        assert(f.session.Selection().All().empty());
+    };
+    assert(f.edits.DeleteSelection());
+    checkRemoved();
+    assert(f.properties.Undo());
+    assert(find(child).GetComponent<HierarchyComponent>()->parent == find(root).GetId());
+    assert(find(grandchild).GetComponent<HierarchyComponent>()->parent == find(child).GetId());
+    assert(find(sibling).GetComponent<HierarchyComponent>()->parent == find(root).GetId());
+    assert(std::ranges::equal(f.session.Selection().All(), selected));
+    assert(f.properties.Redo());
+    checkRemoved();
 }
 void DocumentsAndPlay() {
     Fixture f;
@@ -2245,7 +2283,8 @@ int main(int argc, char** argv) {
     AssetDropInteraction();
     GizmoWorldTransactions(); ImGuizmoInteraction();
     OffsetMeshGizmoInteraction();
-    PropertyTransactions(); StructuralHistory(); DocumentsAndPlay(); HistoryBoundsAndCommands(); LazyPanelLifecycle();
+    PropertyTransactions(); StructuralHistory();
+    DeleteHierarchyHistory(); DocumentsAndPlay(); HistoryBoundsAndCommands(); LazyPanelLifecycle();
     ViewportPickingAndValidation();
     ColliderViewportTests();
     CollisionSettingsEditingTests();

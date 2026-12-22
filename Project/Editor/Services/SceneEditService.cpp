@@ -924,19 +924,59 @@ bool SceneEditService::Create(std::string_view kind, std::string_view name, std:
 }
 bool SceneEditService::DeleteSelection() {
     const std::vector<PersistentId> ids(session_.Selection().All().begin(), session_.Selection().All().end());
-    if(ids.empty()) return false;
+    if (ids.empty()) {
+        return false;
+    }
     return Execute("edit.delete", [this, ids](Level& level) {
-        std::vector<EntityId> local;
-        for(auto id : ids) {
-            auto entity = level.FindEntity(id);
-            if(!entity.IsAlive()) return false;
-            local.push_back(entity.GetId());
+        using EntityKey = std::pair<uint32_t, uint32_t>;
+        const auto key = [](EntityId id) { return EntityKey{id.index, id.generation}; };
+        std::vector<std::pair<Entity, bool>> pending;
+        for (const auto id : ids) {
+            const auto entity = level.FindEntity(id);
+            if (!entity.IsAlive()) {
+                return false;
+            }
+            pending.emplace_back(entity, false);
         }
-        level.GetScene()->ForEach<HierarchyComponent>([&](Entity, auto& hierarchy) {
-            if(std::ranges::find(local, hierarchy.parent) != local.end()) hierarchy.parent = {};
+
+        // Build the full subtree before mutating the Scene. Include generations so
+        // a stale parent handle cannot pull an unrelated, reused slot into the edit.
+        std::map<EntityKey, std::vector<Entity>> children;
+        level.GetScene()->ForEach<HierarchyComponent>([&](Entity entity, const auto& hierarchy) {
+            if (hierarchy.parent.IsValid()) {
+                children[key(hierarchy.parent)].push_back(entity);
+            }
         });
-        for(auto id : ids) if(!level.DestroyEntity(level.FindEntity(id))) return false;
-        session_.Selection().Clear(); return true;
+        std::set<EntityKey> visited;
+        std::vector<Entity> removalOrder;
+        while (!pending.empty()) {
+            const auto [entity, childrenQueued] = pending.back();
+            pending.pop_back();
+            if (childrenQueued) {
+                removalOrder.push_back(entity);
+                continue;
+            }
+            const auto id = key(entity.GetId());
+            if (!visited.insert(id).second) {
+                continue;
+            }
+
+            // Iterative postorder handles deep trees and overlapping selections
+            // without recursion or attempts to delete the same entity twice.
+            pending.emplace_back(entity, true);
+            if (const auto found = children.find(id); found != children.end()) {
+                for (const auto child : found->second) {
+                    pending.emplace_back(child, false);
+                }
+            }
+        }
+        for (const auto entity : removalOrder) {
+            if (!level.DestroyEntity(entity)) {
+                return false;
+            }
+        }
+        session_.Selection().Clear();
+        return true;
     });
 }
 bool SceneEditService::Reparent(PersistentId child, PersistentId parent) {
