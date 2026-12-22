@@ -70,6 +70,7 @@ namespace NexusEngine {
                 app.session_.Diagnostics().Resolve("preview.camera");
                 if(app.workspace_->Viewport().IsCameraPreviewVisible()) {
                     app.cameraPreviewScene_ = app.renderScene_;
+                    app.cameraPreviewScene_.meshletDebugGameViewProjection.reset();
                     app.cameraPreviewScene_.grid = MakeEditorPreviewFloor();
                     app.cameraPreviewScene_.camera = *camera;
                     for(auto& item : app.cameraPreviewScene_.primitives) item.selected = false;

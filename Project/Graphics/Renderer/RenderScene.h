@@ -136,6 +136,7 @@ namespace NexusEngine {
 		EnvironmentLightingData environment; //< CPU settings only
 		std::optional<RenderCamera> camera;          //< Camera未配置のSceneでは空
 		std::vector<PrimitiveRenderItem> primitives; //< 組み込みPrimitive描画項目
+        std::optional<Matrix4x4> meshletDebugGameViewProjection; //< 編集中の可視判定専用。描画用の camera とは独立。
 	};
 
 } // namespace NexusEngine

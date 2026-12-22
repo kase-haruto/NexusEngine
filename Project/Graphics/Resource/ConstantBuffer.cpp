@@ -3,8 +3,10 @@
 // c++
 #include <cstring>
 #include <limits>
+#include <new>
 
 // directx
+#include <Windows.h>
 #include <d3d12.h>
 #include <wrl/client.h>
 
@@ -17,26 +19,89 @@ namespace NexusEngine {
 		constexpr int32_t kCreationFailed = 2;
 		constexpr int32_t kMapFailed = 3;
 		constexpr int32_t kInvalidWrite = 4;
+		constexpr size_t kUploadPageSize = 1024 * 1024;
+		constexpr size_t kMaxPageAllocation = 64 * 1024;
+
+		bool UploadPagesEnabled() noexcept {
+			static const bool enabled = [] {
+				wchar_t value[2] = {};
+				return GetEnvironmentVariableW(L"NEXUS_TEST_CB_PAGES", value, 2) != 1 || value[0] != L'0';
+			}();
+			return enabled;
+		}
 	}
 
 	class ConstantBuffer::Impl final {
 	public:
-		Microsoft::WRL::ComPtr<ID3D12Resource> resource; //< 全Frame sliceを保持するUpload Resource
+		struct UploadPage {
+			Microsoft::WRL::ComPtr<ID3D12Device> device;
+			Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+			uint8_t* mapped = nullptr;
+			size_t nextOffset = 0;
+            uint64_t gpuBaseAddress = 0; //< ページ全体の先頭。各 CB の割り当て位置は別に加算する
+
+			~UploadPage() noexcept;
+			Result<void> Initialize(ID3D12Device* owner, size_t size);
+		};
+
+		// ページの寿命は利用側のCBが保持する。割当済み領域はページ寿命中に再利用しない。
+		std::shared_ptr<UploadPage> page;
+		size_t offset = 0;
 		uint8_t* mappedData = nullptr; //< Resource寿命中維持するCPU書き込み先
 		size_t dataSize = 0; //< 呼び出し側が利用できるsliceごとの論理byte数
 		size_t alignedSliceSize = 0; //< CBV要件へ切り上げたslice間隔
 		uint32_t frameCount = 0; //< 同時利用可能なFrame slice数
 	};
 
+	ConstantBuffer::Impl::UploadPage::~UploadPage() noexcept {
+		if (mapped != nullptr) {
+			resource->Unmap(0, nullptr);
+		}
+	}
+
 	ConstantBuffer::ConstantBuffer() noexcept = default;
     void* ConstantBuffer::NativeResource() const noexcept {
-        return impl_ ? impl_->resource.Get() : nullptr;
+        return impl_ ? impl_->page->resource.Get() : nullptr;
     }
+	size_t ConstantBuffer::GetResourceOffset() const noexcept {
+		return impl_ ? impl_->offset : 0;
+	}
 	ConstantBuffer::~ConstantBuffer() noexcept { Shutdown(); }
 
-	/////////////////////////////////////////////////////////////////////////////////////////
-	// Frameごとに分離されたpersistently mapped Upload Bufferを生成する
-	/////////////////////////////////////////////////////////////////////////////////////////
+	Result<void> ConstantBuffer::Impl::UploadPage::Initialize(ID3D12Device* owner, const size_t size) {
+		D3D12_HEAP_PROPERTIES heapProperties = {};
+		heapProperties.Type = D3D12_HEAP_TYPE_UPLOAD;
+		D3D12_RESOURCE_DESC desc = {};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		desc.Width = size;
+		desc.Height = 1;
+		desc.DepthOrArraySize = 1;
+		desc.MipLevels = 1;
+		desc.SampleDesc.Count = 1;
+		desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+		HRESULT result = owner->CreateCommittedResource(
+			&heapProperties, D3D12_HEAP_FLAG_NONE, &desc,
+			D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+			IID_PPV_ARGS(&resource));
+		if(FAILED(result)) {
+			return std::unexpected(MakeDirectXError(kCreationFailed, result, "Failed to create constant buffer upload resource."));
+		}
+
+		// Upload HeapはCPU書き込み専用として永続Mapする。readRangeを空にしてCPUが読み戻さないことをDriverへ伝える。
+		void* address = nullptr;
+		const D3D12_RANGE readRange { 0, 0 };
+		result = resource->Map(0, &readRange, &address);
+		if(FAILED(result)) {
+			return std::unexpected(MakeDirectXError(kMapFailed, result, "Failed to map constant buffer upload resource."));
+		}
+
+        gpuBaseAddress = resource->GetGPUVirtualAddress();
+		device = owner;
+		mapped = static_cast<uint8_t*>(address);
+		return {};
+	}
+
 	Result<void> ConstantBuffer::Initialize(
 		void* const nativeDevice,
 		const size_t dataSize,
@@ -50,38 +115,41 @@ namespace NexusEngine {
 			return std::unexpected(Error(ErrorCategory::Graphics, kInvalidArgument, "Constant buffer size exceeds the addressable range."));
 		}
 		const size_t resourceSize = *alignedSliceSize * frameCount;
-
-		// 完全なResourceとmappingが得られるまでローカル所有し、失敗時に半初期化状態を残さない。
-		auto implementation = std::make_unique<Impl>();
-		D3D12_HEAP_PROPERTIES heapProperties = {};
-		heapProperties.Type = D3D12_HEAP_TYPE_UPLOAD;
-		D3D12_RESOURCE_DESC desc = {};
-		desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-		desc.Width = resourceSize;
-		desc.Height = 1;
-		desc.DepthOrArraySize = 1;
-		desc.MipLevels = 1;
-		desc.SampleDesc.Count = 1;
-		desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-
 		auto* const device = static_cast<ID3D12Device*>(nativeDevice);
-		HRESULT result = device->CreateCommittedResource(
-			&heapProperties, D3D12_HEAP_FLAG_NONE, &desc,
-			D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-			IID_PPV_ARGS(&implementation->resource));
-		if(FAILED(result)) {
-			return std::unexpected(MakeDirectXError(kCreationFailed, result, "Failed to create constant buffer upload resource."));
+		auto implementation = std::make_unique<Impl>();
+		if (resourceSize <= kMaxPageAllocation && UploadPagesEnabled()) {
+			// スレッド内だけで割当位置を変更する。weak参照がDeviceやResourceの終了順序を延ばさない。
+			thread_local std::weak_ptr<Impl::UploadPage> currentPage;
+			auto page = currentPage.lock();
+			if (!page || page->device.Get() != device || resourceSize > kUploadPageSize - page->nextOffset) {
+				page.reset();
+				try {
+					auto replacement = std::make_shared<Impl::UploadPage>();
+					if (replacement->Initialize(device, kUploadPageSize)) {
+						page = std::move(replacement);
+						currentPage = page;
+					}
+				} catch (const std::bad_alloc&) {
+					// 共有ページ用の確保に失敗しても、必要なサイズだけの確保を試みる。
+				}
+			}
+			if (page) {
+				// 各割当が256Bの倍数なので、次の先頭と全Frame sliceの境界も整列する。
+				implementation->offset = page->nextOffset;
+				page->nextOffset += resourceSize;
+				implementation->page = std::move(page);
+			}
+		}
+		if (!implementation->page) {
+			auto page = std::make_shared<Impl::UploadPage>();
+			auto result = page->Initialize(device, resourceSize);
+			if (!result) {
+				return result;
+			}
+			implementation->page = std::move(page);
 		}
 
-		// Upload HeapはCPU書き込み専用として永続Mapする。readRangeを空にしてCPUが読み戻さないことをDriverへ伝える。
-		void* mapped = nullptr;
-		const D3D12_RANGE readRange { 0, 0 };
-		result = implementation->resource->Map(0, &readRange, &mapped);
-		if(FAILED(result)) {
-			return std::unexpected(MakeDirectXError(kMapFailed, result, "Failed to map constant buffer upload resource."));
-		}
-
-		implementation->mappedData = static_cast<uint8_t*>(mapped);
+		implementation->mappedData = implementation->page->mapped + implementation->offset;
 		implementation->dataSize = dataSize;
 		implementation->alignedSliceSize = *alignedSliceSize;
 		implementation->frameCount = frameCount;
@@ -110,14 +178,6 @@ namespace NexusEngine {
 	}
 
 	void ConstantBuffer::Shutdown() noexcept {
-		if(!impl_) {
-			return;
-		}
-		if(impl_->resource && impl_->mappedData != nullptr) {
-			// persistent mappingはResource解放前に一度だけ解除する。
-			impl_->resource->Unmap(0, nullptr);
-			impl_->mappedData = nullptr;
-		}
 		impl_.reset();
 	}
 
@@ -128,6 +188,6 @@ namespace NexusEngine {
 		if(!impl_ || frameIndex >= impl_->frameCount) {
 			return 0;
 		}
-		return impl_->resource->GetGPUVirtualAddress() + impl_->alignedSliceSize * frameIndex;
+		return impl_->page->gpuBaseAddress + impl_->offset + impl_->alignedSliceSize * frameIndex;
 	}
 } // namespace NexusEngine

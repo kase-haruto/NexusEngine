@@ -9,6 +9,7 @@
 
 namespace NexusEngine {
 	class MeshShaderPipeline;
+    struct MeshDispatchBindingRun;
 	class MeshletResource;
 	struct MeshCullingView;
 	struct MeshletDebugSettings;
@@ -105,6 +106,12 @@ namespace NexusEngine {
 
 	private:
 		friend class GraphicsSystem;
+        friend class PrimitiveRenderer;
+        // Private opaque-run path only. All public/general submissions bind as before.
+        [[nodiscard]] bool DispatchMeshletsInOpaqueRun(const MeshShaderPipeline& pipeline,
+            const MeshletResource& meshlets, const MeshResource& mesh, const ConstantBuffer& constants,
+            const MeshCullingView& view, uint32_t submesh, const MeshletDebugSettings& settings,
+            MeshDispatchBindingRun* run) noexcept;
 #if defined(NEXUS_GRAPHICS_TESTS)
 		friend class GraphicsBackendTestAccess;
 #endif

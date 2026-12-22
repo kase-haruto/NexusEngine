@@ -5,6 +5,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <chrono>
+#include <string_view>
 #include <limits>
 #include <memory>
 #include <string>
@@ -73,6 +75,17 @@ namespace NexusEngine {
         void AdvanceDebugDraw(float deltaTime);
         /** \brief 複数の描画先へ同じ値を抽出する。ここでは消費せず描画済みだけを記録する */
         void CopyDebugLines(std::vector<DebugDrawLine>& output);
+        struct DebugTextEntry {
+            std::string text;
+            std::array<float, 4> color;
+            std::chrono::steady_clock::time_point expires;
+            uint64_t owner;
+            uint32_t level;
+        };
+        bool AddDebugText(uint64_t owner, uint32_t level, std::string_view text,
+            const std::array<float, 4>& color, float seconds);
+        void ClearDebugText(uint64_t owner);
+        std::span<const DebugTextEntry> DebugTextEntries() const noexcept { return debugText_; }
 
         /** \brief Componentの有無に依存せず生存Entityを列挙する。callback中の構造変更は拒否する */
         template<typename Function>
@@ -145,7 +158,30 @@ namespace NexusEngine {
 		template<typename... Components, typename Function>
 		void ForEach(Function&& function);
 
+        // Required components and optional lookups are borrowed read-only during one visit.
+        // Uses the usual structural mutation guard; neither storage handles nor a cache escape the visit.
+        template<typename... Components> struct OptionalReads {};
+
+        template<typename... Required, typename... Optional, typename Function>
+        void ForEachWithOptionalRead(OptionalReads<Optional...>, Function&& function) {
+            static_assert(sizeof...(Optional) > 0);
+            static_assert(((!std::is_const_v<Optional> && !std::is_reference_v<Optional>) && ...));
+            const std::tuple<const ComponentStorage<Optional>*...> optional {
+                std::as_const(*this).FindStorage<Optional>()...
+            };
+            ForEach<Required...>([&](Entity entity, Required&... required) {
+                // ForEach already checked the living slot and supplies the current generation.
+                const uint32_t index = entity.GetId().index;
+                std::apply([&](auto*... storage) {
+                    function(entity, std::as_const(required)..., (storage ? storage->Get(index) : nullptr)...);
+                }, optional);
+            });
+        }
+
 	private:
+		friend class TransformSystem;
+		friend class PhysicsWorld;
+
 		struct EntitySlot {
 			uint32_t generation = 1; //< 再利用時に古いEntity Handleを無効化する世代番号
 			bool alive = false;       //< 現在Entityとして公開されているか
@@ -181,6 +217,7 @@ namespace NexusEngine {
             float remaining;
             bool presented = false;
         };
+        std::vector<DebugTextEntry> debugText_;
         std::vector<DebugEntry> debugLines_; //< Scene寿命の診断値。SerializationやReflectionへ混入させない
         GameTimeState time_; //< Runtimeの時計。Reload用Cloneへ引き継ぐが、Level保存へは含めない
 		size_t iterationDepth_ = 0; //< Component反復中の構造変更を拒否するネスト数

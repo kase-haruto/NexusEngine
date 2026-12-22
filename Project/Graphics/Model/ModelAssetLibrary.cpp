@@ -935,6 +935,7 @@ Result<ModelAssetLibrary::Range> ModelAssetLibrary::ResolveVariant(const RangeKe
     }
     // 元Slotを共有する別の範囲や別Entityへ変更が波及しないよう、指定分だけSlotを追加する。
     std::shared_ptr<ResolvedSubmeshMaterials> resolved;
+    std::map<std::string, uint32_t> slotsByReference;
     for (const auto& [part, reference] : bindings) {
         const auto [meshIndex, index] = part;
         if (meshIndex >= addition.meshes.size() || index >= addition.meshes[meshIndex].submeshes.size()) {
@@ -943,7 +944,9 @@ Result<ModelAssetLibrary::Range> ModelAssetLibrary::ResolveVariant(const RangeKe
         }
         const auto& asset = materials_.at(reference);
         auto& sub = addition.meshes[meshIndex].submeshes[index];
-        sub.materialSlot = static_cast<uint32_t>(addition.materials.size());
+        const auto [slot, inserted] = slotsByReference.emplace(reference, static_cast<uint32_t>(addition.materials.size()));
+        sub.materialSlot = slot->second;
+        if (!inserted) continue; // Identical assets share a GPU slot within the variant.
         auto& material = addition.materials.emplace_back();
         const auto& surface = asset.surface;
         material.baseColorFactor = surface.baseColor;

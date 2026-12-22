@@ -4,6 +4,7 @@
 #include <wrl/client.h>
 #include <filesystem>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 #include "Graphics/Shadow/ShadowTypes.h"
@@ -36,6 +37,7 @@ namespace NexusEngine {
         float alphaCutoff = -1, alphaFactor = 1;
 	};
     static_assert(sizeof(ShadowGpuConstants) == 336);
+    inline constexpr uint32_t kShadowAlphaHitConstantsBytes = 64;
 
 	/*-----------------------------------------------------------------------------------------
 	 * ShadowTexture
@@ -90,6 +92,8 @@ namespace NexusEngine {
 			std::span<const ShadowDrawItem>, ShadowGpuConstants, const ShadowSettings&) override;
 		[[nodiscard]] ShadowTechnique GetTechnique() const noexcept override { return ShadowTechnique::ShadowMap; }
 		void Shutdown(ShadowBackend&) noexcept override;
+        [[nodiscard]] Result<void> PrepareCasterDepth(ShadowBackend&, GraphicsContext&, ID3D12GraphicsCommandList*,
+            std::span<const ShadowDrawItem>, ShadowGpuConstants&, const ShadowSettings&);
 		void CompleteRecording(bool submitted) noexcept;
 	private:
 		ShadowTexture depth_; //< Light空間Depth、DSV/SRVの所有者
@@ -110,6 +114,9 @@ namespace NexusEngine {
 		[[nodiscard]] Result<void> Initialize(ShadowBackend& backend);
 		[[nodiscard]] Result<void> Render(ShadowBackend&, GraphicsContext&, ID3D12GraphicsCommandList*,
 			std::span<const ShadowDrawItem>, ShadowGpuConstants, const ShadowSettings&) override;
+        [[nodiscard]] bool SupportsNativeAlpha(std::span<const ShadowDrawItem> draws) const noexcept;
+        [[nodiscard]] Result<void> RenderAlpha(ShadowBackend&, GraphicsContext&, ID3D12GraphicsCommandList*,
+            std::span<const ShadowDrawItem> opaque, std::span<const ShadowDrawItem> masked, ShadowGpuConstants);
 		[[nodiscard]] ShadowTechnique GetTechnique() const noexcept override { return ShadowTechnique::RayTracing; }
 		void Shutdown(ShadowBackend&) noexcept override;
 		void CompleteRecording(bool submitted, uint32_t frame) noexcept;
@@ -118,6 +125,12 @@ namespace NexusEngine {
 		RayTracingScene scene_; //< BLAS/TLAS lifetime担当
 		Microsoft::WRL::ComPtr<ID3D12StateObject> pipeline_; //< DXR StateObject所有者
 		Microsoft::WRL::ComPtr<ID3D12Resource> shaderTable_; //< 全Frameで不変のShader identifier
+        Microsoft::WRL::ComPtr<ID3D12StateObject> alphaPipeline_;
+        std::array<std::array<uint8_t, D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES>, 4> alphaIdentifiers_ {};
+        std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>> alphaHitTables_; // One owned resource per fenced frame slot.
+        std::vector<ShadowDrawItem> alphaSceneDraws_;
+        std::vector<uint32_t> alphaGroupOffsets_;
+        std::vector<uint8_t> forceNonOpaque_;
 		bool recording_ = false; //< 未投入AS Buildを有効と誤認しないための記録状態
 	};
 
@@ -137,18 +150,18 @@ namespace NexusEngine {
 			GraphicsResourceFactory* factory, uint32_t frameCount, GraphicsCapabilities caps,
 			const std::filesystem::path& shaders);
 		[[nodiscard]] Result<ShaderResourceRef> Render(GraphicsContext&, void* nativeCommands,
-			const Matrix4x4&, const DirectionalLightData&, std::span<const ShadowDrawItem>, const ShadowSettings&);
+			const Matrix4x4&, const DirectionalLightData&, std::span<const ShadowDrawItem>, const ShadowSettings&, bool cacheCbvAddresses);
 		void Shutdown() noexcept;
 		/** \brief GraphicsContextの終了通知。未投入ListはAS/Texture状態をrollbackする */
 		static void CompleteRecording(void* owner, bool submitted, uint32_t frame) noexcept;
 		[[nodiscard]] ShadowStatistics GetStatistics() const noexcept;
 		/** \brief 共有Descriptor管理でDepthまたはMaskを作成する。旧資源破棄はIdle後のみ */
-		[[nodiscard]] Result<void> CreateTexture(ShadowTexture& texture, uint32_t width, uint32_t height, bool depth);
+		[[nodiscard]] Result<void> CreateTexture(ShadowTexture& texture, uint32_t width, uint32_t height, bool depth, float clearDepth = 1.f);
 		void ReleaseTexture(ShadowTexture& texture) noexcept;
 		void Transition(ID3D12GraphicsCommandList* commands, ShadowTexture& texture, D3D12_RESOURCE_STATES state);
 		/** \brief 同一Draw snapshotをLight/Camera行列でRasterizeする */
 		[[nodiscard]] Result<void> Rasterize(GraphicsContext&, ID3D12GraphicsCommandList*, ShadowTexture&,
-			const Matrix4x4&, std::span<const ShadowDrawItem>, ShadowGpuConstants);
+			const Matrix4x4&, std::span<const ShadowDrawItem>, ShadowGpuConstants, bool reversedDepth = false, bool lightCasters = false);
 		[[nodiscard]] Result<uint64_t> WriteConstants(uint32_t frame, const ShadowGpuConstants& constants);
 		/** \brief Pipeline初期化時だけ共通DXC経路でShaderをcompileする */
 		[[nodiscard]] Result<std::vector<uint8_t>> Compile(const wchar_t* relativePath, const wchar_t* entry, const wchar_t* profile);
@@ -162,24 +175,45 @@ namespace NexusEngine {
 		uint32_t framesInFlight = 0;
 		Microsoft::WRL::ComPtr<ID3D12RootSignature> root; //< 共通Shadow定数/AS binding
 		ShadowTexture surface; //< Camera Surface Depth
+        ShadowTexture raySurface_; // Reversed-Z receiver depth for opaque DXR shadows.
 		ShadowTexture mask; //< 共通Visibility Mask
 	private:
+        Microsoft::WRL::ComPtr<ID3D12PipelineState> rayDepthPipeline_;
+        Microsoft::WRL::ComPtr<ID3D12PipelineState> instancedDepthPipeline_;
+        Microsoft::WRL::ComPtr<ID3D12PipelineState> rayInstancedDepthPipeline_;
         Microsoft::WRL::ComPtr<ID3D12PipelineState> maskedDepthPipeline_;
+        Microsoft::WRL::ComPtr<ID3D12PipelineState> rayMaskedDepthPipeline_;
 		Microsoft::WRL::ComPtr<ID3D12PipelineState> depthPipeline_; //< 共通Depth Raster
 		std::unique_ptr<ShadowMapTechnique> map_; //< Map資源所有者
 		std::unique_ptr<RayTracedShadowTechnique> rayTracing_; //< RT資源所有者
 		IShadowTechnique* current_ = nullptr; //< 上記所有者の非所有選択参照
 		std::filesystem::path shaderDirectory_;
-        std::vector<std::unique_ptr<ConstantBuffer>> constants_; //< Draw数の高水位まで再利用
+        struct ShadowConstantSlot {
+            std::unique_ptr<ConstantBuffer> buffer;
+            uint64_t baseAddress = 0;
+            size_t sliceStride = 0;
+        };
+        std::vector<ShadowConstantSlot> constants_; //< Draw数の高水位まで再利用
         std::vector<std::unique_ptr<ConstantBuffer>> graphConstants_;
         size_t graphConstantCursor_ = 0;
+        // Mesh を所有しない。各パスで現在の描画入力から行列が入ったキーだけを参照する。
+        std::unordered_map<const MeshResource*, std::vector<Matrix4x4>> instanceGroups_;
+        std::vector<std::unique_ptr<ConstantBuffer>> instancedConstants_;
+        size_t instancedConstantCursor_ = 0; //< 同一記録内の全 Depth パスで共有
         std::vector<std::unique_ptr<FrameDataBuffer>> paletteBuffers_;
 		size_t constantCursor_ = 0; //< 今回Frameだけの定数割当位置
+        ShadowVisibilityStatistics receiverVisibility_, casterVisibility_;
+        // Recording-local snapshot, shared by receiver, caster and technique fallback paths.
+        bool cacheCbvAddressesThisRecording_ = false;
 		bool rtFailed_ = false; //< RT初期化/AS失敗の反復を防ぐ
-		bool fallback_ = false; //< 最後の方式選択結果
+        ShadowFallbackReason fallbackReason_ = ShadowFallbackReason::None;
+        bool rayTracingWithMaskedShadowMap_ = false, rayTracingWithNativeAlpha_ = false;
+        bool rtAlphaFailed_ = false;
+        std::vector<ShadowDrawItem> opaqueRayDraws_, cutoutMapDraws_; // Recording-local work spans. No asset ownership.
 		ShadowTechnique selected_ = ShadowTechnique::Disabled; //< ログ/Editor用
 		ShadowMode previousMode_ = ShadowMode::Auto; //< 明示RT変更時のFallback警告を省かない
 		D3D12_RESOURCE_STATES initialSurfaceState_ = D3D12_RESOURCE_STATE_COMMON;
+        D3D12_RESOURCE_STATES initialRaySurfaceState_ = D3D12_RESOURCE_STATE_COMMON;
 		D3D12_RESOURCE_STATES initialMaskState_ = D3D12_RESOURCE_STATE_COMMON;
 		bool recording_ = false; //< Texture状態snapshotが今回記録に対応するか
 	};

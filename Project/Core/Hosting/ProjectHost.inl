@@ -26,6 +26,7 @@
 #include "Platform/Window/StartupSplash.h"
 #endif
 #include "Runtime/Application/ProjectSettings.h"
+#include "Runtime/Application/DisplaySettings.h"
 #include "Runtime/Project/ProjectService.h"
 #include "Runtime/Project/ModuleDeployment.h"
 #include "Runtime/Reflection/NativeComponentMetadata.h"
@@ -154,6 +155,7 @@ int wmain(int argc, wchar_t** argv) {
 #endif
     bool checkGame = false;
     bool hidden = false;
+    bool disableVSync = false;
     uint32_t frameLimit = 0;
     std::string curvePreviewPipe;
     std::filesystem::path projectArgument, levelArgument, engineArgument;
@@ -165,6 +167,7 @@ int wmain(int argc, wchar_t** argv) {
         if(argument == L"--game") gameMode = true;
         else if(argument == L"--check-game") checkGame = true;
         else if(argument == L"--hidden") hidden = true;
+        else if(argument == L"--no-vsync") disableVSync = true;
         else if(argument == L"--curve-preview-pipe") {
             if(index + 1 == argc) {
                 return failStartup("Missing Curve preview endpoint.");
@@ -196,7 +199,8 @@ int wmain(int argc, wchar_t** argv) {
             std::cout << "NexusEngine [--game] [--project <file.nxproject|legacy-root>] [--engine <root>] [--level <file>] [--check-game]\n"
                          "Editor host defaults to Editor; Runtime host defaults to game. --game: standalone game window.\n"
                          "--check-game: with --game, validate CPU startup/update/render extraction and exit.\n"
-                         "--frames <1..10000> --hidden: run bounded GPU frames without showing a window.\n";
+                         "--frames <1..10000> --hidden: run bounded GPU frames without showing a window.\n"
+                         "--no-vsync: allow presentation without waiting for vertical sync.\n";
             return 0;
         } else return failStartup("Unknown command line argument.");
     }
@@ -213,6 +217,7 @@ int wmain(int argc, wchar_t** argv) {
     const auto run = [&](NexusEngine::FrameworkDesc& description, NexusEngine::IFrameworkUpdateClient& client) {
         NexusEngine::BoundedFrameClient bounded(client,frameLimit);
         description.updateClient = &bounded; description.window.visible = !hidden;
+        if (disableVSync) description.graphics.enableVSync = false;
 #if defined(NEXUS_GAME_MODULE_LIVEPP_HOST)
         description.nativeGameModuleReload = true;
 #endif
@@ -432,6 +437,9 @@ int wmain(int argc, wchar_t** argv) {
         gameDesc.window.title = NexusEngine::ConvertString(project->name) + L" - NexusEngine Runtime";
         gameDesc.graphics.assetDirectory = assetRoot;
         gameDesc.graphics.shaderDirectory = *engineRoot / "Shaders";
+        const auto configDirectory = context ? context->Config() : *projectRoot / "Config";
+        gameDesc.graphics.backBufferCount = NexusEngine::LoadBackBufferCount(configDirectory);
+        gameDesc.graphics.enableVSync = NexusEngine::LoadDisplayVSync(configDirectory);
         if(renderPipeline) {
             gameDesc.graphics.postProcess=renderPipeline->settings;
             gameDesc.graphics.screenEffects=std::move(renderPipeline->effects);
@@ -493,6 +501,9 @@ int wmain(int argc, wchar_t** argv) {
 	NexusEngine::FrameworkDesc desc;
 	desc.graphics.assetDirectory = assetRoot;
 	desc.graphics.shaderDirectory = *engineRoot / "Shaders";
+	const auto configDirectory = context ? context->Config() : *projectRoot / "Config";
+	desc.graphics.backBufferCount = NexusEngine::LoadBackBufferCount(configDirectory);
+	desc.graphics.enableVSync = NexusEngine::LoadDisplayVSync(configDirectory);
 	// CPU Sceneを先に構築し、Renderer初期化へ選択済みAssetと姿勢を接続する。
 	// GPU Resourceの所有はRenderer/Graphics側に残すため、SceneにはDeviceを渡さない。
 	startup.SetStatus(L"Loading level and project assets...");

@@ -1,6 +1,8 @@
 #include "Editor/Gui/Widgets/EditorIconButton.h"
 #include "ViewportTools.h"
 #include "ViewportChrome.h"
+#include "ViewportOverlayText.h"
+#include "Foundation/Math/DebugTextColor.h"
 #include "ThirdParty/imgui/imgui.h"
 #include "ThirdParty/ImGuizmo/ImGuizmo.h"
 #include "Runtime/Scene/Components/CameraComponent.h"
@@ -13,11 +15,21 @@
 #include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
 #include <algorithm>
 #include <cstring>
+#include <cstdlib>
+#include <set>
 #include <limits>
+#include <cstdio>
 
 namespace NexusEngine {
 ViewportTools::ViewportTools(EditorSession& session, PropertyEditService& properties)
     : session_(session), properties_(properties), gizmo_(session, properties) {
+    // 起動元だけが指定できる初期表示。レベルの物理設定や他のエディターには影響しない。
+    char colliderMode[2]{};
+    size_t modeLength = 0;
+    if (getenv_s(&modeLength, colliderMode, sizeof(colliderMode), "NEXUS_EDITOR_COLLIDERS") == 0 &&
+        modeLength == sizeof(colliderMode) && colliderMode[0] >= '0' && colliderMode[0] <= '2') {
+        colliderDisplay_ = colliderMode[0] - '0';
+    }
     const auto add = [&](const char* id, const char* label, ViewportToolGlyph glyph, int mode, int key, const char* shortcut, const char* group) {
         EditorCommandRegistry::Command command;
         command.execute = [this,id,mode] { ActivateTool(id,mode); };
@@ -51,6 +63,8 @@ ReflectionValue ViewportTools::CaptureForReinstancing() {
         {"localSpace", CaptureReflection(localSpace_)}, {"snapping", CaptureReflection(snapping_)},
         {"guides", CaptureReflection(guidesVisible_)}, {"diagnostics", CaptureReflection(showDiagnostics_)},
         {"previewSize", CaptureReflection(previewSize_)},
+        {"performanceStats", CaptureReflection(showPerformanceStats_)},
+        {"debugMessages", CaptureReflection(showDebugMessages_)},
         {"colliderDisplay", CaptureReflection(colliderDisplay_)}, {"disabledColliders", CaptureReflection(disabledColliders_)},
         {"activeTool", CaptureReflection(activeTool_)}, {"mode", CaptureReflection(mode_)}, {"gizmo", CaptureReflection(gizmoVisible_)}});
 }
@@ -73,6 +87,8 @@ void ViewportTools::RestoreAfterReinstancing(const ReflectionValue& snapshot) {
         RestoreReflection(snapshot.At("guides"), guidesVisible_); RestoreReflection(snapshot.At("diagnostics"), showDiagnostics_);
         RestoreReflection(snapshot.At("previewSize"), previewSize_);
     }
+    if (fields.contains("performanceStats")) RestoreReflection(fields.at("performanceStats"), showPerformanceStats_);
+    if (fields.contains("debugMessages")) RestoreReflection(fields.at("debugMessages"), showDebugMessages_);
     if(fields.contains("colliderDisplay")) {
         RestoreReflection(fields.at("colliderDisplay"), colliderDisplay_);
         colliderDisplay_ = std::clamp(colliderDisplay_, 0, 2);
@@ -659,8 +675,56 @@ bool ViewportTools::SubmeshMode() const {
     return submeshMode_;
 }
 
-bool ViewportTools::AssignSubmeshMaterial(float x, float y, const std::string& reference) {
-    return submeshMode_ && !reference.empty() && Pick(x, y, false) && EditSelectedSubmesh(reference);
+bool ViewportTools::AssignDroppedMaterial(float x, float y, const std::string& reference) {
+    if (reference.empty() || reference.starts_with("editor://") || generation_ != session_.Generation() ||
+        session_.IsPlaying() || session_.HasAnimationPreview() || IsManipulating() ||
+        gizmoOwnsMouse_ || blockedUntilRelease_) return false;
+    if (submeshMode_) return Pick(x, y, false) && EditSelectedSubmesh(reference);
+
+    auto* level = session_.GetLevel();
+    const auto hit = QuerySurface(x, y);
+    if (!hit || !level || !level->GetScene()) return false;
+    auto entity = level->GetScene()->GetEntity(hit->entity);
+    const auto* owner = entity.GetComponent<PersistentIdComponent>();
+    const auto* renderer = entity.GetComponent<PrimitiveRenderComponent>();
+    if (!owner || !renderer || !renderer->enabled) return false;
+    const auto id = owner->value;
+    const uint64_t source = (static_cast<uint64_t>(hit->entity.generation) << 32) | hit->entity.index;
+    const auto item = std::ranges::find_if(frame_->primitives,
+        [source](const auto& primitive) { return primitive.sourceObject.value == source; });
+    if (item == frame_->primitives.end()) return false;
+
+    // Slot zero uses the regular Material field. Other imported slots receive the same
+    // asset through part bindings, scoped to the nodes actually drawn by this entity.
+    std::set<SubmeshKey> parts;
+    for (size_t node = item->nodeBegin; node < item->nodeEnd && node < model_->nodes.size(); ++node) {
+        if (item->nodeIndex != PrimitiveRenderItem::kAllNodes && item->nodeIndex != node) continue;
+        for (const auto mesh : model_->nodes[node].meshIndices) {
+            if (mesh < item->meshBegin || mesh >= model_->meshes.size()) continue;
+            const auto& spans = model_->meshes[mesh].submeshes;
+            for (uint32_t index = 0; index < spans.size(); ++index) {
+                if (spans[index].indexCount && spans[index].materialSlot != item->materialBegin)
+                    parts.emplace(mesh - item->meshBegin, index);
+            }
+        }
+    }
+    // A previously overridden slot has a new GPU slot number, so keep binding it explicitly.
+    SubmeshMaterials materials;
+    materials.reserve(parts.size());
+    for (const auto& part : parts) materials.emplace_back(part, reference);
+    const std::array handles{PropertyHandle{id, "PrimitiveRender", "materialAsset"},
+        PropertyHandle{id, "PrimitiveRender", "materialSlotName"},
+        PropertyHandle{id, "PrimitiveRender", "submeshMaterials"}};
+    const std::array<PropertyValue, 3> values{reference, std::string{}, SerializeSubmeshMaterials(materials)};
+    properties_.Commit();
+    properties_.Begin(handles);
+    if (!properties_.PreviewValues(handles, values)) {
+        properties_.Cancel();
+        return false;
+    }
+    properties_.Commit();
+    session_.Select(id);
+    return true;
 }
 
 // 空参照は元の材質に戻す。全体を一つの履歴項目にして他の範囲の割り当ても復元する。
@@ -844,6 +908,8 @@ void ViewportTools::DrawSetting(const LocalizationService& text, int item) {
             }
             if(ImGui::CollapsingHeader(text.Label("viewport.overlayText","OverlayText").c_str(),ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::Checkbox(text.Text("viewport.diagnostics").c_str(), &showDiagnostics_);
+            ImGui::Checkbox(text.Text("viewport.performanceStats").c_str(), &showPerformanceStats_);
+            ImGui::Checkbox(text.Text("viewport.debugMessages").c_str(), &showDebugMessages_);
             }
             if(ImGui::CollapsingHeader(text.Label("viewport.previewSize","OverlayPreview").c_str(),ImGuiTreeNodeFlags_DefaultOpen)) {
             static constexpr const char* sizeKeys[]{"viewport.small", "viewport.medium", "viewport.large"};
@@ -866,6 +932,9 @@ void ViewportTools::DrawSetting(const LocalizationService& text, int item) {
 }
 std::optional<ViewportTools::Bounds> ViewportTools::GetEntityLocalBounds(Entity entity) const {
     if(frame_ && model_ && pose_ && entity.IsAlive()) {
+        const auto* primitive = entity.GetComponent<PrimitiveRenderComponent>();
+        const bool recenter = primitive && primitive->shape == PrimitiveShape::Asset &&
+            primitive->nodeIndex != PrimitiveRenderComponent::kAllNodes && primitive->useModelNodePivot;
         const auto local = entity.GetId();
         const uint64_t packed = (static_cast<uint64_t>(local.generation)<<32)|local.index;
         Vector3 low{1e30f,1e30f,1e30f}, high{-1e30f,-1e30f,-1e30f}; bool found = false;
@@ -883,6 +952,10 @@ std::optional<ViewportTools::Bounds> ViewportTools::GetEntityLocalBounds(Entity 
                     const auto& bound = bounds_[mesh];
                     for(int corner = 0; corner < 8; ++corner) {
                         auto point = Point({corner&1 ? bound.high.x : bound.low.x, corner&2 ? bound.high.y : bound.low.y, corner&4 ? bound.high.z : bound.low.z}, nodeTransform);
+                        if (recenter) {
+                            const auto& offset = primitive->nodePivotOffset;
+                            point = point + Vector3{offset[0], offset[1], offset[2]};
+                        }
                         low={std::min(low.x,point.x),std::min(low.y,point.y),std::min(low.z,point.z)};
                         high={std::max(high.x,point.x),std::max(high.y,point.y),std::max(high.z,point.z)}; found=true;
                     }
@@ -898,6 +971,11 @@ std::optional<Matrix4x4> ViewportTools::GetSelectionPivot() const {
     const auto* transform = entity.GetComponent<TransformComponent>();
     if(!transform) return {};
     auto pivot = transform->worldMatrix;
+    const auto* primitive = entity.GetComponent<PrimitiveRenderComponent>();
+    if (primitive && primitive->shape == PrimitiveShape::Asset &&
+        primitive->nodeIndex != PrimitiveRenderComponent::kAllNodes && primitive->useModelNodePivot) {
+        return pivot;
+    }
     if(auto bounds = GetEntityLocalBounds(entity)) {
         // T(centerLocal) * world。回転/拡縮時も同じ形状中心を保持し、原点周りの公転を防ぐ。
         const auto center = Point((bounds->low+bounds->high)*.5f,transform->worldMatrix);
@@ -1004,6 +1082,31 @@ void ViewportTools::DrawSceneGuides(float x, float y, float width, float height)
         const auto localLine=[&](Vector3 a,Vector3 b) { line(Point(a*symbolScale,guide.world),Point(b*symbolScale,guide.world),color); };
         localLine({-.3f,.2f,0},{.3f,.2f,0}); localLine({.3f,.2f,0},{0,.5f,0}); localLine({0,.5f,0},{-.3f,.2f,0});
         localLine({}, {0,0,1});
+    }
+    // アイコン用の短いガイドとは別に、実際にカリングに使用した視錐台を示す。
+    if (frame_->meshletDebugGameViewProjection) {
+        if (const auto inverse = TryInverse(*frame_->meshletDebugGameViewProjection)) {
+            std::array<Vector3, 8> corners;
+            bool valid = true;
+            for (size_t i = 0; i < corners.size(); ++i) {
+                const auto p = Unproject({i % 4 == 0 || i % 4 == 3 ? -1.f : 1.f,
+                    i % 4 < 2 ? -1.f : 1.f, i < 4 ? 0.f : 1.f}, *inverse);
+                if (!p) {
+                    valid = false;
+                    break;
+                }
+                corners[i] = *p;
+            }
+            if (valid) {
+                constexpr ImU32 gameColor = IM_COL32(115, 205, 255, 245);
+                for (size_t i = 0; i < 4; ++i) {
+                    const auto next = (i + 1) % 4;
+                    line(corners[i], corners[next], gameColor);
+                    line(corners[i + 4], corners[next + 4], gameColor);
+                    line(corners[i], corners[i + 4], gameColor);
+                }
+            }
+        }
     }
     scene.ForEach<TransformComponent,DirectionalLightComponent>([&](Entity entity,TransformComponent& transform,DirectionalLightComponent& light) {
         if(!light.IsValid()) return;
@@ -1112,6 +1215,63 @@ void ViewportTools::DrawColliderGuides(float x, float y, float width, float heig
     }
     draw.PopClipRect();
 }
+void ViewportTools::RecordFrameTiming(float frame, float update, float render) noexcept {
+    if (!(frame > 0.f) || !std::isfinite(frame) || !std::isfinite(update) || !std::isfinite(render) ||
+        update < 0.f || render < 0.f) return;
+    timingWindow_ += frame;
+    updateWindow_ += update;
+    renderWindow_ += render;
+    ++timingFrames_;
+    if (timingWindow_ >= .25f) {
+        const auto count = static_cast<float>(timingFrames_);
+        frameStats_ = {count / timingWindow_, 1000.f * updateWindow_ / count, 1000.f * renderWindow_ / count};
+        timingFrames_ = 0;
+        timingWindow_ = updateWindow_ = renderWindow_ = 0.f;
+    }
+}
+
+void ViewportTools::DrawDebugText(float x, float y, float width, float height, const LocalizationService& text) const {
+    if ((!showPerformanceStats_ && !showDebugMessages_) || width < 80.f || height < ImGui::GetFontSize()) return;
+    const auto* level = showDebugMessages_ ? session_.GetPreviewLevel() : nullptr;
+    const auto* scene = level ? level->GetScene() : nullptr;
+    const auto entries = scene ? scene->DebugTextEntries() : std::span<const Scene::DebugTextEntry>{};
+    if (!showPerformanceStats_ && entries.empty()) return;
+
+    auto* draw = ImGui::GetWindowDrawList();
+    const float wrap = width - 2.f; // Leave room for the shared text shadow.
+    float cursor = y;
+    draw->PushClipRect({x, y}, {x + width, y + height}, true);
+    const auto item = [&](const char* start, const char* end, ImU32 color) {
+        const float pixels = ImGui::CalcTextSize(start, end, false, wrap).y;
+        if (cursor + pixels + 1.f > y + height) return false;
+        UI::DrawViewportOverlayText(*draw, {x, cursor}, color, start, end, wrap);
+        cursor += pixels + ImGui::GetStyle().ItemSpacing.y;
+        return true;
+    };
+    if (showPerformanceStats_) {
+        char stats[176]{};
+        if (frameStats_[0] > 0.f) {
+            std::snprintf(stats, sizeof(stats), "FPS %.1f   Frame %.2f ms\nUpdate CPU %.2f ms   Render CPU %.2f ms",
+                frameStats_[0], 1000.f / frameStats_[0], frameStats_[1], frameStats_[2]);
+        } else {
+            std::snprintf(stats, sizeof(stats), "FPS --   Update CPU --   Render CPU --");
+        }
+        const auto& cyan = kDebugTextColors[0];
+        item(stats, nullptr, ImGui::ColorConvertFloat4ToU32({cyan[0], cyan[1], cyan[2], cyan[3]}));
+    }
+    const auto now = std::chrono::steady_clock::now();
+    constexpr std::array labels{"viewport.debugInfo", "viewport.debugWarning", "viewport.debugError"};
+    unsigned shown = 0;
+    for (auto it = entries.rbegin(); it != entries.rend() && shown < 6; ++it) {
+        if (it->expires <= now) continue;
+        const auto label = text.Text(labels[it->level]) + ": " + it->text;
+        const auto color = ImGui::ColorConvertFloat4ToU32({it->color[0], it->color[1], it->color[2], it->color[3]});
+        if (!item(label.data(), label.data() + label.size(), color)) continue;
+        ++shown;
+    }
+    draw->PopClipRect();
+}
+
 void ViewportTools::DrawOverlay(float x, float y, float width, float height, bool inputBlocked) {
     viewportWidth_=width; viewportHeight_=height;
     if(!frame_ || !frame_->camera || !std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0) {

@@ -10,7 +10,7 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup><OutDir>$(ProjectDir)..\..\Generated\Outputs\GraphicsTests\$(Configuration)\</OutDir><IntDir>$(ProjectDir)..\..\Generated\obj\GraphicsTests\$(Configuration)\</IntDir></PropertyGroup>
   <ItemDefinitionGroup>
-    <ClCompile><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><LanguageStandard>stdcpp23</LanguageStandard><PreprocessorDefinitions>NEXUS_GRAPHICS_TESTS;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalIncludeDirectories>$(ProjectDir)..</AdditionalIncludeDirectories><AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions><MultiProcessorCompilation>true</MultiProcessorCompilation></ClCompile>
+    <ClCompile><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError><LanguageStandard>stdcpp23</LanguageStandard><PreprocessorDefinitions>NOMINMAX;NEXUS_GRAPHICS_TESTS;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalIncludeDirectories>$(ProjectDir)..</AdditionalIncludeDirectories><AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions><MultiProcessorCompilation>true</MultiProcessorCompilation></ClCompile>
     <Link><SubSystem>Console</SubSystem><AdditionalDependencies>d3d12.lib;dxgi.lib;dxcompiler.lib;windowscodecs.lib;ole32.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
     <PostBuildEvent><Command>copy /Y "$(WindowsSdkDir)Redist\D3D\x64\dxcompiler.dll" "$(OutDir)dxcompiler.dll"&#xD;&#xA;copy /Y "$(WindowsSdkDir)Redist\D3D\x64\dxil.dll" "$(OutDir)dxil.dll"</Command></PostBuildEvent>
   </ItemDefinitionGroup>
@@ -37,6 +37,7 @@
     <ClCompile Include="..\Graphics\Model\PrimitiveMeshBuilder.cpp" />
     <ClCompile Include="..\Samples\OpticalDemoScene.cpp" />
     <ClCompile Include="..\Graphics\Backend\DirectX12\RayTracing\OpticalBackend.cpp" />
+    <ClCompile Include="..\Graphics\Backend\DirectX12\RayTracing\OpticalPreparationCache.cpp" />
     <ClCompile Include="..\Graphics\Backend\DirectX12\RayTracing\RayTracingScene.cpp" />
     <ClCompile Include="..\Graphics\Backend\DirectX12\Shadow\ShadowBackend.cpp" />
     <ClCompile Include="..\Graphics\Backend\DirectX12\Shadow\ShadowMapTechnique.cpp" />

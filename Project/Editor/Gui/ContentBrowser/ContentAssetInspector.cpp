@@ -1,5 +1,8 @@
 #include "ContentAssetInspector.h"
 #include "Editor/Services/ContentBrowserServices.h"
+#include "Editor/Services/ContentDragPayload.h"
+#include "Editor/Services/MaterialGraphTextureDrop.h"
+#include <cctype>
 #include "Editor/Services/SelectionService.h"
 #include "Editor/Gui/Icons/EditorIcons.h"
 #include "Editor/Services/EditorCommandRegistry.h"
@@ -12,6 +15,7 @@
 #include "Graphics/Shader/ShaderCompiler.h"
 #include <future>
 #include "Platform/FileSystem/AtomicFile.h"
+#include "Platform/FileSystem/AssetIdentity.h"
 #include "Editor/Gui/Widgets/AssetPropertyWidget.h"
 #include "Editor/Services/PropertyEditService.h"
 #include "Editor/Core/EditorSession.h"
@@ -71,6 +75,13 @@ struct MaterialInspectorDocument {
     std::string functionEditorName, functionEditorText, functionEditorError, functionInputName;
     std::string standaloneFunctionText;
     int previewNode = 0;
+    struct InlinePreview {
+        std::vector<std::array<float, 4>> pixels;
+        std::string error;
+    };
+    std::set<int> inlinePreviewNodes;
+    std::map<int, InlinePreview> inlinePreviewCache;
+    std::string inlinePreviewSignature;
     int evaluatedPreviewNode = 0;
     std::string nodePreviewBytes;
     std::optional<ResolvedMaterialAsset> nodePreview;
@@ -322,7 +333,8 @@ std::filesystem::path ExtractMaterialFunction(Json& graph, const std::vector<int
         if (!selected.contains(node.at("id").get<int>())) continue;
         const auto type = node.at("type").get<std::string>();
         if (type == "MakeAttributes" || type == "BreakAttributes" || type == "BlendAttributes" ||
-            type == "PublicParameter" || (type == "Function" && graph.contains("functions") &&
+            type == "PublicParameter" || !DroppedMaterialTexture(graph, node, true).empty() ||
+            (type == "Function" && graph.contains("functions") &&
                 graph.at("functions").contains(node.value("function", std::string{})))) {
             throw std::runtime_error("Extract scalar and vector nodes with project-wide dependencies.");
         }

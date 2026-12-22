@@ -1,5 +1,9 @@
-﻿// Native integration tests live outside Runtime/Renderer. They exercise the real DX12
+// Native integration tests live outside Runtime/Renderer. They exercise the real DX12
+#include "Editor/Core/EditorRetainedDrawCache.h"
+#include "Editor/Core/EditorRetainedAssetRequests.h"
 // backend without a Window/ImGui session and fail on GPU validation errors.
+#include "Graphics/Backend/DirectX12/RayTracing/OpticalPreparationCache.h"
+#include "Graphics/Material/MaterialAsset.h"
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
 #include <wrl/client.h>
@@ -24,6 +28,7 @@
 #include "Graphics/Model/ModelAssetData.h"
 #include "Graphics/Renderer/GraphicsContext.h"
 #include "Graphics/Renderer/GraphicsResourceFactory.h"
+#include "Graphics/Resource/TextureResource.h"
 #include "Graphics/Renderer/PrimitiveRenderer.h"
 #include "Graphics/Renderer/GraphicsSystem.h"
 #include "Graphics/Lighting/LightBaker.h"
@@ -205,13 +210,15 @@ namespace {
 			ModelNodeAssetData node; node.meshIndices = {0}; asset.nodes.push_back(node); asset.materials.emplace_back();
 		}
 		std::vector<float> Frame(ShadowSettings settings, uint32_t frame = 0, Matrix4x4 world = {}, uint32_t width = 64,
-            std::array<float, 3> lightDirection = {0.7f, 0, -1}) {
+            std::array<float, 3> lightDirection = {0.7f, 0, -1}, Matrix4x4 viewProjection = Matrix4x4::Identity(),
+            std::span<const ShadowDrawItem> drawOverride = {}) {
 			Check(queue.WaitForIdle()); Native(allocator->Reset()); Native(commands->Reset(allocator.Get(), nullptr));
 			bindless.Bind(commands.Get());
 			auto context = GraphicsBackendTestAccess::Context(commands.Get(), bindless, frame, width, 64);
 			ShadowDrawItem draw; draw.mesh = &mesh; draw.world = world; draw.instanceId = 1;
 			DirectionalLightData light; light.direction = lightDirection;
-			Check(shadows.Render(context, commands.Get(), Matrix4x4::Identity(), light, { &draw, 1 }, settings));
+			Check(shadows.Render(context, commands.Get(), viewProjection, light,
+                drawOverride.empty() ? std::span<const ShadowDrawItem>(&draw, 1) : drawOverride, settings, false));
 			if(!settings.enabled) {
 				Native(commands->Close()); queue.Execute(commands.Get()); ShadowBackend::CompleteRecording(&shadows, true, frame); Check(queue.WaitForIdle()); return {};
 			}
@@ -280,6 +287,148 @@ namespace {
 		Require(std::any_of(pixels.begin(), pixels.end(), [](float v) { return v < 0.5f; }), "No shadow pixels were produced.");
 		Require(std::any_of(pixels.begin(), pixels.end(), [](float v) { return v > 0.99f; }), "No lit pixels were produced.");
 	}
+
+    void NativeAlphaShadowTest(bool forceUnsupported) {
+        Fixture test(false, forceUnsupported);
+        if (!forceUnsupported && !test.device.GetCapabilities().SupportsRayTracing()) {
+            std::cout << "SKIP: Any-Hit alpha requires a DXR GPU\n";
+            return;
+        }
+        test.mesh.Shutdown();
+        test.CreateMesh(false, true);
+        const auto& cpu = test.asset.meshes[0];
+        MeshResource card, mixed, multiMasked, wideCard, lowAlphaCard;
+        Check(test.factory.CreateMeshResource(card, cpu.vertexData, cpu.vertexStride, cpu.indexData,
+            cpu.indexFormat, {{6,6,0,0}}));
+        Check(test.factory.CreateMeshResource(mixed, cpu.vertexData, cpu.vertexStride, cpu.indexData,
+            cpu.indexFormat, {{0,6,0,0},{6,6,0,1}}));
+        Check(test.factory.CreateMeshResource(multiMasked, cpu.vertexData, cpu.vertexStride, cpu.indexData,
+            cpu.indexFormat, {{6,3,0,0},{9,3,0,0}}));
+        const std::array<uint32_t, 12> wideIndices {0,1,2,0,2,3,4,5,6,4,6,7};
+        Check(test.factory.CreateMeshResource(wideCard, cpu.vertexData, cpu.vertexStride,
+            {reinterpret_cast<const uint8_t*>(wideIndices.data()), sizeof(wideIndices)}, IndexFormat::UInt32, {{6,6,0,0}}));
+        auto loweredVertexAlpha = cpu.vertexData;
+        const float quarter = .25f;
+        for (size_t i = 0; i < loweredVertexAlpha.size() / sizeof(ModelVertex); ++i)
+            std::memcpy(loweredVertexAlpha.data() + i * sizeof(ModelVertex) + offsetof(ModelVertex, color) + 12, &quarter, sizeof(quarter));
+        Check(test.factory.CreateMeshResource(lowAlphaCard, loweredVertexAlpha, cpu.vertexStride, cpu.indexData,
+            cpu.indexFormat, {{6,6,0,0}}));
+
+        TextureResource texture;
+        const std::array<uint8_t, 8> alphaTexels {255,255,255,0,255,255,255,255};
+        Check(test.factory.CreateTexture2D(texture, {2,1,TextureFormat::Rgba8Unorm,false}, alphaTexels));
+        auto textureRef = test.factory.CreatePersistentTextureShaderResource(texture); Check(textureRef);
+        SamplerDesc sampler;
+        sampler.filter = TextureFilter::Nearest;
+        sampler.addressU = sampler.addressV = sampler.addressW = TextureAddressMode::Clamp;
+        auto samplerRef = test.factory.CreatePersistentSampler(sampler); Check(samplerRef);
+
+        ShadowDrawItem floor, blocker, cutout;
+        floor.mesh = &test.mesh; floor.instanceId = 10;
+        blocker.mesh = &card; blocker.instanceId = 20;
+        blocker.world = MakeTranslationMatrix({-0.55f,0,0});
+        blocker.cameraVisible = false; // Still a caster even when culled from camera receivers.
+        cutout.mesh = &card; cutout.instanceId = 30; cutout.cameraVisible = false;
+        cutout.materialSlot = 0;
+        cutout.alphaTexture = textureRef->index;
+        cutout.alphaSampler = samplerRef->index;
+        cutout.alphaCutoff = 0.5f;
+        const std::array<ShadowDrawItem, 2> opaque {floor, blocker};
+        std::array<ShadowDrawItem, 3> combined {floor, blocker, cutout};
+        ShadowSettings settings;
+        settings.shadowMapExtent = 2; settings.shadowMapResolution = 256; settings.shadowMapBias = .005f;
+        const auto render = [&](std::span<const ShadowDrawItem> draws, uint32_t frame = 0) {
+            return test.Frame(settings, frame, {}, 64, {0.7f,0,-1}, Matrix4x4::Identity(), draws);
+        };
+        settings.mode = ShadowMode::ShadowMap;
+        const auto legacy = render(combined);
+        settings.mode = ShadowMode::Auto;
+        Require(render(combined) == legacy, "Auto no longer matches the legacy alpha ShadowMap.");
+        Require(test.shadows.GetStatistics().fallbackReason == (forceUnsupported
+            ? ShadowFallbackReason::UnsupportedDevice : ShadowFallbackReason::AutoAlphaMaterials),
+            "Wrong Auto alpha fallback reason.");
+        settings.mode = ShadowMode::RayTracing;
+        const auto patterned = render(combined);
+        auto stats = test.shadows.GetStatistics();
+        if (forceUnsupported) {
+            Require(patterned == legacy && stats.technique == ShadowTechnique::ShadowMap &&
+                stats.fallbackReason == ShadowFallbackReason::UnsupportedDevice &&
+                !stats.rayTracingWithMaskedShadowMap && !stats.rayTracingWithNativeAlpha,
+                "Unsupported DXR did not retain the masked shadow image.");
+        } else {
+            Require(stats.technique == ShadowTechnique::RayTracing && stats.rayTracingWithNativeAlpha &&
+                !stats.rayTracingWithMaskedShadowMap && !stats.fallback && stats.tlasInstanceCount == 3 && stats.casters.drawCommands == 0,
+                "Expected opaque and MASK BLAS instances in native DXR, with no raster caster pass.");
+            Require(render(combined, 1) == patterned, "Native alpha result differed across frame slots.");
+            combined[2].mesh = &wideCard;
+            Require(render(combined) == patterned, "Native 32-bit index fetch disagrees with 16-bit.");
+            combined[2] = cutout;
+            combined[2].uvTransform = {.5f,-.5f,.5f,.5f};
+            combined[2].projection = {1,1,0,0};
+            Require(render(combined) == patterned, "World-projected native alpha failed the known geometry/UV correspondence.");
+            combined[2].projection[2] = 1;
+            Require(render(combined) == patterned, "Object-projected native alpha failed the known geometry/UV correspondence.");
+            combined[2] = cutout;
+            combined[2].alphaFactor = 0;
+            const auto transparent = render(combined);
+            const auto opaqueOnly = render(opaque);
+            Visibility(opaqueOnly);
+            Require(transparent == opaqueOnly, "Fully transparent cutout still cast a shadow.");
+            Require(!test.shadows.GetStatistics().rayTracingWithMaskedShadowMap &&
+                !test.shadows.GetStatistics().rayTracingWithNativeAlpha, "Opaque-only used an alpha route unexpectedly.");
+            combined[2].alphaFactor = 1;
+            combined[2].mesh = &lowAlphaCard;
+            Require(render(combined) == opaqueOnly, "Native Any-Hit ignored vertex alpha.");
+            combined[2] = cutout;
+            combined[2].alphaFactor = 1;
+            combined[2].uvTransform = {0,0,.75f,.5f}; // Right texel is opaque across the entire card.
+            const auto solid = render(combined);
+            size_t retainedShadows = 0, retainedHoles = 0;
+            for (size_t i = 0; i < solid.size(); ++i) {
+                if (patterned[i] + .1f < transparent[i]) ++retainedShadows;
+                if (solid[i] + .1f < patterned[i]) ++retainedHoles;
+            }
+            Require(retainedShadows > 0 && retainedHoles > 0, "Any-Hit lost the cutout caster's shadow or transparent hole.");
+            const auto active = test.shadows.GetStatistics();
+            combined[2].alphaCutoff = -1;
+            Require(render(combined) == solid, "Opaque mode failed to block transparent pixels after MASK was removed.");
+            Require(test.shadows.GetStatistics().tlasUpdateCount > active.tlasUpdateCount &&
+                test.shadows.GetStatistics().blasBuildCount == active.blasBuildCount, "MASK toggle reused stale TLAS flags or rebuilt BLAS unnecessarily.");
+            combined[2].alphaCutoff = .5f;
+            combined[2].alphaBlend = true;
+            Require(render(combined) == opaqueOnly, "Blended card became an opaque caster.");
+            Require(!test.shadows.GetStatistics().rayTracingWithMaskedShadowMap &&
+                !test.shadows.GetStatistics().rayTracingWithNativeAlpha &&
+                test.shadows.GetStatistics().technique == ShadowTechnique::RayTracing, "Blend-only material blocked opaque DXR.");
+            combined[2] = cutout;
+            combined[2].cameraVisible = true;
+            (void)render(combined);
+            Require(test.shadows.GetStatistics().receivers.drawCommands == 2,
+                "Reversed-Z masked receiver was not drawn.");
+            auto mixedDraw = cutout; mixedDraw.mesh = &mixed; mixedDraw.materialSlot = 1;
+            const std::array<ShadowDrawItem, 2> mixedInput {floor, mixedDraw};
+            settings.mode = ShadowMode::ShadowMap;
+            const auto mixedLegacy = render(mixedInput);
+            settings.mode = ShadowMode::RayTracing;
+            Require(render(mixedInput) == mixedLegacy &&
+                test.shadows.GetStatistics().fallbackReason == ShadowFallbackReason::UnsupportedAlphaMaterials,
+                "Mixed-slot fallback lost the legacy mask.");
+            (void)render(std::span<const ShadowDrawItem>(&cutout, 1));
+            Require(test.shadows.GetStatistics().rayTracingWithNativeAlpha &&
+                test.shadows.GetStatistics().tlasInstanceCount == 1, "Cutout-only scene did not build the native MASK TLAS.");
+            combined[2] = cutout;
+            combined[2].mesh = &multiMasked;
+            (void)render(combined);
+            Require(test.shadows.GetStatistics().rayTracingWithMaskedShadowMap &&
+                !test.shadows.GetStatistics().rayTracingWithNativeAlpha &&
+                test.shadows.GetStatistics().casters.drawCommands == 2, "Unsupported homogeneous multi-section MASK did not retain hybrid cutout shadows.");
+            std::cout << "Any-Hit native alpha shadow/hole pixels: " << retainedShadows << '/' << retainedHoles << '\n';
+        }
+        Check(test.factory.RetirePersistentShaderResource(*samplerRef));
+        Check(test.factory.RetirePersistentShaderResource(*textureRef));
+        test.Validate();
+        std::cout << "Native alpha shadow tests passed; forced unsupported=" << forceUnsupported << '\n';
+    }
 	void Run(bool warp, bool forceUnsupported = false) {
 		Fixture test(warp, forceUnsupported);
 		ShadowSettings settings; settings.shadowMapExtent = 2; settings.shadowMapResolution = 256;
@@ -386,6 +535,9 @@ namespace {
             if(pbrVariant == 9 || pbrVariant == 10) test.asset.materials[0].roughnessFactor = pbrVariant == 9 ? 0.0f : 0.05f;
         }
         if(uvTest) {
+            if (!opticalDemo) {
+                test.asset.materials[0].alphaCutoff = .37f;
+            }
             // 2色の繰り返しTextureで、UV変更が画素へ反映されることを検証する。
             std::vector<uint8_t> bitmap(62, 0);
             bitmap[0] = 'B';
@@ -506,6 +658,7 @@ namespace {
 			else {scene.primitives.clear();for(uint32_t node=0;node<test.asset.nodes.size();++node) scene.primitives.push_back({{uint64_t(node)+1},Matrix4x4::Identity(),{1,1,1,1},node});}
 		}
 		renderer.SetModelInput(&test.asset, &pose); renderer.SetRenderScene(&scene);
+        if (pbrVariant == 6 || pbrVariant == 7) renderer.GetMeshletSettings().enabled = false;
 		Check(renderer.Initialize({ test.factory, L"Project/Shaders", L"Project/Resources/Assets" }));
 		if(pbrVariant == 7) {
 			Require(renderer.AreMeshShadersAvailable(), "Mesh Shader PBR pipeline failed to initialize.");
@@ -576,6 +729,41 @@ namespace {
 			}
 			readback->Unmap(0, nullptr); return pixels;
 		};
+        if (pbrVariant == 11) {
+            const bool meshExpected = !forceUnsupported && test.device.GetCapabilities().SupportsMeshShaders();
+            Require(renderer.GetMeshletSettings().enabled == meshExpected,
+                "Mesh Shader default did not respect the graph device capabilities.");
+            auto distant = scene.primitives.front();
+            distant.sourceObject = {9999};
+            distant.worldMatrix = MakeTranslationMatrix({100, 0, 0});
+            scene.primitives.push_back(distant);
+            const auto startup = render(ShadowMode::ShadowMap, true);
+            Require(renderer.GetVisibilityStatistics().meshDispatches > 0 || !meshExpected,
+                "Default Mesh Shader did not submit eligible geometry on the capable test device.");
+            renderer.GetMeshletSettings().enabled = false;
+            renderer.GetVisibilitySettings().frustum = false;
+            const auto baseline = render(ShadowMode::ShadowMap, true);
+            const auto before = renderer.GetVisibilityStatistics();
+            const auto shadowBefore = renderer.GetShadows().GetStatistics();
+            renderer.GetVisibilitySettings().frustum = true;
+            const auto culled = render(ShadowMode::ShadowMap, true);
+            const auto after = renderer.GetVisibilityStatistics();
+            const auto shadowAfter = renderer.GetShadows().GetStatistics();
+            Require(baseline == culled, "Static frustum culling changed rendered color in the same forced-legacy view.");
+            Require(after.frustumRejected > 0 && after.submitted < before.submitted &&
+                after.submittedTriangles < before.submittedTriangles, "Object culling did not remove distant test geometry.");
+            Require(shadowAfter.receivers.meshesRejected > shadowBefore.receivers.meshesRejected &&
+                shadowAfter.casters.meshesRejected > shadowBefore.casters.meshesRejected,
+                "The two depth passes did not independently remove the distant test geometry.");
+            if (forceUnsupported) Require(startup == culled && after.meshDispatches == 0,
+                "Forced unsupported Mesh Shader fallback did not display the legacy result.");
+            std::cout << "VISIBILITY objects before=" << before.submitted << " after=" << after.submitted
+                << " triangles before=" << before.submittedTriangles << " after=" << after.submittedTriangles
+                << " forcedUnsupported=" << forceUnsupported << '\n';
+            renderer.Shutdown(); test.shadows.ReleaseTexture(depth);
+            Check(test.descriptors.RenderTargets().Free(*rtv)); transient.Shutdown(); test.Validate();
+            return culled;
+        }
 		// Record an entire first shadow frame, then discard it. Context destruction must
 		// restore CPU resource states and invalidate BLAS/TLAS builds that never reached GPU.
 		{
@@ -713,6 +901,15 @@ namespace {
                 }
                 std::cout << "PASS: world-projection phase under nonuniform scale.\n";
 
+                // 参照マテリアルなしでもインポートしたしきい値と描画の色を影まで維持する。
+                const auto centerPixel = (static_cast<size_t>(height / 2) * width + 10) * 4;
+                item.tint[3] = .25f;
+                const auto importedMask = render(ShadowMode::Auto, true);
+                Require(importedMask[centerPixel + 3] == 0, "Imported alpha cutoff did not clip a tinted pixel.");
+                Require(renderer.GetShadows().GetStatistics().technique == ShadowTechnique::ShadowMap,
+                    "Imported alpha mask did not select the masked shadow path.");
+                item.tint[3] = 1;
+                std::cout << "PASS: imported MASK material and shadow routing." << std::endl;
                 item.assetSurface.enabled = true;
                 item.assetSurface.baseColor = {1, 1, 1, 1};
                 item.assetUnlit = true;
@@ -1188,12 +1385,17 @@ namespace {
 #include "DebugDrawRenderingTests.inl"
 #include "EnvironmentLightingTests.inl"
 #include "SkyRenderingTests.inl"
+#include "Editor/Services/EditorDebugCommands.h"
 #include "ViewportRenderingTests.inl"
 #include "BackgroundAssetTests.inl"
 #include "MeshAssignmentProfileTests.inl"
 #include "IncrementalAssetTests.inl"
 
 #include "ShadowGrazingTests.inl"
+#include "OpticalPreparationCacheTests.inl"
+#include "EditorRetainedDrawCacheTests.inl"
+#include "EditorRetainedAssetRequestTests.inl"
+#include "RenderVisibilityTests.inl"
 
 namespace NexusEngine::Tests { void RunAnimationAssetTests(const char* externalModel); }
 
@@ -1201,6 +1403,24 @@ int main(int argc, char** argv) {
 	Logger::Get().InitializeDefaultSinks();
 
 	try {
+        NexusEngine::Tests::RunRenderVisibilityTests([](bool check, const char* message) { Require(check, message); });
+        if (argc == 2 && std::strcmp(argv[1], "--render-visibility-gpu") == 0) {
+            ForwardIntegration(false,false,false,11);
+            ForwardIntegration(true,false,false,11);
+            return 0;
+        }
+        if (argc == 2 && std::strcmp(argv[1], "--render-visibility") == 0) {
+            std::cout << "PASS: conservative object/receiver/caster visibility\n"; return 0;
+        }
+        if (argc == 2 && std::strcmp(argv[1], "--shadow-native-alpha") == 0) {
+            NativeAlphaShadowTest(false);
+            NativeAlphaShadowTest(true);
+            return 0;
+        }
+        if (argc == 2 && std::strcmp(argv[1], "--shadow-perspective-dxr") == 0) {
+            PerspectiveRayTracedShadowTest();
+            return 0;
+        }
         if(argc == 2 && std::strcmp(argv[1], "--shadow-grazing") == 0)
         {
             ShadowGrazingTests(false);
@@ -1212,7 +1432,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if(argc==2 && std::strcmp(argv[1],"--shadow-stability")==0) {
-            Run(false); Run(true); Run(true,true); return 0;
+            Run(false); Run(true); Run(true,true); AccelerationFailureFallback(); return 0;
         }
         if(argc==2 && std::strcmp(argv[1],"--polished")==0) {
             std::filesystem::create_directories("Generated");
@@ -1248,7 +1468,7 @@ int main(int argc, char** argv) {
 			for(size_t i=0;i<raster.size();++i) Require(std::abs(int(raster[i])-int(mesh[i]))<=1,"Lazy mesh shader differs from raster output.");
 			std::cout << "PASS: lazily initialized mesh shaders match raster output\n"; return 0;
 		}
-		if(argc == 2 && std::strcmp(argv[1], "--incremental-assets") == 0) { IncrementalAssetTests(false); return 0; }
+		if(argc == 2 && std::strcmp(argv[1], "--incremental-assets") == 0) { IncrementalAssetTests(false); IncrementalAssetTests(false, true); return 0; }
 		if(argc == 2 && std::strcmp(argv[1], "--incremental-sponza") == 0) { IncrementalAssetTests(true); return 0; }
 		if(argc == 2 && std::strcmp(argv[1], "--mesh-assignment-profile") == 0) { MeshAssignmentProfileTests(); return 0; }
 		if(argc == 2 && std::strcmp(argv[1], "--mesh-assignment-cached") == 0) { MeshAssignmentCachedSnapshotTest(); return 0; }
@@ -1262,6 +1482,18 @@ int main(int argc, char** argv) {
         if(argc == 2 && std::strcmp(argv[1], "--primitives") == 0) {
             for(auto shape : {PrimitiveShape::Cube,PrimitiveShape::Sphere,PrimitiveShape::Plane,PrimitiveShape::Cylinder,PrimitiveShape::Cone})
                 ForwardIntegration(false,false,false,0,false,false,0,0,4,0,false,false,false,shape);
+            return 0;
+        }
+        if(argc == 2 && std::strcmp(argv[1], "--retained-asset-requests") == 0) {
+            EditorRetainedAssetRequestCpuTests();
+            return 0;
+        }
+        if(argc == 2 && std::strcmp(argv[1], "--retained-editor-draw") == 0) {
+            EditorRetainedDrawCacheCpuTests();
+            return 0;
+        }
+        if(argc == 2 && std::strcmp(argv[1], "--optical-preparation-cache") == 0) {
+            OpticalPreparationCacheCpuTests();
             return 0;
         }
         if(argc == 2 && std::strcmp(argv[1], "--baked-cpu") == 0) { BakedLightingCpuTests(); return 0; }

@@ -191,11 +191,13 @@ xcopy /E /I /Y "$(ProjectDir)EngineContent" "$(OutDir)EngineContent"</Command>
     <ClInclude Include="Foundation\Reflection\ReflectionTextArchive.h" />
     <ClInclude Include="Game\Components\MoveComponent.h" />
     <ClCompile Include="Runtime\Application\GameApplication.cpp" />
+    <ClCompile Include="Runtime\Application\DisplaySettings.cpp" />
     <ClCompile Include="Game\SampleGame.cpp" />
     <ClCompile Include="Samples\StartupAssets.cpp" />
     <ClInclude Include="Runtime\Application\GameRuntime.h" />
     <ClInclude Include="Runtime\Application\GameApplication.h" />
     <ClInclude Include="Runtime\Application\ProjectSettings.h" />
+    <ClInclude Include="Runtime\Application\DisplaySettings.h" />
     <ClInclude Include="Game\SampleGame.h" />
     <ClInclude Include="Samples\StartupAssets.h" />
     <ClCompile Include="Editor\Core\EditorSession.cpp" />
@@ -222,6 +224,7 @@ xcopy /E /I /Y "$(ProjectDir)EngineContent" "$(OutDir)EngineContent"</Command>
     <ClCompile Include="Runtime\Level\LevelDocument.cpp" />
     <ClCompile Include="Samples\OpticalDemoScene.cpp" />
     <ClCompile Include="Graphics\Backend\DirectX12\RayTracing\OpticalBackend.cpp" />
+    <ClCompile Include="Graphics\Backend\DirectX12\RayTracing\OpticalPreparationCache.cpp" />
     <ClCompile Include="Graphics\Backend\DirectX12\RayTracing\RayTracingScene.cpp" />
     <ClCompile Include="Graphics\Backend\DirectX12\Shadow\ShadowBackend.cpp" />
     <ClCompile Include="Graphics\Backend\DirectX12\Shadow\ShadowMapTechnique.cpp" />
@@ -466,6 +469,8 @@ xcopy /E /I /Y "$(ProjectDir)EngineContent" "$(OutDir)EngineContent"</Command>
     <None Include="Shaders\Shadow\Depth.VS.hlsl" />
     <None Include="Shaders\Shadow\Resolve.CS.hlsl" />
     <None Include="Shaders\RayTracing\Shadow.hlsl" />
+    <None Include="Shaders\RayTracing\ShadowAlpha.hlsl" />
+    <None Include="Shaders\Shadow\ShadowMapVisibility.hlsli" />
     <None Include="Docs\SceneREADME.md" />
     <None Include="Docs\ECSREADME.md" />
     <None Include="Shaders\Primitive\Primitive.VS.hlsl" />

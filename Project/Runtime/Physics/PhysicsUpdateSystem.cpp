@@ -22,10 +22,22 @@ Result<void> PhysicsUpdateSystem::Update(Scene& scene, float deltaTime) {
         return std::unexpected(Error(ErrorCategory::Scene, 260, "Physics delta time must be finite and non-negative."));
     // 編集WorldのMatrix更新はUpdate(0)を使用する。物理の検証・生成もPlayまで遅延する。
     if(deltaTime == 0) return {};
-    bool required = false;
-    scene.ForEachEntity([&](Entity entity) { RigidBodyComponent body; required |= ResolvePhysicsBody(entity,body); });
-    if(!required && !world_) return {};
     if(!world_) {
+        // Worldの初回生成に必要な候補だけを調べる。生成後の同期はStepが担当する。
+        bool required = false;
+        const auto inspect = [&](Entity entity, const auto& component) {
+            if (!required && component.enabled) {
+                RigidBodyComponent body;
+                required = ResolvePhysicsBody(entity, body);
+            }
+        };
+        scene.ForEach<RigidBodyComponent>(inspect);
+        if (!required) {
+            scene.ForEach<ColliderComponent>(inspect);
+        }
+        if (!required) {
+            return {};
+        }
         world_ = std::make_unique<PhysicsWorld>(models_, matrix_);
     }
     return world_->Step(scene, deltaTime);

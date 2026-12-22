@@ -1,4 +1,5 @@
 #include "EditorSettings.h"
+#include "Runtime/Application/DisplaySettings.h"
 #include "Runtime/Project/ProjectSerializer.h"
 #include "Platform/FileSystem/AtomicFile.h"
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <string_view>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -15,15 +17,29 @@
 namespace NexusEngine {
 namespace {
 using Values = std::map<std::string, std::string>;
-Values Read(const std::filesystem::path& path) {
+Values Read(std::istream& file, const bool displayRules = false) {
     Values values;
-    std::ifstream file(path);
     std::string line, key, value;
     while(std::getline(file, line)) {
         std::istringstream stream(line);
-        if(stream >> key >> std::quoted(value)) values[key] = value;
+        if (!(stream >> key)) {
+            continue;
+        }
+        if (displayRules && (key == "backBufferCount" || key == "enableVSync")) {
+            // 起動時Readerと同様、最後の行を使い、値の欠落や末尾の余分な文字は既定値扱いにする。
+            if (!(stream >> std::quoted(value) && (stream >> std::ws).eof())) {
+                value.clear();
+            }
+            values[key] = value;
+        } else if (stream >> std::quoted(value)) {
+            values[key] = value;
+        }
     }
     return values;
+}
+Values Read(const std::filesystem::path& path) {
+    std::ifstream file(path);
+    return Read(file);
 }
 bool Write(const std::filesystem::path& path, const Values& values) {
     // 同じvolumeへ書いてから置換し、書込み途中の設定を次回起動で読まない。
@@ -58,12 +74,22 @@ void EditorSettingsStore::Load(const std::filesystem::path& root, const ProjectC
     std::free(local);
     // 起動時とEditor表示で同じ共有設定Readerを使う。未作成のEditorテスト用Rootでは既定値を維持する。
     if(auto shared = LoadProjectSettings(root, context)) project = std::move(*shared);
+    editor.tripleBuffering = LoadBackBufferCount(projectDirectory_) == 3;
+    editor.displayVSync = LoadDisplayVSync(projectDirectory_);
     const auto e = Read(projectDirectory_ / "Editor.settings");
     String(e, "giMode", editor.giMode);
+    if(const auto it = e.find("rayQualityPreset"); it != e.end())
+        editor.rayQualityPreset = EditorRayQuality::Decode(it->second);
     if(editor.giMode != "DDGI" && editor.giMode != "RTGI" && editor.giMode != "Baked") editor.giMode = "Off";
     if(e.contains("grid")) editor.grid = e.at("grid") == "true";
     if(e.contains("gizmo")) editor.gizmo = e.at("gizmo") == "true";
     if(e.contains("viewport")) editor.viewport = e.at("viewport") == "true";
+    if(auto it = e.find("experimentalShadowDrawConstantVaReuse"); it != e.end())
+        editor.experimentalShadowDrawConstantVaReuse = it->second == "true";
+    if(auto it = e.find("experimentalMeshletBindingReuse"); it != e.end())
+        editor.experimentalMeshletBindingReuse = it->second == "true";
+    if(auto it = e.find("experimentalRetainedRenderPreparation"); it != e.end())
+        editor.experimentalRetainedRenderPreparation = it->second == "true";
     const auto u = Read(userDirectory_ / "User.settings");
     auto& terminal = user.terminal;
     terminal.shell = static_cast<TerminalShell>(static_cast<int>(Number(u, "terminal.shell", 0, 0, 3)));
@@ -189,8 +215,68 @@ bool EditorSettingsStore::SaveProject() const {
     return Write(projectDirectory_ / "Project.settings", {{"name", project.name}, {"startupLevel", project.startupLevel}, {"assetPath", project.assetPath}});
 }
 bool EditorSettingsStore::SaveEditor() const {
-    return Write(projectDirectory_ / "Editor.settings", {{"grid", editor.grid ? "true" : "false"},
-        {"gizmo", editor.gizmo ? "true" : "false"}, {"viewport", editor.viewport ? "true" : "false"}, {"giMode", editor.giMode}});
+    Values values{{"grid", editor.grid ? "true" : "false"},
+        {"gizmo", editor.gizmo ? "true" : "false"}, {"viewport", editor.viewport ? "true" : "false"}, {"giMode", editor.giMode},
+        {"experimentalShadowDrawConstantVaReuse", editor.experimentalShadowDrawConstantVaReuse ? "true" : "false"},
+        {"experimentalMeshletBindingReuse", editor.experimentalMeshletBindingReuse ? "true" : "false"},
+        {"experimentalRetainedRenderPreparation", editor.experimentalRetainedRenderPreparation ? "true" : "false"}};
+    if(auto preset = editor.rayQualityPreset.Encode(); !preset.empty()) values.emplace("rayQualityPreset", std::move(preset));
+    return Write(projectDirectory_ / "Editor.settings", values);
+}
+namespace {
+bool SaveDisplaySetting(const std::filesystem::path& directory, const char* key,
+    const char* requested, const char* defaultValue) {
+    const auto file = directory / "Display.settings";
+    return WithFileLock(file, [&]() -> Result<void> {
+        // 他の表示設定を保持するため、更新直前に共有ファイルを再読込する。
+        std::error_code error;
+        const bool exists = std::filesystem::exists(file, error);
+        if (error) {
+            return std::unexpected(Error(ErrorCategory::FileSystem, 162, "Cannot inspect display settings."));
+        }
+        Values settings;
+        if (exists) {
+            std::ifstream input(file);
+            if (!input) {
+                return std::unexpected(Error(ErrorCategory::FileSystem, 162, "Cannot open display settings."));
+            }
+            settings = Read(input, true);
+            if (input.bad() || !input.eof()) {
+                return std::unexpected(Error(ErrorCategory::FileSystem, 162, "Cannot read display settings."));
+            }
+        }
+        const auto current = settings.find(key);
+        const std::string_view stored = current == settings.end() ? std::string_view(defaultValue) : current->second;
+        if (stored == requested) {
+            return {};
+        }
+        settings.insert_or_assign(key, requested);
+        if (!Write(file, settings)) {
+            return std::unexpected(Error(ErrorCategory::FileSystem, 162, "Cannot write display settings."));
+        }
+        return {};
+    }).has_value();
+}
+}
+bool EditorSettingsStore::SetTripleBuffering(const bool enabled) {
+    if (editor.tripleBuffering == enabled) {
+        return true;
+    }
+    if (!SaveDisplaySetting(projectDirectory_, "backBufferCount", enabled ? "3" : "2", "2")) {
+        return false;
+    }
+    editor.tripleBuffering = enabled;
+    return true;
+}
+bool EditorSettingsStore::SetDisplayVSync(const bool enabled) {
+    if (editor.displayVSync == enabled) {
+        return true;
+    }
+    if (!SaveDisplaySetting(projectDirectory_, "enableVSync", enabled ? "true" : "false", "true")) {
+        return false;
+    }
+    editor.displayVSync = enabled;
+    return true;
 }
 const std::filesystem::path &EditorSettingsStore::ProjectDirectory() const noexcept {
     return projectDirectory_;

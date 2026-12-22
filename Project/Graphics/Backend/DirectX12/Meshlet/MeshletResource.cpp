@@ -9,6 +9,7 @@ namespace NexusEngine {
 class MeshletResource::Impl {
 public:
     std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, 4> buffers; //< metadata / remap / primitives / bounds
+    std::array<uint64_t, 4> gpuAddresses{}; //< 各 Buffer の寿命中は再取得不要
     std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, 4> staging; //< Upload 完了確認失敗時も保持
     std::unique_ptr<ImmediateUploadContext> upload; //< 投入済み List / Allocator の寿命保持
     std::vector<MeshletRange> ranges; //< Material ごとの Meshlet 範囲
@@ -23,7 +24,7 @@ const std::vector<MeshletRange>& MeshletResource::GetRanges() const noexcept {
 }
 uint64_t MeshletResource::GetGeometryGeneration() const noexcept { return impl_ ? impl_->generation : 0; }
 uint64_t MeshletResource::GetGpuAddress(uint32_t buffer) const noexcept {
-    return impl_ && buffer < 4 ? impl_->buffers[buffer]->GetGPUVirtualAddress() : 0;
+    return impl_ && buffer < impl_->gpuAddresses.size() ? impl_->gpuAddresses[buffer] : 0;
 }
 Result<void> MeshletResource::Initialize(void* native, CommandQueue* queue, const MeshletData& data, uint64_t generation) {
     if(!native || !queue || impl_ || !generation || data.meshlets.empty() || data.bounds.size() != data.meshlets.size() ||
@@ -67,6 +68,7 @@ Result<void> MeshletResource::Initialize(void* native, CommandQueue* queue, cons
         HRESULT hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
             D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&next->buffers[i]));
         if(FAILED(hr)) return std::unexpected(MakeDirectXError(81, hr, "Meshlet default buffer creation failed."));
+        next->gpuAddresses[i] = next->buffers[i]->GetGPUVirtualAddress();
         heap.Type = D3D12_HEAP_TYPE_UPLOAD;
         hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
             D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&staging[i]));

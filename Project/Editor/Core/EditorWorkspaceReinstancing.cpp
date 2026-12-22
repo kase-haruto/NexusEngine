@@ -32,8 +32,14 @@ ReflectionValue EditorWorkspace::CaptureForReinstancing() {
         {"fontSize", CaptureReflection(settings_.user.fontSize)}, {"uiScale", CaptureReflection(settings_.user.uiScale)},
         {"autoSaveLayout", CaptureReflection(settings_.user.autoSaveLayout)},
         {"workspace", CaptureReflection(settings_.user.workspace)}, {"recentLevels", CaptureReflection(recent_)},
+        {"rayQualityPreset", CaptureReflection(settings_.editor.rayQualityPreset.Encode())},
         {"giMode", CaptureReflection(settings_.editor.giMode)}, {"grid", CaptureReflection(settings_.editor.grid)},
-        {"gizmo", CaptureReflection(settings_.editor.gizmo)}, {"viewportOpen", CaptureReflection(settings_.editor.viewport)}});
+        {"gizmo", CaptureReflection(settings_.editor.gizmo)}, {"viewportOpen", CaptureReflection(settings_.editor.viewport)},
+        {"tripleBuffering", CaptureReflection(settings_.editor.tripleBuffering)},
+        {"displayVSync", CaptureReflection(settings_.editor.displayVSync)},
+        {"experimentalShadowDrawConstantVaReuse", CaptureReflection(settings_.editor.experimentalShadowDrawConstantVaReuse)},
+        {"experimentalMeshletBindingReuse", CaptureReflection(settings_.editor.experimentalMeshletBindingReuse)},
+        {"experimentalRetainedRenderPreparation", CaptureReflection(settings_.editor.experimentalRetainedRenderPreparation)}});
 }
 void EditorWorkspace::ReleaseForReinstancing() noexcept {
     // ここでは設定ファイルを保存せず、破棄前に非所有参照と操作履歴を切断する。
@@ -95,9 +101,26 @@ void EditorWorkspace::RestoreAfterReinstancing(const ReflectionValue& snapshot) 
     RestoreReflection(snapshot.At("workspace"), settings_.user.workspace);
     RestoreReflection(snapshot.At("recentLevels"), recent_); settings_.user.recentLevels = recent_;
     RestoreReflection(snapshot.At("giMode"), settings_.editor.giMode);
+    if(const auto found = fields.find("rayQualityPreset"); found != fields.end()) {
+        std::string value;
+        RestoreReflection(found->second, value);
+        settings_.editor.rayQualityPreset = EditorRayQuality::Decode(value);
+    }
     RestoreReflection(snapshot.At("grid"), settings_.editor.grid);
     RestoreReflection(snapshot.At("gizmo"), settings_.editor.gizmo);
     RestoreReflection(snapshot.At("viewportOpen"), settings_.editor.viewport);
+    if (const auto found = fields.find("tripleBuffering"); found != fields.end()) {
+        RestoreReflection(found->second, settings_.editor.tripleBuffering);
+    }
+    if (const auto found = fields.find("displayVSync"); found != fields.end()) {
+        RestoreReflection(found->second, settings_.editor.displayVSync);
+    }
+    if(auto found = fields.find("experimentalShadowDrawConstantVaReuse"); found != fields.end())
+        RestoreReflection(found->second, settings_.editor.experimentalShadowDrawConstantVaReuse);
+    if(auto found = fields.find("experimentalMeshletBindingReuse"); found != fields.end())
+        RestoreReflection(found->second, settings_.editor.experimentalMeshletBindingReuse);
+    if(auto found = fields.find("experimentalRetainedRenderPreparation"); found != fields.end())
+        RestoreReflection(found->second, settings_.editor.experimentalRetainedRenderPreparation);
     text_.SetLanguage(settings_.user.language); settingsChanged_ = true;
     viewportTools_.RestoreAfterReinstancing(snapshot.At("viewport"));
     if(ImGui::GetCurrentContext()) {

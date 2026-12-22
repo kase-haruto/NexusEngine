@@ -16,8 +16,10 @@
 #include "ThirdParty/nlohmann/json.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <limits>
 #include <set>
+#include <string_view>
 
 namespace NexusEngine {
 namespace {
@@ -135,6 +137,26 @@ Result<const AnimatorDocument*> AnimationRuntime::Controller(const std::string& 
     auto loaded = LoadAnimatorDocument(*path);
     if(!loaded) {
         return std::unexpected(loaded.error());
+    }
+    // PlayStateが初回評価より先に呼ばれる場合も、Controllerのロード時に遷移先を先読みする。
+    // 未使用clipのエラーは、実際に再生で要求されたときに通常の評価処理から報告する。
+    std::set<std::string_view> references;
+    const auto preload = [&](const std::string& clip) {
+        constexpr std::string_view extension = ".nxanim";
+        const std::string_view name = clip;
+        const bool hasClipExtension = name.size() >= extension.size() &&
+            std::ranges::equal(name.substr(name.size() - extension.size()), extension,
+                [](unsigned char actual, char expected) { return std::tolower(actual) == expected; });
+        // IDで保存された参照の拡張子はClipAssetsが解決先で確認する。
+        if((hasClipExtension || IsAssetIdentity(clip)) && references.emplace(clip).second) {
+            (void)clips_.Load(clip);
+        }
+    };
+    for(const auto& state : loaded->states) {
+        preload(state.asset);
+        for(const auto& motion : state.motions) {
+            preload(motion.asset);
+        }
     }
     return &controllers_.emplace(reference, std::move(*loaded)).first->second;
 }

@@ -18,6 +18,7 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
+#include <Jolt/Math/Mat44.h>
 #include "PhysicsWorld.h"
 #include "PhysicsComponentAccess.h"
 #include "PhysicsMeshCooking.h"
@@ -33,6 +34,7 @@
 #include <numbers>
 #include <stdexcept>
 #include <tuple>
+#include <vector>
 
 namespace NexusEngine {
 CollisionMatrix DefaultCollisionMatrix() noexcept {
@@ -53,6 +55,67 @@ JPH::Quat LocalRotation(const ColliderComponent* collider) {
     return collider ? JPH::Quat::sEulerAngles(Vector(collider->localRotation) * (std::numbers::pi_v<float> / 180.0f)) : JPH::Quat::sIdentity();
 }
 uint64_t Key(EntityId id) { return (static_cast<uint64_t>(id.generation)<<32)|id.index; }
+struct PhysicsPose {
+    JPH::Vec3 position;
+    JPH::Quat rotation;
+    std::array<float, 3> scale;
+};
+bool Finite(JPH::Vec3Arg value) {
+    return std::isfinite(value.GetX()) && std::isfinite(value.GetY()) && std::isfinite(value.GetZ());
+}
+bool ValidScale(float value) {
+    return std::isfinite(value) && value >= .0001f && value <= 10000.f;
+}
+std::optional<PhysicsPose> ReadLocalPose(const TransformComponent* transform) {
+    if(!transform) return std::nullopt;
+    PhysicsPose pose{
+        {transform->translation.x, transform->translation.y, transform->translation.z},
+        {transform->rotation.x, transform->rotation.y, transform->rotation.z, transform->rotation.w},
+        {transform->scale.x, transform->scale.y, transform->scale.z}
+    };
+    if(!Finite(pose.position) || !pose.rotation.IsNormalized() ||
+        !std::all_of(pose.scale.begin(), pose.scale.end(), ValidScale)) return std::nullopt;
+    return pose;
+}
+std::optional<PhysicsPose> ResolveBodyPose(Scene& scene, Entity entity, int motion) {
+    const auto* transform = entity.GetComponent<TransformComponent>();
+    auto pose = ReadLocalPose(transform);
+    const auto* hierarchy = entity.GetComponent<HierarchyComponent>();
+    if(!pose || !hierarchy || !hierarchy->parent.IsValid()) return pose;
+    if(motion != 0) return std::nullopt;
+
+    // Physics and editor queries can run before the TransformSystem's cached world matrices update.
+    auto world = MakeAffineMatrix(transform->scale, transform->rotation, transform->translation);
+    std::set<uint64_t> visited{Key(entity.GetId())};
+    for(auto parent = hierarchy->parent; parent.IsValid();) {
+        if(!scene.IsAlive(parent) || !visited.insert(Key(parent)).second) return std::nullopt;
+        const auto* ancestor = scene.GetComponent<TransformComponent>(parent);
+        if(!ReadLocalPose(ancestor)) return std::nullopt;
+        world = Multiply(world, MakeAffineMatrix(ancestor->scale, ancestor->rotation, ancestor->translation));
+        const auto* next = scene.GetComponent<HierarchyComponent>(parent);
+        parent = next ? next->parent : EntityId{};
+    }
+
+    // Nexus uses row-vector matrices; the same basis vectors are columns in Jolt.
+    std::array<JPH::Vec3, 3> axes;
+    for(size_t axis = 0; axis < axes.size(); ++axis) {
+        axes[axis] = JPH::Vec3(world.At(axis,0), world.At(axis,1), world.At(axis,2));
+        pose->scale[axis] = axes[axis].Length();
+        if(!ValidScale(pose->scale[axis])) return std::nullopt;
+        axes[axis] /= pose->scale[axis];
+    }
+    constexpr float basisTolerance = 1e-5f;
+    if(std::abs(axes[0].Dot(axes[1])) > basisTolerance ||
+        std::abs(axes[1].Dot(axes[2])) > basisTolerance ||
+        std::abs(axes[2].Dot(axes[0])) > basisTolerance ||
+        axes[0].Cross(axes[1]).Dot(axes[2]) <= 0.f) return std::nullopt;
+
+    pose->position = JPH::Vec3(world.At(3,0), world.At(3,1), world.At(3,2));
+    if(!Finite(pose->position)) return std::nullopt;
+    pose->rotation = JPH::Mat44(JPH::Vec4(axes[0], 0.f), JPH::Vec4(axes[1], 0.f),
+        JPH::Vec4(axes[2], 0.f), JPH::Vec4(0, 0, 0, 1)).GetQuaternion().Normalized();
+    return pose;
+}
 /*-----------------------------------------------------------------------------------------
  * JoltRegistration
  * - Engineが利用するProcess共通の型・allocator登録をRAIIで保持する
@@ -190,28 +253,61 @@ struct PhysicsWorld::Impl {
     /** \brief 全入力を検証後、同じScene内の世代付きEntityIdをBodyへ同期する */
     Result<void> Sync(Scene& value) {
         if(thread!=std::this_thread::get_id()) return std::unexpected(Failure("Physics requires its owner thread."));
+        const auto* rigidStorage = value.FindStorage<RigidBodyComponent>();
+        const auto* colliderStorage = value.FindStorage<ColliderComponent>();
+        const auto rigidCount = rigidStorage ? rigidStorage->GetSize() : 0;
+        const auto colliderCount = colliderStorage ? colliderStorage->GetSize() : 0;
+        std::vector<uint32_t> candidateIndices;
+        candidateIndices.reserve((std::min)(rigidCount + colliderCount, value.GetEntityCount()));
+        if (rigidCount + colliderCount > value.entitySlots_.size() / 4) {
+            // 対象の密度が高いSceneではslot順の一走査で候補を確定し、ソートを避ける。
+            for (size_t i = 0; i < value.entitySlots_.size(); ++i) {
+                const auto index = static_cast<uint32_t>(i);
+                if (value.entitySlots_[i].alive &&
+                    ((rigidStorage && rigidStorage->Get(index)) || (colliderStorage && colliderStorage->Get(index)))) {
+                    candidateIndices.push_back(index);
+                }
+            }
+        } else {
+            // 疎なSceneでは物理Componentだけを読み、元のForEachEntityと同じslot順に揃える。
+            if (rigidStorage) {
+                const auto indices = rigidStorage->GetEntityIndices();
+                candidateIndices.insert(candidateIndices.end(), indices.begin(), indices.end());
+            }
+            if (colliderStorage) {
+                for (const auto index : colliderStorage->GetEntityIndices()) {
+                    if (!rigidStorage || !rigidStorage->Get(index)) {
+                        candidateIndices.push_back(index);
+                    }
+                }
+            }
+            std::sort(candidateIndices.begin(), candidateIndices.end());
+        }
+        const auto forEachCandidate = [&](const auto& inspect) {
+            // 検証・適用ともに元の構造変更ガードを維持する。
+            Scene::IterationGuard guard(value.iterationDepth_);
+            for (const auto index : candidateIndices) {
+                inspect(value.GetEntity({index, value.entitySlots_[index].generation}));
+            }
+        };
         // 全入力を先に検証する。不正Entityの検出前に一部bodyだけ更新しない。
         bool valid=true; size_t count=0; std::set<uint64_t> keep;
-        value.ForEachEntity([&](Entity entity) {
+        forEachCandidate([&](Entity entity) {
             RigidBodyComponent component;
             if(!ResolvePhysicsBody(entity,component)) return;
             keep.insert(Key(entity.GetId()));
             ++count;
-            const auto* transform=entity.GetComponent<TransformComponent>();
+            const auto pose=ResolveBodyPose(value, entity, component.motion);
             const auto* rigid=entity.GetComponent<RigidBodyComponent>();
             const auto* collider=entity.GetComponent<ColliderComponent>();
             if((rigid && !rigid->IsValid()) ||
                 (collider && (!collider->IsValid() || (collider->shape >= 3 && collider->meshAsset.empty()))) ||
-                !transform || (component.shape == 3 && component.motion == 1)) {
+                !pose || (component.shape == 3 && component.motion == 1)) {
                 valid = false;
                 return;
             }
-            if(const auto* hierarchy=entity.GetComponent<HierarchyComponent>(); hierarchy && hierarchy->parent.IsValid()) { valid=false; return; }
-            const float pose[]{transform->translation.x,transform->translation.y,transform->translation.z,
-                transform->rotation.x,transform->rotation.y,transform->rotation.z,transform->rotation.w};
-            for(float item:pose) if(!std::isfinite(item)) valid=false;
-            const float scale[]{transform->scale.x,transform->scale.y,transform->scale.z};
-            for(float item:scale) if(!std::isfinite(item) || item<0.0001f || item>10000) valid=false;
+            const auto& scale = pose->scale;
+            if(!Finite(pose->position + pose->rotation * LocalCenter(collider, scale))) valid=false;
             // 極端に小さい形状や積算overflowをsolverへ渡さない。形状寸法はscale適用後も検査する。
             const auto supported=[](float dimension) { return std::isfinite(dimension) && dimension>=0.0001f && dimension<=100000; };
             if(component.shape==0) {
@@ -221,11 +317,10 @@ struct PhysicsWorld::Impl {
                 if(!supported(radius)) valid=false;
                 if(component.shape==2 && component.halfHeight!=0 && !supported(component.halfHeight*scale[1])) valid=false;
             }
-            const JPH::Quat rotation(transform->rotation.x,transform->rotation.y,transform->rotation.z,transform->rotation.w);
-            if(!rotation.IsNormalized()) valid=false;
+
         });
         if(!valid || count > 16384) {
-            return std::unexpected(Failure("Invalid RigidBody/Collider or pose. Bodies require root Entities; Mesh/Convex requires Collision Mesh; Triangle Mesh requires Static/Kinematic motion."));
+            return std::unexpected(Failure("Invalid RigidBody/Collider or pose. Dynamic/Kinematic bodies require root Entities; parented Static bodies require a shear-free positive-scale world transform; Mesh/Convex requires Collision Mesh; Triangle Mesh requires Static/Kinematic motion."));
         }
         if(scene!=&value) { Clear(); scene=&value; }
         auto& api=physics.GetBodyInterface(); std::optional<Error> cookingError; bool wakeDynamics=false;
@@ -235,16 +330,15 @@ struct PhysicsWorld::Impl {
             wakeDynamics=true;
             api.RemoveBody(it->second.id); api.DestroyBody(it->second.id); it=bodies.erase(it);
         }
-        value.ForEachEntity([&](Entity entity) {
+        forEachCandidate([&](Entity entity) {
             RigidBodyComponent component;
             if(!ResolvePhysicsBody(entity,component)) return;
-            auto& transform=*entity.GetComponent<TransformComponent>();
+            const auto pose=ResolveBodyPose(value, entity, component.motion);
             const auto* collider=entity.GetComponent<ColliderComponent>();
             const std::string_view mesh=collider ? collider->meshAsset : std::string_view{};
-            // 検証済みroot Entityのlocal poseをWorld poseとして同期する。
-            const std::array<float,3> scale{transform.scale.x,transform.scale.y,transform.scale.z};
-            JPH::RVec3 position(transform.translation.x,transform.translation.y,transform.translation.z);
-            JPH::Quat rotation(transform.rotation.x,transform.rotation.y,transform.rotation.z,transform.rotation.w);
+            const auto& scale = pose->scale;
+            const JPH::RVec3 position(pose->position);
+            const auto rotation = pose->rotation;
             const auto center = LocalCenter(collider, scale);
             const auto localRotation = LocalRotation(collider);
             const auto key = Key(entity.GetId());
@@ -364,27 +458,20 @@ PhysicsWorld::WireframeStats PhysicsWorld::CollectWireframe(Scene& scene, const 
         if(collider) {
             collider->ApplyTo(settings);
         }
-        const auto* transform = entity.GetComponent<TransformComponent>();
-        const auto* hierarchy = entity.GetComponent<HierarchyComponent>();
-        if(!transform || (rigid && !rigid->IsValid()) || (collider && !collider->IsValid()) ||
-            (hierarchy && hierarchy->parent.IsValid()) || (settings.shape == 3 && settings.motion == 1)) {
+        const auto pose = ResolveBodyPose(scene, entity, settings.motion);
+        if(!pose || (rigid && !rigid->IsValid()) || (collider && !collider->IsValid()) ||
+            (settings.shape == 3 && settings.motion == 1)) {
             ++stats.skipped;
             return;
         }
-        // solverと同じroot座標・正scale・正規化回転を要求する。無効な形状を実体があるように描かない。
-        const std::array<float, 3> scale{transform->scale.x, transform->scale.y, transform->scale.z};
-        const JPH::Quat entityRotation(transform->rotation.x, transform->rotation.y, transform->rotation.z, transform->rotation.w);
-        const JPH::Vec3 position = JPH::Vec3(transform->translation.x, transform->translation.y, transform->translation.z) +
-            entityRotation * LocalCenter(collider, scale);
+        const auto& scale = pose->scale;
+        const auto entityRotation = pose->rotation;
+        const JPH::Vec3 position = pose->position + entityRotation * LocalCenter(collider, scale);
         const JPH::Quat rotation = entityRotation * LocalRotation(collider);
         const auto supported = [](float dimension) {
             return std::isfinite(dimension) && dimension >= .0001f && dimension <= 100000;
         };
-        bool valid = std::isfinite(position.GetX()) && std::isfinite(position.GetY()) && std::isfinite(position.GetZ()) &&
-            std::isfinite(rotation.GetX()) && std::isfinite(rotation.GetY()) && std::isfinite(rotation.GetZ()) && std::isfinite(rotation.GetW()) && rotation.IsNormalized();
-        for(float axis : scale) {
-            valid &= std::isfinite(axis) && axis >= .0001f && axis <= 10000;
-        }
+        bool valid = Finite(position) && rotation.IsNormalized();
         const float radius = settings.radius * (settings.shape == 1 ? std::max({scale[0], scale[1], scale[2]}) : std::max(scale[0], scale[2]));
         const float height = settings.halfHeight * scale[1];
         if(settings.shape == 0) {

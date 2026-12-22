@@ -50,10 +50,17 @@ namespace NexusEngine {
 		 * \return フレーム描画結果
 		 */
 		[[nodiscard]] Result<void> RenderFrame();
+        /** \brief 2 バッファ構成で入力取得前に次の描画スロットの再利用を待つ */
+        [[nodiscard]] Result<void> WaitForFrameStart();
+        /** Editor/frame thread only. Applied on the next presentation without recreating the swap chain. */
+        void SetVSyncEnabled(bool enabled) noexcept;
+        [[nodiscard]] bool IsVSyncEnabled() const noexcept;
         /** \brief 次のローカルViewport出力を一度だけ取得する */
         bool RequestViewportCapture() noexcept;
         /** \brief 完了済みのコピーだけを回収する。空画像は転送失敗 */
         std::optional<DecodedImage> CollectViewportCapture();
+        bool RequestCameraPreviewCapture() noexcept;
+        std::optional<DecodedImage> CollectCameraPreviewCapture();
 		/** ライブコーディング前のフレーム境界で、投入済み GPU 処理の完了を待つ。 */
 		[[nodiscard]] Result<void> WaitForIdle();
 		/**

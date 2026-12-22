@@ -31,13 +31,15 @@ namespace NexusEngine {
 		void* const nativeWindow,
 		const uint32_t width,
 		const uint32_t height,
-		DescriptorAllocator* const rtvAllocator) {
+        DescriptorAllocator* const rtvAllocator,
+        const uint32_t requestedBufferCount) {
 		// DXGIへ不完全な値を渡す前に、Surface生成に必要な全依存と有効サイズを検証する。
 		if(factory == nullptr || device == nullptr || queue == nullptr || nativeWindow == nullptr || width == 0 || height == 0 || rtvAllocator == nullptr) {
 			return std::unexpected(Error(ErrorCategory::Graphics, kInvalidArgument, "SwapChain initialization arguments are invalid."));
 		}
 
-		// Flip Discardと2枚のBackBufferを採用し、従来Blit Modelを避ける。
+        bufferCount_ = requestedBufferCount == kMaxBufferCount ? kMaxBufferCount : kDefaultBufferCount;
+		// Flip Discard と選択された BackBuffer 数で、従来 Blit Model を避ける。
 		// MSAAはSwapChainへ直接適用せず、必要になった段階で中間RenderTargetとして扱う。
 		DXGI_SWAP_CHAIN_DESC1 desc = {};
 		desc.Width = width;
@@ -45,8 +47,17 @@ namespace NexusEngine {
 		desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
 		desc.SampleDesc.Count = 1;
 		desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-		desc.BufferCount = kBufferCount;
+		desc.BufferCount = bufferCount_;
 		desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        // Enable the capability up front so a window launched with VSync on can switch live.
+        Microsoft::WRL::ComPtr<IDXGIFactory5> featureFactory;
+        BOOL supported = FALSE;
+        if (SUCCEEDED(factory->QueryInterface(IID_PPV_ARGS(&featureFactory))) &&
+            SUCCEEDED(featureFactory->CheckFeatureSupport(
+                DXGI_FEATURE_PRESENT_ALLOW_TEARING, &supported, sizeof(supported))) && supported) {
+            desc.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+        }
+        creationFlags_ = desc.Flags;
 
 		// CreateSwapChainForHwndの戻り型から、BackBuffer index取得に必要なSwapChain3へ昇格する。
 		Microsoft::WRL::ComPtr<IDXGISwapChain1> swapChain1;
@@ -77,7 +88,7 @@ namespace NexusEngine {
 
 		// Renderer共有RTV HeapからBackBuffer数分の連続領域を確保し、Resize後も同じ位置を再利用する。
 		rtvAllocator_ = rtvAllocator;
-		auto descriptorResult = rtvAllocator_->Allocate(kBufferCount);
+		auto descriptorResult = rtvAllocator_->Allocate(bufferCount_);
 		if(!descriptorResult) {
 			Shutdown();
 			return std::unexpected(std::move(descriptorResult.error()));
@@ -100,6 +111,8 @@ namespace NexusEngine {
 		rtvDescriptors_ = {};
 		rtvAllocator_ = nullptr;
 		swapChain_.Reset();
+        creationFlags_ = 0;
+        bufferCount_ = kDefaultBufferCount;
 		width_ = 0;
 		height_ = 0;
 	}
@@ -119,7 +132,7 @@ namespace NexusEngine {
 		// ResizeBuffersは外部BackBuffer参照が残っていると失敗するため、全ComPtrを先に解放する。
 		// GPU側の利用完了はGraphicsSystemがWaitForIdleで保証してから本関数を呼ぶ。
 		ReleaseRenderTargets();
-		const HRESULT result = swapChain_->ResizeBuffers(kBufferCount, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
+		const HRESULT result = swapChain_->ResizeBuffers(bufferCount_, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, creationFlags_);
 		if(FAILED(result)) {
 			return std::unexpected(MakeDirectXError(kResizeFailed, result, "Failed to resize swap chain buffers."));
 		}
@@ -134,8 +147,10 @@ namespace NexusEngine {
 	/////////////////////////////////////////////////////////////////////////////////////////
 	Result<void> SwapChain::Present(const bool enableVSync) {
 		// VSync有効時は次の垂直帰線を待ち、無効時は即時Presentを要求する。
-		// Tearing flagはSwapChain生成時に有効化していないためPresent flagは常に0とする。
-		const HRESULT result = swapChain_->Present(enableVSync ? 1U : 0U, 0);
+        // Reuse the swap-chain creation capability for an uncapped window.
+		const UINT flags = !enableVSync && (creationFlags_ & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0
+            ? DXGI_PRESENT_ALLOW_TEARING : 0U;
+        const HRESULT result = swapChain_->Present(enableVSync ? 1U : 0U, flags);
 		if(FAILED(result)) {
 			return std::unexpected(MakeDirectXError(kPresentFailed, result, "Failed to present swap chain."));
 		}
@@ -143,6 +158,9 @@ namespace NexusEngine {
 	}
 
 	uint32_t SwapChain::GetCurrentFrameIndex() const noexcept { return swapChain_->GetCurrentBackBufferIndex(); }
+    uint32_t SwapChain::GetBufferCount() const noexcept {
+        return bufferCount_;
+    }
 	uint32_t SwapChain::GetWidth() const noexcept { return width_; }
 	uint32_t SwapChain::GetHeight() const noexcept { return height_; }
 	ID3D12Resource* SwapChain::GetCurrentBackBuffer() const noexcept { return backBuffers_[GetCurrentFrameIndex()].Get(); }
@@ -157,7 +175,7 @@ namespace NexusEngine {
 	/////////////////////////////////////////////////////////////////////////////////////////
 	Result<void> SwapChain::CreateRenderTargets(ID3D12Device* const device) {
 		// RTV Heapは連続配置なので、先頭HandleをDescriptor sizeずつ進めて各Bufferへ対応させる。
-		for(uint32_t index = 0; index < kBufferCount; ++index) {
+		for(uint32_t index = 0; index < bufferCount_; ++index) {
 			const HRESULT result = swapChain_->GetBuffer(index, IID_PPV_ARGS(&backBuffers_[index]));
 			if(FAILED(result)) {
 				ReleaseRenderTargets();

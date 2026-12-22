@@ -46,3 +46,17 @@ property validators. A command targets one entity; `@selected` uses only the pri
 
 Edits share the editor's history and unsaved state. They are unavailable during
 Play and while a document confirmation or Save As request is pending.
+
+## Viewport debugging
+
+In the Terminal's session picker, choose **Engine Console**, not PowerShell.
+These commands use the same editor display state as the viewport controls;
+they do not change physics or the level.
+
+- `debug help` lists the syntax. `debug list` shows current values.
+- `debug colliders off|selected|all|toggle` controls collider drawing.
+- `debug collider-disabled on|off|toggle` includes or excludes disabled colliders.
+- `debug grid`, `debug guides`, `debug gizmo`, and `debug diagnostics` take `on`,
+  `off`, or `toggle`. Omit the value to query without making changes.
+- Grid uses the saved editor setting. Other values follow the viewport's
+  normal display-state lifetime.

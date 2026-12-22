@@ -172,7 +172,7 @@ PS は既存 Primitive.PS.hlsl の Material / Light / Shadow / Optical 処理を
 
 ## Debug Visualization
 
-Editor の `Mesh Shader` ウィンドウから操作する。既定は `Use Mesh Shader = false`。
+Editor の Mesh Shader セクションから操作する。対応デバイスでは Use Mesh Shader を既定 ON とし、Tier 非対応・PSO 初期化失敗時は自動で OFF として従来経路へ戻す。
 
 | 設定 | 表示 |
 |---|---|
@@ -220,7 +220,7 @@ PSO 作成、GPU 実行、画面比較は未確認。
 2. Normal で Mesh Shader を切り替え、従来 Material / Depth / Shadow / Optical 表示と比較する。
 3. Meshlet Color で subdivision と移動中の色の安定性を確認する。
 4. Culling を on/off して Camera を動かし、可視 Geometry の欠落がないことを確認する。
-5. Culling Result で境界付近を確認する。完全に Clip された Meshlet は表示されない。
+5. Culling Result で主カメラの境界付近を確認する。ゲーム用の主カメラで緑（描画対象）と赤（除外対象）を判定し、編集カメラから両方を観察できる。「ゲームカメラでカリング」では、除外対象を実際に描画しない。
 6. 非一様 Scale / Shear と Skinning Mesh でそれぞれ Culling と従来経路を確認する。
 7. 非対応 GPU で操作が無効になり、従来描画が継続することを確認する。
 8. D3D12 Debug Layer / GPU validation で Buffer 境界、Root binding、Resource state を確認する。
@@ -279,3 +279,29 @@ LOD / Instance Culling は可視選択と Payload を拡張する。
 Offline Import / Cache / Meshlet 品質改善は Builder の入出力境界で置き換える。
 GPU Driven Rendering / ExecuteIndirect は別の描画スケジューリング層として検討する。
 Mesh Shader Skinning、Animation、Clustered Rendering、Virtual Geometry は今回実装していない。
+
+
+## 描画最適化 Phase 1: 物体の可視性
+
+既存のメッシュレット分割（64頂点、126三角形）やASの視錐台カリングは変更しない。
+メッシュシェーダー非対応、グラフ材質、スキニング、モーフ、アップロードやPSO失敗時は従来経路を維持する。
+従来経路でも物体カリングが使用される。
+
+- モデル準備時に共通頂点からMeshごとのローカルAABBを作り、各NodeのAABBに統合する。
+  描画時は既存のNode選択範囲、Node姿勢、Instance変換を使い、ワールド上の保守的な境界を計算する。
+  未知の頂点形式、スキン、モーフ、不正変換を含む物体は境界なしとして除外しない。
+- カメラの描画準備と受影深度は共通の距離/視錐台判定を使用する。距離の既定は0（無制限）。
+  距離は中心ではなくワールド境界の最近点で判定する。
+- Shadow Mapの投影物は、カメラで除外されてもライトの実際のクリップ領域内なら残す。
+  カメラ距離の上限を投影物に流用しない。DXRのASと光学/GIの候補リストは変更していない。
+- Rendering Settings → 物体の可視性に、候補・可視・送信した物体数、除外理由、
+  送信コマンドと元三角形数、カメラ受影深度およびShadow Map投影深度の統計を表示する。
+  三角形数はCPUから送った元の数で、ASなどのGPUカリング後の結果や実フレーム時間ではない。
+  境界の表示は緑が可視、赤が視錐台外、橙が距離外。画面の外にある赤い線は表示されない。
+- 同一視点で従来経路、Mesh Shader単体、Mesh Shader＋Meshletカリングを比較する。
+  物体カリングの影響は別途ON/OFFする。EditorのGPU待ちを含むCPU時間とGPU各パス時間は別に扱う。
+
+主カメラの表示はスタンドアロン起動時の既定アスペクトを使用し、編集パネルの縦横比や観察カメラの移動で変わらない。主カメラが未設定・競合・無効の場合は通常表示。従来描画（スキニング、半透明等）、影、反射はデバッグ指定の適用外。カリング結果の赤・緑は遮蔽判定ではなく視錐台判定。編集カメラの画面外は表示されない。
+
+次のフェーズで、画面上の大きさに基づくLOD、ヒステリシス、デバッグ色を検討する。
+背面コーンおよび2フェーズHi-Zは今回の対象外。クラスタ階層は既存手法の計測後に判断する。

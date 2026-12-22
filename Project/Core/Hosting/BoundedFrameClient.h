@@ -15,6 +15,9 @@ public:
     void SetFrameInput(const InputFrame& input) override { client_.SetFrameInput(input); }
     Result<void> AttachGraphics(GraphicsSystem& graphics,IGraphicsRenderer* renderer) override { return client_.AttachGraphics(graphics,renderer); }
     void DetachGraphics() noexcept override { client_.DetachGraphics(); }
+    void SetFrameTiming(float frame, float update, float render) noexcept override {
+        client_.SetFrameTiming(frame, update, render);
+    }
     [[nodiscard]] Result<void> Update(float deltaTime) override { return client_.Update(deltaTime); }
     [[nodiscard]] Result<void> PrepareRender(uint32_t width, uint32_t height) override {
         auto result = client_.PrepareRender(width,height);

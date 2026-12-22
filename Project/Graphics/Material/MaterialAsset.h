@@ -78,6 +78,9 @@ struct ResolvedMaterialAsset {
 using ResolvedSubmeshMaterials = std::map<uint32_t, ResolvedMaterialAsset>;
 /** Material AssetとInstanceをCPUデータとして読み、親をルート規則に従って解決する。 */
 /** 値グラフを型付きのHLSL library exportへ変換する。 */
+// Bounded, deterministic UV preview for selected value nodes. Scene and shader-only inputs are rejected.
+Result<std::vector<std::array<float, 4>>> PreviewMaterialGraphNode(std::string_view contents,
+    int id, unsigned size, const MaterialOverride& inputs = {});
 Result<std::string> GenerateMaterialGraphHlsl(std::string_view contents,
     const std::filesystem::path& project = {}, const std::filesystem::path& engine = {}, bool engineScope = false);
 Result<std::string> GenerateMaterialGraphPixelHlsl(std::string_view contents,

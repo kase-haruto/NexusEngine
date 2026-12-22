@@ -1,4 +1,5 @@
 #include "Editor/Services/EntityConsoleCommands.h"
+#include "Editor/Services/EditorDebugCommands.h"
 #include "Editor/Gui/Panels/UtilityPanels.h"
 
 namespace {
@@ -59,6 +60,36 @@ void TerminalSuggestionTests() {
     // With no slash suggestions, Up keeps its command-history behavior.
     key(ImGuiKey_UpArrow);
     assert(std::string(ImGui::GetInputTextState(inputId)->GetText()) == "/beta ");
+    key(ImGuiKey_Enter);
+    int colliderMode = 0;
+    bool disabled = false, grid = true, guides = true, gizmo = true, diagnostics = true, stats = false, vsync = true;
+    RegisterEditorDebugCommands(console, colliderMode, disabled, grid, guides, gizmo, diagnostics,
+        [] { return true; }, &stats, nullptr,
+        {[&] { return vsync; }, [&](bool enabled) { vsync = enabled; }});
+    io.AddInputCharactersUTF8("/debug"); frame(); frame();
+    assert(suggestions->Active);
+    key(ImGuiKey_Tab);
+    assert(std::string(ImGui::GetInputTextState(inputId)->GetText()) == "/debug status ");
+    key(ImGuiKey_Enter);
+    assert(console.History().back() == "/debug status ");
+    io.AddInputCharactersUTF8("/debug status"); frame(); frame();
+    key(ImGuiKey_Enter);
+    assert(console.History().back() == "/debug status");
+    io.AddInputCharactersUTF8("/debug stats "); frame(); frame();
+    key(ImGuiKey_Tab);
+    assert(std::string(ImGui::GetInputTextState(inputId)->GetText()) == "/debug stats on ");
+    key(ImGuiKey_Enter);
+    assert(stats && console.History().back() == "/debug stats on ");
+    io.AddInputCharactersUTF8("/debug vsync of"); frame(); frame();
+    key(ImGuiKey_Tab);
+    assert(std::string(ImGui::GetInputTextState(inputId)->GetText()) == "/debug vsync off ");
+    key(ImGuiKey_Enter);
+    assert(!vsync && console.History().back() == "/debug vsync off ");
+    assert(console.Execute("/debug status").text.find("vsync = off") != std::string::npos);
+    assert(console.Execute("/debug vsync invalid").text.starts_with("Usage:") && !vsync);
+    assert(console.Execute("/debug vsync on").text == "vsync = on" && vsync);
+    assert(console.Execute("/debug vsync toggle").text == "vsync = off" && !vsync);
+    assert(console.Execute("/debug vsync").text == "vsync = off");
     ImGui::DestroyContext();
 }
 

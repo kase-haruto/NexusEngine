@@ -78,19 +78,22 @@ void ContentBrowserPanel::RequestMoves(std::vector<std::pair<std::filesystem::pa
     }
     mutationRequested_ = true;
 }
-void ContentBrowserPanel::FolderDrop(const EditorContext &context, const std::filesystem::path &folder) {
-    if (context.session.IsPlaying() || !ImGui::BeginDragDropTarget()) {
+void ContentBrowserPanel::FolderDrop(const EditorContext &context, const std::filesystem::path &folder, bool prefabOnly) {
+    const auto* dragging = ImGui::GetDragDropPayload();
+    if (context.session.IsPlaying() || !dragging || (prefabOnly && !dragging->IsDataType("NEXUS_ENTITY")) ||
+        !ImGui::BeginDragDropTarget()) {
         return;
     }
     const auto target = services_->RootFor(folder);
     const auto relative = context.content ? folder.lexically_relative(context.content->Root()) : std::filesystem::path{};
-    if (target && !services_->roots[*target].readOnly && !services_->roots[*target].source &&
+    if (!pendingCreator_ && target && !services_->roots[*target].readOnly && !services_->roots[*target].source &&
         !relative.empty() && !relative.is_absolute() && *relative.begin() != "..") {
         if (const auto* entity = ImGui::AcceptDragDropPayload("NEXUS_ENTITY")) {
-            if (entity->DataSize == sizeof(PersistentId)) {
+            if (entity->DataSize == static_cast<int>(sizeof(PersistentId))) {
                 PersistentId root;
                 std::memcpy(&root, entity->Data, sizeof(root));
-                if (root.IsValid()) {
+                auto* level = context.session.GetLevel();
+                if (root.IsValid() && level && level->FindEntity(root).IsAlive()) {
                     // 描画中の一覧を更新すると行の参照が無効になるため、描画後に作成する。
                     prefabDrop_ = std::make_pair(folder, root);
                 }
@@ -98,6 +101,10 @@ void ContentBrowserPanel::FolderDrop(const EditorContext &context, const std::fi
             ImGui::EndDragDropTarget();
             return;
         }
+    }
+    if (prefabOnly) {
+        ImGui::EndDragDropTarget();
+        return;
     }
     auto *payload = ImGui::AcceptDragDropPayload("NEXUS_CONTENT_ITEMS");
     const bool multi = payload != nullptr;

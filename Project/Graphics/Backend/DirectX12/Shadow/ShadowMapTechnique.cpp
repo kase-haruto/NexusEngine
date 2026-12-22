@@ -13,10 +13,10 @@ namespace NexusEngine {
 		if(FAILED(result)) return std::unexpected(MakeDirectXError(61, result, "Shadow Map resolve PSO creation failed."));
 		return {};
 	}
-	Result<void> ShadowMapTechnique::Render(ShadowBackend& backend, GraphicsContext& context,
-		ID3D12GraphicsCommandList* commands, std::span<const ShadowDrawItem> draws,
-		ShadowGpuConstants constants, const ShadowSettings& settings) {
-		if(depth_.width != settings.shadowMapResolution) {
+    Result<void> ShadowMapTechnique::PrepareCasterDepth(ShadowBackend& backend, GraphicsContext& context,
+        ID3D12GraphicsCommandList* commands, std::span<const ShadowDrawItem> draws,
+        ShadowGpuConstants& constants, const ShadowSettings& settings) {
+		if(depth_.width != settings.shadowMapResolution || !depth_.resource || !depth_.srv.IsValid()) {
 			// Resolution edits are rare; old Map and its descriptor can still be in-flight.
 			auto wait = backend.queue->WaitForIdle(); if(!wait) return wait;
 			backend.ReleaseTexture(depth_);
@@ -24,10 +24,16 @@ namespace NexusEngine {
 			if(!result) return result;
 		}
 		constants.indices[1] = depth_.srv.index;
-		initialState_ = depth_.state;
+        // Hybrid preparation and an error fallback can both rasterize this target in one list.
+        if (!recording_) initialState_ = depth_.state;
 		recording_ = true;
-		auto result = backend.Rasterize(context, commands, depth_, constants.lightViewProjection, draws, constants);
-		if(!result) return result;
+		return backend.Rasterize(context, commands, depth_, constants.lightViewProjection, draws, constants, false, true);
+    }
+	Result<void> ShadowMapTechnique::Render(ShadowBackend& backend, GraphicsContext& context,
+		ID3D12GraphicsCommandList* commands, std::span<const ShadowDrawItem> draws,
+		ShadowGpuConstants constants, const ShadowSettings& settings) {
+        auto result = PrepareCasterDepth(backend, context, commands, draws, constants, settings);
+        if (!result) return result;
 		constants.dimensions[2] = 0;
 		auto address = backend.WriteConstants(context.GetFrameIndex(), constants);
 		if(!address) return std::unexpected(std::move(address.error()));

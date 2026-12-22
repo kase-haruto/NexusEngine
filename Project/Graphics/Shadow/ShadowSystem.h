@@ -39,6 +39,8 @@ namespace NexusEngine {
 		 */
 		[[nodiscard]] Result<ShaderResourceRef> Render(GraphicsContext& context, const Matrix4x4& viewProjection,
 			const DirectionalLightData& light, std::span<const ShadowDrawItem> draws);
+        [[nodiscard]] Result<ShaderResourceRef> Render(GraphicsContext& context, const Matrix4x4& viewProjection,
+            const DirectionalLightData& light, std::span<const ShadowDrawItem> draws, bool cacheCbvAddresses);
 		/** \brief GPU idleを保証してから呼ぶ。ResourceとDescriptorを解放する */
 		void Shutdown() noexcept;
 		/** GPUの完了後、既存の影パイプラインと設定を交換先へ引き継ぐ。 */

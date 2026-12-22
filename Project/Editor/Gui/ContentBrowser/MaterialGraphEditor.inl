@@ -235,6 +235,31 @@ Json MakeMaterialNode(const char* kind, int id, std::array<float, 2> position) {
     return node;
 }
 
+Result<std::string> MaterialTextureDropReference(ContentBrowserServices& service,
+    const std::filesystem::path& file) {
+    auto extension = AssetCatalog::Utf8(file.extension());
+    std::ranges::transform(extension, extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    constexpr std::array supported{".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"};
+    if (std::ranges::find(supported, extension) == supported.end())
+        return std::unexpected(Error(ErrorCategory::Resource, 130, "Drop a PNG, JPEG, BMP, or TIFF texture."));
+    const auto owner = service.RootFor(file);
+    if (owner) {
+        const auto& root = service.roots[*owner];
+        if ((root.id == "Content" && !root.readOnly) || (root.id == "Engine" && root.engine)) {
+            const auto relative = AssetCatalog::Utf8(file.lexically_relative(root.catalog->Root()));
+            const auto checked = ResolveFileWithinRoot(root.catalog->Root(), relative);
+            std::error_code error;
+            if (checked && std::filesystem::is_regular_file(*checked, error) && !error &&
+                root.catalog->Types().Classify(*checked, false).id == "Texture") {
+                if (!root.engine) return root.catalog->StableReference(*checked);
+                const auto identity = ReadAssetIdentity(root.catalog->Root(), *checked);
+                return "engine://" + (identity.empty() ? relative : identity);
+            }
+        }
+    }
+    return std::unexpected(Error(ErrorCategory::Resource, 130, "Drop one texture from Project Assets or Engine Content."));
+}
+
 void DrawMaterialGraph(MaterialInspectorDocument& document,
     const std::filesystem::path& project, const std::filesystem::path& engine,
     const std::filesystem::path& file, AssetCatalog& catalog, ContentBrowserServices& service, AssetPropertyWidget* assets,
@@ -271,6 +296,18 @@ void DrawMaterialGraph(MaterialInspectorDocument& document,
     }
     const auto values = asset.value("parameters", Json::object()).value("graphValues", Json::object());
     const auto snapshot = Json{{"graph", std::move(program)}, {"parameters", {{"graphValues", values}}}}.dump();
+    const auto& currentMaterial = document.previewDraft ? document.previewDraft : document.savedPreview;
+    const auto graphInputs = currentMaterial && currentMaterial->graphProgram ?
+        currentMaterial->graphProgram->inputs : document.effective.surface;
+    if (!document.inlinePreviewNodes.empty()) {
+        const auto signature = snapshot + Json::array({graphInputs.baseColor, graphInputs.roughness,
+            graphInputs.metallic, graphInputs.emissive}).dump();
+        if (signature != document.inlinePreviewSignature) {
+            document.inlinePreviewSignature = signature;
+            document.inlinePreviewCache.clear();
+        }
+    }
+    bool evaluateInlinePreview = true;
     if (document.graphCompile.valid() &&
         document.graphCompile.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         auto result = document.graphCompile.get();
@@ -330,6 +367,8 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
         }
         next = std::max(next, id + 1);
     }
+    std::erase_if(document.inlinePreviewNodes, [&](int id) { return !index.contains(id); });
+    std::erase_if(document.inlinePreviewCache, [&](const auto& entry) { return !index.contains(entry.first); });
     const bool createEditor = !document.graphEditor;
     if (createEditor) {
         document.graphEditor = std::make_unique<NodeEditor>();
@@ -546,11 +585,11 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                 auto& data = type == "MakeAttributes" && node->contains("fields") ? node->at("fields") : *node;
                 addInput(def, pin, data, key, inputType, label);
             });
-            const bool textureSample = type == "TextureSample" || type == "WorldAlignedTexture" || type == "WorldAlignedNormal";
+            const bool textureSample = MaterialGraphSampleType(type);
             if (type == "TextureObject" || type == "Sampler" || textureSample) {
                 def.body = [&] {
                     ImGui::PushID(id);
-                    if (!textureSample) {
+                    if (!textureSample && DroppedMaterialTexture(graph, *node, true).empty()) {
                         auto parameter = node->value("parameter", std::string{});
                         ImGui::SetNextItemWidth(165);
                         if (ImGui::InputText("Public Parameter ID", &parameter)) {
@@ -569,24 +608,54 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                         }
                         ImGui::EndCombo();
                     }
-                    if (assets && type != "Sampler") {
-                        const auto& preview = document.previewDraft ? document.previewDraft : document.savedPreview;
-                        std::string reference;
-                        if (preview) {
-                            if (map == "BaseColor") {
-                                reference = preview->baseColorTexture;
-                            } else {
-                                constexpr std::array maps{"MetallicRoughness", "Normal", "Emissive", "Occlusion"};
-                                const auto found = std::ranges::find(maps, map);
-                                if (found != maps.end()) {
-                                    reference = preview->textureMaps.references[static_cast<size_t>(found - maps.begin())];
+                    const bool linkedTexture = textureSample && node->contains("a");
+                    std::string localTexture = DroppedMaterialTexture(graph, *node);
+                    if (type != "Sampler") {
+                        ImGui::BeginDisabled(linkedTexture);
+                        ImGui::Button(localTexture.empty() ? "Drop Texture Here" : "Replace Texture", {165.f, 0.f});
+                        if (!linkedTexture && ImGui::BeginDragDropTarget()) {
+                            const auto assign = [&](const ImGuiPayload& payload, bool multi) {
+                                const auto paths = multi ? ContentDragPayload::Decode(payload.Data, static_cast<size_t>(payload.DataSize)) :
+                                    ContentDragPayload::Legacy(payload.Data, static_cast<size_t>(payload.DataSize));
+                                if (!paths || paths->size() != 1) {
+                                    document.graphActionMessage = "Drop exactly one texture.";
+                                    return;
                                 }
-                            }
+                                const auto ref = MaterialTextureDropReference(service, paths->front());
+                                if (!ref) {
+                                    document.graphActionMessage = ref.error().GetMessageText();
+                                    return;
+                                }
+                                if (!BindDroppedMaterialTexture(graph, *node, *ref)) {
+                                    document.graphActionMessage = "The graph cannot accept another texture binding.";
+                                    return;
+                                }
+                                localTexture = *ref;
+                                if (type == "TextureObject" || (type == "TextureSample" &&
+                                    !node->contains("b") && !node->contains("weight"))) {
+                                    if (document.inlinePreviewNodes.size() < 8) document.inlinePreviewNodes.insert(id);
+                                }
+                                document.graphActionMessage.clear();
+                            };
+                            if (const auto* payload = ImGui::AcceptDragDropPayload("NEXUS_ASSET_PATH"))
+                                assign(*payload, false);
+                            else if (const auto* files = ImGui::AcceptDragDropPayload("NEXUS_CONTENT_ITEMS"))
+                                assign(*files, true);
+                            ImGui::EndDragDropTarget();
                         }
-                        // リンク先が別TextureObjectの場合は、このノードに属さない画像を表示しない。
-                        if (!reference.empty() && !node->contains("parameter") && !node->contains("a")) {
-                            assets->DrawPreview(reference, true, -1, ImGui::GetFontSize() * 4.f);
+                        ImGui::EndDisabled();
+                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                            if (linkedTexture) ImGui::SetTooltip("Disconnect the Texture wire or drop onto its Texture Object.");
+                            else if (!localTexture.empty()) ImGui::SetTooltip("%s", localTexture.c_str());
                         }
+                        if (!linkedTexture && !DroppedMaterialTexture(graph, *node, true).empty() && ImGui::SmallButton("Clear Texture")) {
+                            ClearDroppedMaterialTexture(graph, *node);
+                            localTexture.clear();
+                        }
+                    }
+                    if (assets && (type == "WorldAlignedTexture" || type == "WorldAlignedNormal") && !localTexture.empty()) {
+                        ImGui::TextDisabled("Input texture");
+                        assets->DrawPreview(localTexture, true, -1, ImGui::GetFontSize() * 4.f);
                     }
                     ImGui::PopID();
                 };
@@ -839,6 +908,85 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                     ImGui::PopID();
                 };
             }
+            constexpr std::array swatchTypes{"Color", "Scalar", "Float", "Float2", "Float3", "Float4",
+                "Boolean", "PublicParameter", "TextureCoordinate", "SimpleNoise", "GradientNoise", "Voronoi",
+                "TilingOffset", "Multiply", "Add", "Subtract", "Lerp"};
+            const bool textureThumbnail = type == "TextureObject" ||
+                (type == "TextureSample" && !node->contains("b") && !node->contains("weight"));
+            if (textureThumbnail || std::ranges::find(swatchTypes, type) != swatchTypes.end()) {
+                def.body = [&, body = std::move(def.body), textureThumbnail] {
+                    if (body) body();
+                    ImGui::PushID(id);
+                    const bool open = document.inlinePreviewNodes.contains(id);
+                    if (ImGui::SmallButton(open ? "Hide Preview" : "Preview")) {
+                        if (open) {
+                            document.inlinePreviewNodes.erase(id);
+                            document.inlinePreviewCache.erase(id);
+                        } else if (document.inlinePreviewNodes.size() < 8) {
+                            document.inlinePreviewNodes.insert(id);
+                        } else {
+                            document.graphActionMessage = "Close an inline preview before opening another (maximum 8).";
+                        }
+                    }
+                    if (document.inlinePreviewNodes.contains(id)) {
+                        const float side = ImGui::GetFontSize() * 5.f;
+                        if (textureThumbnail) {
+                            const Json* source = node;
+                            if (const int linked = ReadMaterialLink(*node, "a")) {
+                                const auto found = index.find(linked);
+                                source = found != index.end() && found->second->at("type") == "TextureObject" ? found->second : nullptr;
+                            }
+                            std::string ref;
+                            if (source) {
+                                ref = DroppedMaterialTexture(graph, *source);
+                                if (ref.empty() && currentMaterial) {
+                                    const auto key = source->value("map", std::string("BaseColor"));
+                                    if (key == "BaseColor") ref = currentMaterial->baseColorTexture;
+                                    else {
+                                        constexpr std::array maps{"MetallicRoughness", "Normal", "Emissive", "Occlusion"};
+                                        const auto found = std::ranges::find(maps, key);
+                                        if (found != maps.end()) ref = currentMaterial->textureMaps.references[static_cast<size_t>(found - maps.begin())];
+                                    }
+                                }
+                            }
+                            if (assets && !ref.empty()) assets->DrawPreview(ref, true, -1, side);
+                            else ImGui::TextDisabled("No simple texture to preview.");
+                        } else {
+                            constexpr unsigned resolution = 16;
+                            if (!document.inlinePreviewCache.contains(id) && evaluateInlinePreview) {
+                                evaluateInlinePreview = false; // Limit CPU work when a graph edit invalidates multiple thumbnails.
+                                auto pixels = PreviewMaterialGraphNode(snapshot, id, resolution, graphInputs);
+                                auto& cache = document.inlinePreviewCache[id];
+                                if (pixels) cache.pixels = std::move(*pixels);
+                                else cache.error = pixels.error().GetMessageText();
+                            }
+                            const auto found = document.inlinePreviewCache.find(id);
+                            if (found == document.inlinePreviewCache.end()) ImGui::TextDisabled("Preview pending");
+                            else if (!found->second.error.empty()) {
+                                ImGui::TextDisabled("No inline preview");
+                                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", found->second.error.c_str());
+                            } else {
+                                const auto at = ImGui::GetCursorScreenPos();
+                                ImGui::Dummy({side, side});
+                                const float pixel = side / static_cast<float>(resolution);
+                                auto* draw = ImGui::GetWindowDrawList();
+                                for (unsigned y = 0; y < resolution; ++y) {
+                                    for (unsigned x = 0; x < resolution; ++x) {
+                                        const auto& rgb = found->second.pixels[y * resolution + x];
+                                        const auto ldr = [](float linear) { return linear <= .0031308f ?
+                                            12.92f * linear : 1.055f * std::pow(linear, 1.f / 2.4f) - .055f; };
+                                        const auto color = ImGui::ColorConvertFloat4ToU32({ldr(rgb[0]), ldr(rgb[1]), ldr(rgb[2]), 1.f});
+                                        const float dx = static_cast<float>(x) * pixel, dy = static_cast<float>(y) * pixel;
+                                        draw->AddRectFilled({at.x + dx, at.y + dy},
+                                            {at.x + dx + pixel, at.y + dy + pixel}, color);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ImGui::PopID();
+                };
+            }
             const auto label = type == "MakeAttributes" || type == "BlendAttributes" ? "Attributes" :
                 type == "TextureObject" ? "Texture2D" : type == "Sampler" ? "Sampler" : "Value";
             def.pins.push_back({id * 16, label, outputTypesById.at(id), PinDirection::Output, connectedOutputs.contains(id)});
@@ -1039,6 +1187,8 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                     auto copy = *entry->second;
                     const auto position = editor.NodePosition(id);
                     copy["position"] = std::array{position[0] / zoom, position[1] / zoom};
+                    if (const auto texture = DroppedMaterialTexture(graph, copy, true); !texture.empty())
+                        copy["_clipboardTexture"] = texture;
                     clip.push_back(std::move(copy));
                 }
             }
@@ -1068,6 +1218,13 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                     const auto resolved = remap.find(source);
                     return resolved != remap.end() ? resolved->second : keepInputs ? source : 0;
                 });
+                const auto texture = node.value("_clipboardTexture", std::string{});
+                node.erase("_clipboardTexture");
+                if (!texture.empty()) {
+                    node.erase("parameter");
+                    if (!BindDroppedMaterialTexture(graph, node, texture))
+                        document.graphActionMessage = "A copied texture could not be bound in this graph.";
+                }
                 nodes.push_back(std::move(node));
                 document.pendingSelection.push_back(id);
             }
@@ -1239,6 +1396,13 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                     }
                     if (deletable(document.previewNode)) {
                         document.previewNode = 0;
+                    }
+                    for (auto& node : nodes) {
+                        const int id = node.value("id", 0);
+                        if (!deletable(id)) continue;
+                        ClearDroppedMaterialTexture(graph, node);
+                        document.inlinePreviewNodes.erase(id);
+                        document.inlinePreviewCache.erase(id);
                     }
                     std::erase_if(nodes.get_ref<Json::array_t&>(), [&](const auto& node) {
                         return deletable(node.value("id", 0));

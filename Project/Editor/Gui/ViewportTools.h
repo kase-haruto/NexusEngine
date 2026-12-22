@@ -42,8 +42,10 @@ namespace NexusEngine {
         std::optional<SurfaceHit> QuerySurface(float x, float y) const;
         void SetSubmeshMode(bool enabled);
         bool SubmeshMode() const;
+        void DrawDebugText(float x, float y, float width, float height, const LocalizationService& text) const;
+        void RecordFrameTiming(float frame, float update, float render) noexcept;
         /** ドロップ位置で対象を再確認し、選択と履歴を同じ範囲へ適用する。 */
-        bool AssignSubmeshMaterial(float x, float y, const std::string& reference);
+        bool AssignDroppedMaterial(float x, float y, const std::string& reference);
         bool EditSelectedSubmesh(const std::string& reference);
         struct PlacementPose {
             Vector3 contact, position, normal;
@@ -125,6 +127,10 @@ namespace NexusEngine {
 		size_t					  generation_ = static_cast<size_t>(-1); //< Document変更時にCameraを初期化する
 		int						  mode_		  = 0;						 //< 0:移動、1:回転、2:拡縮
 		bool					  localSpace_ = true, snapping_ = false, guidesVisible_ = true, showDiagnostics_ = true;
+        bool showPerformanceStats_ = false, showDebugMessages_ = true;
+        float timingWindow_ = 0.f, updateWindow_ = 0.f, renderWindow_ = 0.f;
+        unsigned timingFrames_ = 0;
+        std::array<float, 3> frameStats_{}; // FPS, Update CPU ms, Render CPU ms
 		std::array<float, 3>	  snapSteps_{.5f, 15.0f, .1f};
         std::optional<uint64_t> observerPlayEpoch_; //< 視点切り替えは現在のPlayセッションだけに適用する。
 		float					  cameraSpeed_ = 10, fieldOfView_ = 60;

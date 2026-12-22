@@ -11,6 +11,7 @@
 #include "Graphics/Renderer/GraphicsSystem.h"
 #include "Runtime/Application/ProjectSettings.h"
 #include "Runtime/Animation/RetargetProfile.h"
+#include "Runtime/Animation/AnimationRuntime.h"
 #include "Foundation/Logging/Logger.h"
 #include "Runtime/Scene/Components/CameraComponent.h"
 #include "Foundation/Utility/String/ConvertString.h"
@@ -21,18 +22,73 @@
 #include <chrono>
 #include <tuple>
 #include <cctype>
+#include <unordered_map>
 
 #include "Runtime/Scene/Components/DirectionalLightComponent.h"
 #include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
+#include "Runtime/Scene/Components/SkeletalAnimationComponent.h"
 #include "ThirdParty/imgui/imgui.h"
 #include "Editor/ImGui/ImGuiStyle.h"
 #include "Foundation/Reflection/ReinstancingService.h"
 
 
 namespace NexusEngine {
+    namespace {
+        // Controllerの遷移先も、現在の描画項目と同じモデル・材質範囲に割り当てる。
+        std::vector<ModelAssetLibrary::Request> CollectControllerPreloads(Level& level, const RenderScene& renderScene) {
+            std::unordered_multimap<uint64_t, const PrimitiveRenderItem*> models;
+            for (const auto& item : renderScene.primitives) {
+                if (item.shape == PrimitiveShape::Asset && !item.meshAsset.empty() && item.sourceObject.IsValid()) {
+                    models.emplace(item.sourceObject.value, &item);
+                }
+            }
+            std::vector<ModelAssetLibrary::Request> preloads;
+            if (models.empty()) {
+                return preloads;
+            }
+            level.GetScene()->ForEach<SkeletalAnimationComponent>(
+                [&](Entity entity, const SkeletalAnimationComponent& skeletal) {
+                    if (skeletal.controllerAsset.empty()) {
+                        return;
+                    }
+                    const auto id = entity.GetId();
+                    const auto [begin, end] = models.equal_range(
+                        (static_cast<uint64_t>(id.generation) << 32) | id.index);
+                    if (begin == end) {
+                        return;
+                    }
+                    auto controller = level.Animations().Controller(skeletal.controllerAsset);
+                    if (!controller) {
+                        return;
+                    }
+                    for (auto model = begin; model != end; ++model) {
+                        auto request = ModelAssetLibrary::Request::FromItem(*model->second);
+                        request.blendAnimationAsset.clear();
+                        request.layers.clear();
+                        // クリップごとに解決し、壊れた遷移先が他の先読みにも影響しないようにする。
+                        const auto append = [&](const std::string& asset) {
+                            if (!asset.empty()) {
+                                request.animationAsset = asset;
+                                preloads.push_back(request);
+                            }
+                        };
+                        for (const auto& state : (*controller)->states) {
+                            append(state.asset);
+                            for (const auto& motion : state.motions) {
+                                append(motion.asset);
+                            }
+                        }
+                    }
+                });
+            CanonicalizeEditorAssetRequests(preloads);
+            return preloads;
+        }
+    }
+
     ////////////////////////////////////////////////////////////////////////////////////////////
 	Result<void> EditorApplication::PrepareAssets(std::vector<ModelAssetLibrary::Request> required,
-        std::vector<ModelAssetLibrary::Request> previewRequests) {
+        std::vector<ModelAssetLibrary::Request> previewRequests,
+        EditorRetainedAssetRequests::Snapshot canonicalRequired) {
         const auto content = workspace_ ? workspace_->ContentServices() : nullptr;
         // 同じファイルを修復後に再選択しても要求集合は変わらない。失敗世代だけを明示的に更新する。
         if (content && content->retryPreview) {
@@ -44,17 +100,15 @@ namespace NexusEngine {
             ++assetRequestRevision_;
         }
         const auto drafts = content && !session_.IsPlaying() ? content->appliedMaterialDrafts : nullptr;
-        auto requests = required;
-        requests.insert(requests.end(), previewRequests.begin(), previewRequests.end());
-		// 空のEntityや組み込み形状の未使用ファイル名は、GPUアセット集合を変えない。
-		std::erase_if(requests, [](const auto& request) { return request.shape == PrimitiveShape::Asset && request.mesh.empty(); });
-		for(auto& request : requests) if(request.shape != PrimitiveShape::Asset) request.mesh.clear();
-		for(auto& request : required) if(request.shape != PrimitiveShape::Asset) request.mesh.clear();
-		std::ranges::sort(requests, [](const auto& a, const auto& b) {
-			return std::tie(a.shape, a.mesh, a.texture, a.materialAsset, a.materialSlotName, a.animationAsset, a.blendAnimationAsset, a.layers, a.textureMaps, a.textureMapsSlot, a.baseTextureSlot, a.submeshMaterials) <
-                std::tie(b.shape, b.mesh, b.texture, b.materialAsset, b.materialSlotName, b.animationAsset, b.blendAnimationAsset, b.layers, b.textureMaps, b.textureMapsSlot, b.baseTextureSlot, b.submeshMaterials);
-		});
-		requests.erase(std::unique(requests.begin(), requests.end()), requests.end());
+        std::vector<ModelAssetLibrary::Request> legacyRequests;
+        if (!canonicalRequired) {
+            legacyRequests = required;
+            legacyRequests.insert(legacyRequests.end(), previewRequests.begin(), previewRequests.end());
+            CanonicalizeEditorAssetRequests(legacyRequests);
+            for (auto& request : required) NormalizeEditorAssetRequest(request);
+        }
+        const auto& requests = canonicalRequired
+            ? retainedAssetUnion_.Observe(canonicalRequired, std::move(previewRequests)) : legacyRequests;
         const auto now = std::chrono::steady_clock::now();
         if (now >= nextMaterialSourcePoll_) {
             nextMaterialSourcePoll_ = now + std::chrono::seconds(1);
@@ -135,6 +189,7 @@ namespace NexusEngine {
 					modelLibrary_ = std::move(prepared.library);
                     reloadMaterialSources_ = false;
 					uploadedAssetRevision_ = modelLibrary_->Revision();
+                    ++renderAssetPublication_;
 					if(cameraPreviewRenderer_) previewState_.previewAssetRevision_ = uploadedAssetRevision_;
 					resolvedAssetRequestRevision_ = assetRequestRevision_;
 					session_.Diagnostics().Resolve("assets");
@@ -153,15 +208,22 @@ namespace NexusEngine {
             if (reloadMaterialSources_) {
                 library->ReloadMaterialSources();
             }
-			const bool withPreview = workspace_ && (workspace_->AnimationStudio().previewImageVisible ||
+			const bool withPreview = workspace_ && (materialThumbnailJob_ || workspace_->AnimationStudio().previewImageVisible ||
                 (content && !content->materialPreviewRequest.empty()) ||
                 (session_.GetCameraPreview().IsValid() && workspace_->Viewport().IsCameraPreviewVisible()));
 			const bool reusePreview = cameraPreviewRenderer_ != nullptr;
 			auto reuse = materialRenderer_->CaptureModelResources();
+            // Sceneの参照はスレッドをまたいで保持せず、要求はジョブ起動時にだけ収集する。
+            std::vector<ModelAssetLibrary::Request> controllerPreloads;
+            if (auto* level = session_.GetPreviewLevel()) {
+                controllerPreloads = CollectControllerPreloads(*level, renderScene_);
+            }
 			assetBuildCancellation_ = std::stop_source{};
 			buildingAssetRevision_ = assetRequestRevision_;
 			assetBuild_ = std::async(std::launch::async,
-				[library = std::move(library), requests = std::move(requests), required = std::move(required),
+				[library = std::move(library), requests = canonicalRequired ? requests : std::move(legacyRequests),
+                 required = canonicalRequired ? *canonicalRequired : std::move(required),
+                 controllerPreloads = std::move(controllerPreloads),
                  reuse = std::move(reuse), current = modelAsset_,
 				 graphics = graphicsSystem_, withPreview, reusePreview, cancellation = assetBuildCancellation_.get_token()]() mutable -> Result<std::unique_ptr<PreparedAssets>> {
 					auto prepared = std::make_unique<PreparedAssets>();
@@ -184,6 +246,13 @@ namespace NexusEngine {
                             }
                             prepared->previewError = range.error().GetMessageText();
                         }
+                    }
+                    // 未使用のクリップの失敗で現在の要求の公開を妨げない。
+                    for (const auto& preload : controllerPreloads) {
+                        if (cancellation.stop_requested()) {
+                            return std::unexpected(Error(ErrorCategory::Resource, 132, "Asset preparation cancelled."));
+                        }
+                        (void)library->Resolve(preload);
                     }
 					prepared->asset = library->SharedSnapshot(); prepared->library = std::move(library);
 					if(prepared->asset == current) return prepared;
@@ -317,6 +386,33 @@ namespace NexusEngine {
             }
             return CreateModelThumbnail(parts);
         }
+    }
+
+    ImTextureRef EditorApplication::RequestMaterialThumbnail(const std::string& key, const std::string& reference) {
+        const auto now = std::chrono::steady_clock::now();
+        for (size_t i = 0; i < materialThumbnailSlots_.size(); ++i) {
+            auto& slot = materialThumbnailSlots_[i];
+            if (slot.key == key) {
+                slot.lastUse = now;
+                return imguiRenderer_.FindMaterialPreview(i);
+            }
+        }
+        if (reference.empty() || materialThumbnailJob_ || assetBuild_.valid() || failedThumbnails_.contains(key) ||
+            now < nextMaterialThumbnail_ || session_.IsPlaying()) return {};
+        if (workspace_) {
+            const auto content = workspace_->ContentServices();
+            if ((content && !content->materialPreviewRequest.empty()) ||
+                workspace_->AnimationStudio().previewImageVisible ||
+                (session_.GetCameraPreview().IsValid() && workspace_->Viewport().IsCameraPreviewVisible())) return {};
+        }
+        const auto oldest = std::ranges::min_element(materialThumbnailSlots_, {}, &MaterialThumbnailSlot::lastUse);
+        // Protect cards still on screen and do not generate an image we have nowhere to store.
+        if (oldest->key.empty() || now - oldest->lastUse > std::chrono::seconds(2)) {
+            if (failedThumbnails_.size() >= 128) failedThumbnails_.clear();
+            materialThumbnailJob_.emplace(MaterialThumbnailJob{key, reference, now,
+                static_cast<size_t>(oldest - materialThumbnailSlots_.begin()), materialThumbnailGeneration_});
+        }
+        return {};
     }
 
     ////////////////////////////////////////////////////////////////////////////////////////////

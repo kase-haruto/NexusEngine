@@ -1,6 +1,7 @@
 #include "GraphicsSystem.h"
 
 // c++
+#include <string>
 #include <utility>
 
 // directx
@@ -61,6 +62,9 @@ namespace NexusEngine {
         bool skyInitialized = false, cameraPreviewSkyInitialized = false;
 		ViewportTarget viewportTarget; //< GPU idle後にdescriptor allocatorより先に破棄する
         RenderCaptureService capture; //< Queue idle後までReadbackを所有する
+        RenderCaptureService cameraPreviewCapture;
+        bool cameraPreviewCaptureRequested = false;
+        bool cameraPreviewCaptureFailed = false;
         bool captureRequested = false; //< 次のViewport resolveで消費する
         bool captureFailed = false; //< Editorへの完了通知を保持する
 		ViewportTarget cameraPreviewTarget;
@@ -73,7 +77,7 @@ namespace NexusEngine {
 		uint32_t viewportWidth = 0, viewportHeight = 0; //< 次frameへ集約するResize要求
 		PostProcessSettings postProcessSettings;
         std::vector<ScreenEffect> engineEffects, activeEffects;
-		std::array<FrameContext, SwapChain::kBufferCount> frames;
+		std::vector<FrameContext> frames;
 		std::array<float, 4> clearColor = {};
 		std::filesystem::path shaderDirectory;
 		std::filesystem::path assetDirectory;
@@ -86,7 +90,15 @@ namespace NexusEngine {
 	GraphicsSystem::GraphicsSystem() noexcept = default;
 	GraphicsSystem::~GraphicsSystem() noexcept { Shutdown(); }
 
-	Result<void> GraphicsSystem::WaitForIdle() {
+	void GraphicsSystem::SetVSyncEnabled(const bool enabled) noexcept {
+        if (impl_) impl_->enableVSync = enabled;
+    }
+
+    bool GraphicsSystem::IsVSyncEnabled() const noexcept {
+        return !impl_ || impl_->enableVSync;
+    }
+
+    Result<void> GraphicsSystem::WaitForIdle() {
 		if(!impl_) return std::unexpected(Error(ErrorCategory::Graphics, kNotInitialized, "GraphicsSystem is not initialized."));
 		return impl_->commandQueue.WaitForIdle();
 	}
@@ -135,7 +147,7 @@ namespace NexusEngine {
 		result = implementation->swapChain.Initialize(
 			implementation->device.GetFactory(), implementation->device.GetDevice(),
 			implementation->commandQueue.GetNativeQueue(), surface.nativeHandle, surface.width, surface.height,
-			&implementation->descriptors.RenderTargets());
+			&implementation->descriptors.RenderTargets(), desc.backBufferCount);
 		if(!result) {
 			return std::unexpected(std::move(result.error()));
 		}
@@ -152,6 +164,8 @@ namespace NexusEngine {
 			return std::unexpected(std::move(result.error()));
 		}
 
+        const uint32_t backBufferCount = implementation->swapChain.GetBufferCount();
+        implementation->frames.resize(backBufferCount);
 		for(auto& frame : implementation->frames) {
 			HRESULT nativeResult = implementation->device.GetDevice()->CreateCommandAllocator(
 				D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&frame.allocator));
@@ -180,7 +194,7 @@ namespace NexusEngine {
 		// 容量不足を起動時に検出することで、描画途中の部分的な初期化を避ける。
 		result = implementation->transientDescriptors.Initialize(
 			implementation->device.GetDevice(), &implementation->descriptors.Resources(),
-			SwapChain::kBufferCount, desc.transientResourceDescriptorsPerFrame);
+			backBufferCount, desc.transientResourceDescriptorsPerFrame);
 		implementation->transientDescriptorsPerFrame = desc.transientResourceDescriptorsPerFrame;
 		if(!result) return std::unexpected(std::move(result.error()));
 
@@ -188,7 +202,7 @@ namespace NexusEngine {
 		// Factory自体はResourceを所有せず、生成物は接続されたRendererが明示的に破棄する。
 		implementation->resourceFactory.ConnectBackend(
 			implementation->device.GetDevice(), &implementation->commandQueue,
-			&implementation->bindlessDescriptors, SwapChain::kBufferCount,
+			&implementation->bindlessDescriptors, backBufferCount,
 			&implementation->descriptors, implementation->device.GetCapabilities());
 
 		result = implementation->postProcess.Initialize(implementation->device.GetDevice(), desc.shaderDirectory, surface.width, surface.height);
@@ -205,7 +219,7 @@ namespace NexusEngine {
 		implementation->enableVSync = desc.enableVSync;
 		implementation->nativeWindow = surface.nativeHandle;
 		impl_ = std::move(implementation);
-		NEXUS_LOG_SUCCESS("Graphics", "GraphicsSystem initialized with double-buffered frame contexts.");
+		NEXUS_LOG_SUCCESS("Graphics", "GraphicsSystem initialized with " + std::to_string(backBufferCount) + " back buffers.");
 		return {};
 	}
 
@@ -250,6 +264,7 @@ namespace NexusEngine {
 		impl_->cameraPreviewDescriptors.Shutdown();
 		impl_->postProcess.Shutdown();
         impl_->capture.ReleaseAfterIdle();
+        impl_->cameraPreviewCapture.ReleaseAfterIdle();
 		impl_->viewportTarget.Shutdown();
 		impl_->bindlessDescriptors.Shutdown();
 		// 表示資源からDeviceへ向かって初期化と逆順に破棄する。
@@ -289,7 +304,34 @@ namespace NexusEngine {
         return impl_->capture.Collect(impl_->commandQueue.GetCompletedFenceValue());
     }
 
-	Result<void> GraphicsSystem::RenderFrame() {
+	bool GraphicsSystem::RequestCameraPreviewCapture() noexcept {
+        if (!impl_ || !impl_->cameraPreviewActive || impl_->cameraPreviewCaptureRequested ||
+            impl_->cameraPreviewCapture.Busy()) return false;
+        impl_->cameraPreviewCaptureRequested = true;
+        return true;
+    }
+
+    std::optional<DecodedImage> GraphicsSystem::CollectCameraPreviewCapture() {
+        if (!impl_) return {};
+        if (std::exchange(impl_->cameraPreviewCaptureFailed, false)) return DecodedImage{};
+        return impl_->cameraPreviewCapture.Collect(impl_->commandQueue.GetCompletedFenceValue());
+    }
+
+    Result<void> GraphicsSystem::WaitForFrameStart() {
+        if (!impl_) {
+            return std::unexpected(Error(ErrorCategory::Graphics, kNotInitialized, "GraphicsSystem is not initialized."));
+        }
+        if (impl_->swapChain.GetBufferCount() != SwapChain::kDefaultBufferCount ||
+            IsIconic(static_cast<HWND>(impl_->nativeWindow))) {
+            return {};
+        }
+
+        // 最新の Present が選んだ次の描画スロットだけを待つ。RenderFrame でも現在のスロットを再確認する。
+        const auto frameIndex = impl_->swapChain.GetCurrentFrameIndex();
+        return impl_->commandQueue.Wait(impl_->frames[frameIndex].fenceValue);
+    }
+
+    Result<void> GraphicsSystem::RenderFrame() {
         if(impl_) {
             auto effects = SynchronizeScreenEffects(impl_->engineEffects);
             if(!effects) return effects;
@@ -399,6 +441,7 @@ namespace NexusEngine {
 		if(impl_->viewportEnabled) impl_->viewportTarget.BeginWrite(frame.commandList.Get());
 		impl_->postProcess.Resolve(frame.commandList.Get(), impl_->viewportEnabled ? impl_->viewportTarget.Rtv() : rtv, impl_->postProcessSettings);
         bool captureRecorded = false;
+        bool cameraCaptureRecorded = false;
         if(impl_->viewportEnabled) {
             // Resolve後のUNORM出力はtone mappingとsRGB変換済み。ImGuiはこの後に別RTへ描く。
             if(std::exchange(impl_->captureRequested, false)) {
@@ -436,7 +479,12 @@ namespace NexusEngine {
             auto previewSettings = impl_->postProcessSettings;
             if (impl_->cameraPreviewExposure) previewSettings.exposureEV = *impl_->cameraPreviewExposure;
 			impl_->cameraPreviewPost.Resolve(frame.commandList.Get(), impl_->cameraPreviewTarget.Rtv(), previewSettings);
-			impl_->cameraPreviewTarget.EndWrite(frame.commandList.Get());
+			if (std::exchange(impl_->cameraPreviewCaptureRequested, false)) {
+                cameraCaptureRecorded = impl_->cameraPreviewCapture.Record(*impl_->device.GetDevice(),
+                    *frame.commandList.Get(), *impl_->cameraPreviewTarget.Resource(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+                impl_->cameraPreviewCaptureFailed = !cameraCaptureRecorded;
+            }
+            impl_->cameraPreviewTarget.EndWrite(frame.commandList.Get());
 		}
 		// UI/extensions draw in display space after scene post processing.
 		impl_->bindlessDescriptors.Bind(frame.commandList.Get());
@@ -475,6 +523,7 @@ namespace NexusEngine {
         if(captureRecorded) {
             impl_->capture.Submitted(*signalResult);
         }
+        if (cameraCaptureRecorded) impl_->cameraPreviewCapture.Submitted(*signalResult);
 
 		// 描画CommandのFence値を確定した後に、DXGIへ表示を要求する。
 		auto presentResult = impl_->swapChain.Present(impl_->enableVSync);
@@ -560,7 +609,7 @@ namespace NexusEngine {
 		if(!impl_->cameraPreviewDescriptorsInitialized) {
 			// 主ビューの一時領域を消費せず、両方のビューに同じ描画上限を確保する。
 			result = impl_->cameraPreviewDescriptors.Initialize(impl_->device.GetDevice(), &impl_->descriptors.Resources(),
-				SwapChain::kBufferCount, impl_->transientDescriptorsPerFrame);
+				impl_->swapChain.GetBufferCount(), impl_->transientDescriptorsPerFrame);
 			if(!result) return result;
 			impl_->cameraPreviewDescriptorsInitialized = true;
 		}
@@ -783,7 +832,7 @@ namespace NexusEngine {
 		context.nativeCommandQueue = impl_->commandQueue.GetNativeQueue();
 		context.resourceDescriptors = &impl_->descriptors.Resources();
 		context.nativeWindow = impl_->nativeWindow;
-		context.framesInFlight = SwapChain::kBufferCount;
+		context.framesInFlight = impl_->swapChain.GetBufferCount();
 		context.renderTargetFormat = TextureFormat::Rgba8Unorm;
 		context.depthStencilFormat = impl_->depthStencilBuffer.GetFormat();
 		auto result = extension->Initialize(context);

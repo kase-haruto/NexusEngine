@@ -1,5 +1,7 @@
 #include "Editor/Gui/ContentBrowser/ContentAssetInspector.h"
 #include "Editor/Services/ContentBrowserServices.h"
+#include "Editor/Services/ContentDragPayload.h"
+#include "Foundation/Logging/Logger.h"
 #include "Editor/Services/EditorDocumentService.h"
 #include "Editor/Services/SceneEditService.h"
 #include "Editor/Services/SourceFileActions.h"
@@ -16,6 +18,7 @@
 #include "ThirdParty/imgui/imgui.h"
 #include "ThirdParty/ImGuizmo/ImGuizmo.h"
 #include "Runtime/Rendering/RenderSceneExtractor.h"
+#include "Runtime/Application/DisplaySettings.h"
 #include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
 #include "Runtime/Scene/Components/AnimationPlayerComponent.h"
 #include "Graphics/Model/ModelAssetLibrary.h"
@@ -71,6 +74,185 @@ struct Fixture {
         properties.Reset(session.GetLevel());
     }
 };
+void EditableModelNodes() {
+    Fixture f;
+    auto* level = f.session.GetLevel();
+    const auto originalCount = level->GetScene()->GetEntityCount();
+    const auto uuid = CreateUuid();
+    assert(uuid);
+    const auto assets = std::filesystem::temp_directory_path() / ("NexusEditableNodes-" + *uuid);
+    std::filesystem::create_directories(assets);
+    const auto file = assets / "Room.glb";
+    const std::array<float, 9> vertices{-.5f, -.5f, 0, .5f, -.5f, 0, 0, .5f, 0};
+    const std::array<uint16_t, 4> indices{0, 1, 2, 0};
+    const auto binarySize = static_cast<uint32_t>(sizeof(vertices) + sizeof(indices));
+    std::string json = R"({
+        "asset":{"version":"2.0"}, "scene":0, "scenes":[{"nodes":[0]}],
+        "nodes":[{"name":"Room","children":[1,2],"translation":[1,0,0],"rotation":[0,0.247404,0,0.968912],"scale":[2,1,3]},
+                 {"name":"Door","mesh":0,"translation":[1,0,2],"rotation":[0,0.124675,0,0.992198]},
+                 {"name":"Wall","mesh":1,"translation":[2,0,2],"rotation":[0,0.124675,0,0.992198]}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0},{"attributes":{"POSITION":0},"indices":1,"material":1}]},{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":1}]}],
+        "materials":[{"name":"BlockoutRed","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},{"name":"Trim"}],
+        "buffers":[{"byteLength":42}], "bufferViews":[{"buffer":0,"byteLength":36,"target":34962},
+          {"buffer":0,"byteOffset":36,"byteLength":6,"target":34963}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-0.5,-0.5,0],"max":[0.5,0.5,0]},
+          {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]
+    })";
+    while (json.size() % 4 != 0) {
+        json.push_back(' ');
+    }
+    {
+        std::ofstream glb(file, std::ios::binary);
+        const auto appendWord = [&](uint32_t value) {
+            glb.write(reinterpret_cast<const char*>(&value), sizeof(value));
+        };
+        const auto jsonSize = static_cast<uint32_t>(json.size());
+        appendWord(0x46546c67); // glTF header
+        appendWord(2);
+        appendWord(28 + jsonSize + binarySize);
+        appendWord(jsonSize);
+        appendWord(0x4e4f534a); // JSON chunk
+        glb.write(json.data(), jsonSize);
+        appendWord(binarySize);
+        appendWord(0x004e4942); // BIN chunk
+        glb.write(reinterpret_cast<const char*>(vertices.data()), sizeof(vertices));
+        glb.write(reinterpret_cast<const char*>(indices.data()), sizeof(indices));
+        assert(glb.good());
+    }
+    AssetCatalog catalog(assets);
+    const auto reference = catalog.StableReference(file);
+    assert(reference);
+    ModelAssetLibrary library(assets, ModelAssetData{});
+    const auto modelAsset = library.Model(*reference);
+    assert(modelAsset && (*modelAsset)->nodes.size() == 3);
+    ModelAssetData source = **modelAsset;
+    auto* model = &source;
+    assert(!model->materials.empty() && model->materials.front().name == "BlockoutRed");
+    model->animations.emplace_back();
+    assert(!f.edits.PlaceModelNodes("Animated", *reference, *model));
+    assert(level->GetScene()->GetEntityCount() == originalCount);
+    model->animations.clear();
+    assert(f.edits.PlaceModelNodes("GLB Room", *reference, *model, {10, 0, 0}));
+    const auto group = f.session.GetSelection();
+    assert(level->GetScene()->GetEntityCount() == originalCount + 4);
+    const auto findNode = [&](uint32_t index) {
+        PersistentId found{};
+        level->GetScene()->ForEach<PrimitiveRenderComponent>([&](Entity entity, const auto& render) {
+            if (render.meshAsset == *reference && render.nodeIndex == index) {
+                found = Id(entity);
+            }
+        });
+        return found;
+    };
+    const auto door = findNode(1), wall = findNode(2);
+    assert(door.IsValid() && wall.IsValid() && door != wall);
+    assert(f.properties.Undo());
+    assert(!level->FindEntity(group).IsAlive() && !level->FindEntity(door).IsAlive());
+    assert(f.properties.Redo());
+    assert(level->FindEntity(group).IsAlive() && level->FindEntity(door).IsAlive());
+    ModelInstance bind;
+    assert(bind.Initialize(*model));
+    RenderScene frame;
+    const auto world = [&](uint32_t index) {
+        assert(level->Update(0));
+        assert(RenderSceneExtractor{}.ExtractInto(*level->GetScene(), 1, frame, false));
+        for (const auto& item : frame.primitives) {
+            if (item.meshAsset == *reference && item.nodeIndex == index) {
+                return Multiply(bind.GetNodeWorldTransforms()[index], item.worldMatrix);
+            }
+        }
+        assert(false);
+        return Matrix4x4{};
+    };
+    const auto equal = [](const Matrix4x4& left, const Matrix4x4& right) {
+        for (size_t row = 0; row < 4; ++row) {
+            for (size_t column = 0; column < 4; ++column) {
+                assert(std::abs(left.At(row, column) - right.At(row, column)) < .0001f);
+            }
+        }
+    };
+    const auto doorBefore = world(1), wallBefore = world(2);
+    equal(doorBefore, Multiply(bind.GetNodeWorldTransforms()[1], MakeTranslationMatrix({10, 0, 0})));
+    equal(wallBefore, Multiply(bind.GetNodeWorldTransforms()[2], MakeTranslationMatrix({10, 0, 0})));
+    f.session.Select(door);
+    ViewportTools tools(f.session, f.properties);
+    assert(tools.GetSelectionPivot());
+    equal(*tools.GetSelectionPivot(), level->FindEntity(door).GetComponent<TransformComponent>()->worldMatrix);
+    tools.SetModel(*model, bind);
+    const auto pickMeshCenter = [&](const Matrix4x4& matrix) {
+        // Point the orthographic ray at the triangle centroid in world space.
+        const Vector3 center{matrix.At(3, 0) - matrix.At(1, 0) / 6,
+            matrix.At(3, 1) - matrix.At(1, 1) / 6, matrix.At(3, 2) - matrix.At(1, 2) / 6};
+        tools.Prepare(frame, 1);
+        frame.camera = RenderCamera{};
+        frame.camera->viewProjectionMatrix = MakeTranslationMatrix({-center.x, -center.y, .5f - center.z});
+        return tools.HitTest(.5f, .5f);
+    };
+    assert(pickMeshCenter(doorBefore) == door);
+    assert(pickMeshCenter(wallBefore) == wall);
+    level->FindEntity(door).GetComponent<TransformComponent>()->translation.x += 3;
+    const auto doorAfter = world(1);
+    equal(doorAfter, Multiply(doorBefore, MakeTranslationMatrix({3, 0, 0})));
+    equal(world(2), wallBefore);
+    assert(pickMeshCenter(doorAfter) == door);
+    assert(pickMeshCenter(wallBefore) == wall);
+    std::stringstream archive;
+    assert(LevelSerializer::Save(archive, *level));
+    assert(archive.str().starts_with("NEXUS_LEVEL 20\n"));
+    Level reloaded;
+    assert(LevelSerializer::Load(archive, reloaded));
+    const auto* persisted = reloaded.FindEntity(door).GetComponent<PrimitiveRenderComponent>();
+    const auto* original = level->FindEntity(door).GetComponent<PrimitiveRenderComponent>();
+    assert(persisted && persisted->useModelNodePivot && persisted->nodeIndex == 1);
+    assert(original && persisted->nodePivotOffset == original->nodePivotOffset);
+    auto rootRender = level->FindEntity(group).AddComponent<PrimitiveRenderComponent>();
+    rootRender->shape = PrimitiveShape::Cube;
+    auto outside = level->CreateEntity("Outside");
+    outside.AddComponent<PrimitiveRenderComponent>()->shape = PrimitiveShape::Sphere;
+    auto collision = level->CreateEntity("Collider only");
+    collision.AddComponent<HierarchyComponent>()->parent = level->FindEntity(group).GetId();
+    collision.AddComponent<ColliderComponent>()->halfExtent = {4, 2, 3};
+    ContentBrowserServices browser;
+    browser.AddRoot("Content", "Project Content", "content", catalog);
+    const auto material = browser.CreateMaterial(assets, "Bulk", "Blockout");
+    assert(material);
+    const auto base = browser.Reference(*material);
+    assert(base);
+    const auto instance = browser.CreateMaterial(assets, "BulkInstance", {}, base->reference);
+    assert(instance);
+    const auto variant = browser.Reference(*instance);
+    assert(variant);
+    const std::array roots{group, door}; // Overlapping roots still edit each mesh once.
+    assert(!f.edits.AssignHierarchyMaterial(roots, assets, {}, "Missing.nxmat"));
+    const auto changed = f.edits.AssignHierarchyMaterial(roots, assets, {}, variant->reference);
+    assert(changed && *changed == 3);
+    const auto render = [&](PersistentId id) {
+        return level->FindEntity(id).GetComponent<PrimitiveRenderComponent>();
+    };
+    assert(render(group)->materialAsset == variant->reference && render(group)->submeshMaterials.empty());
+    assert(render(door)->materialAsset == variant->reference && !render(door)->submeshMaterials.empty());
+    for (const auto& binding : render(door)->submeshMaterials) assert(binding.second == variant->reference);
+    assert(render(wall)->materialAsset == variant->reference && render(wall)->submeshMaterials.empty());
+    assert(render(wall)->materialSlotName == "Trim");
+    assert(outside.GetComponent<PrimitiveRenderComponent>()->materialAsset.empty());
+    assert(!collision.HasComponent<PrimitiveRenderComponent>());
+    assert(collision.GetComponent<ColliderComponent>()->halfExtent[0] == 4);
+    const auto unchanged = f.edits.AssignHierarchyMaterial(roots, assets, {}, variant->reference);
+    assert(unchanged && *unchanged == 0);
+    assert(f.properties.Undo());
+    for (auto id : {group, door, wall}) {
+        assert(render(id)->materialAsset.empty() && render(id)->submeshMaterials.empty() && render(id)->materialSlotName.empty());
+    }
+    assert(f.properties.Redo());
+    assert(render(wall)->materialAsset == variant->reference && render(wall)->materialSlotName == "Trim");
+    auto* wallRenderer = render(wall);
+    wallRenderer->meshAsset = "Missing.glb";
+    assert(!f.edits.AssignHierarchyMaterial(roots, assets, {}, base->reference));
+    assert(render(group)->materialAsset == variant->reference && render(door)->materialAsset == variant->reference);
+    std::cout << "PASS: batch material/instance assignment, non-render isolation, imported slots, one Undo and atomic rejection.\n";
+    std::filesystem::remove_all(assets);
+    std::cout << "PASS: GLB import, editable node placement and picking, pivot, sibling isolation, Undo/Redo and level round trip.\n";
+}
 void PrefabEditorTransactions() {
     static int registrationsBeforeReloadFailure = -1;
     ReflectionRegistration reflection;
@@ -684,7 +866,7 @@ void StructuralHistory() {
     f.properties.MarkSaved();
     f.session.Select(parent); assert(f.edits.DeleteSelection());
     assert(!f.session.GetLevel()->FindEntity(parent).IsAlive());
-    assert(!f.session.GetLevel()->FindEntity(child).GetComponent<HierarchyComponent>()->parent.IsValid());
+    assert(!f.session.GetLevel()->FindEntity(child).IsAlive());
     assert(f.properties.Undo()); assert(!f.properties.IsDirty());
     auto restored = f.session.GetLevel()->FindEntity(parent);
     assert(restored.GetComponent<CustomComponent>()->value == "preserved");
@@ -700,6 +882,44 @@ void StructuralHistory() {
     assert(current.AddComponent<MoveOnlyComponent>());
     f.session.Select(parent);
     assert(!f.edits.DeleteSelection()); assert(f.session.GetLevel()->FindEntity(parent).IsAlive());
+}
+void DeleteHierarchyHistory() {
+    Fixture f;
+    const auto create = [&]() {
+        assert(f.edits.Create("Entity"));
+        return f.session.GetSelection();
+    };
+    const auto root = create();
+    const auto child = create();
+    const auto grandchild = create();
+    const auto sibling = create();
+    const auto untouched = create();
+    const auto untouchedChild = create();
+    assert(f.edits.Reparent(child, root));
+    assert(f.edits.Reparent(grandchild, child));
+    assert(f.edits.Reparent(sibling, root));
+    assert(f.edits.Reparent(untouchedChild, untouched));
+
+    const std::vector<PersistentId> selected{child, root};
+    f.session.Selection().Replace(selected);
+    const auto find = [&](PersistentId id) { return f.session.GetLevel()->FindEntity(id); };
+    const auto checkRemoved = [&]() {
+        for (const auto id : {root, child, grandchild, sibling}) {
+            assert(!find(id).IsAlive());
+        }
+        assert(find(untouched).IsAlive());
+        assert(find(untouchedChild).GetComponent<HierarchyComponent>()->parent == find(untouched).GetId());
+        assert(f.session.Selection().All().empty());
+    };
+    assert(f.edits.DeleteSelection());
+    checkRemoved();
+    assert(f.properties.Undo());
+    assert(find(child).GetComponent<HierarchyComponent>()->parent == find(root).GetId());
+    assert(find(grandchild).GetComponent<HierarchyComponent>()->parent == find(child).GetId());
+    assert(find(sibling).GetComponent<HierarchyComponent>()->parent == find(root).GetId());
+    assert(std::ranges::equal(f.session.Selection().All(), selected));
+    assert(f.properties.Redo());
+    checkRemoved();
 }
 void DocumentsAndPlay() {
     Fixture f;
@@ -785,7 +1005,7 @@ void LazyPanelLifecycle() {
     ImGui::DestroyContext();
 }
 // GPUだけを代替し、ブラウザの単一ファイルPayloadを実際のViewport画像へ届ける。
-std::string DropSubmeshMaterial(Fixture& fixture, ViewportTools& tools) {
+std::string DeliverViewportMaterial(Fixture& fixture, ViewportTools& tools, bool instance = false) {
     class PreviewTextures final : public UI::ITextureProvider {
     public:
         std::optional<UI::ResolvedTexture> Resolve(UI::TextureHandle) const noexcept override {
@@ -811,9 +1031,22 @@ std::string DropSubmeshMaterial(Fixture& fixture, ViewportTools& tools) {
     browser.AddRoot("Content", "Content", "content", catalog);
     context.browser = &browser;
     context.content = &catalog;
-    const auto file = browser.CreateMaterial(root, "Surface", "StandardPBR");
-    assert(file);
+    const auto material = browser.CreateMaterial(root, "Surface", "StandardPBR");
+    assert(material);
+    auto file = material;
+    if (instance) {
+        const auto parent = catalog.StableReference(*material);
+        assert(parent);
+        file = browser.CreateMaterial(root, "SurfaceVariation", {}, *parent);
+        assert(file);
+    }
     const auto path = AssetCatalog::Utf8(*file);
+    const std::array files{*file};
+    const auto payload = ContentDragPayload::Encode(files);
+    assert(payload);
+    const auto* renderer = fixture.session.GetSelectedEntity().GetComponent<PrimitiveRenderComponent>();
+    const auto previousParts = renderer->submeshMaterials;
+    const auto previousMaterial = renderer->materialAsset;
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
     io.DisplaySize = {640, 480};
@@ -832,7 +1065,8 @@ std::string DropSubmeshMaterial(Fixture& fixture, ViewportTools& tools) {
         ImGui::SetNextWindowSize({640, 480});
         ImGui::Begin("Submesh drop", nullptr, ImGuiWindowFlags_NoSavedSettings);
         if (source && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern)) {
-            ImGui::SetDragDropPayload("NEXUS_ASSET_PATH", path.c_str(), path.size() + 1);
+            if (instance) ImGui::SetDragDropPayload("NEXUS_CONTENT_ITEMS", payload->data(), payload->size());
+            else ImGui::SetDragDropPayload("NEXUS_ASSET_PATH", path.c_str(), path.size() + 1);
             ImGui::TextUnformatted("Surface");
             ImGui::EndDragDropSource();
         }
@@ -843,7 +1077,7 @@ std::string DropSubmeshMaterial(Fixture& fixture, ViewportTools& tools) {
     draw(false, false);
     draw(true, true);
     draw(true, true);
-    assert(fixture.session.GetSelectedEntity().GetComponent<PrimitiveRenderComponent>()->submeshMaterials.empty());
+    assert(renderer->submeshMaterials == previousParts && renderer->materialAsset == previousMaterial);
     draw(true, false);
     ImGui::DestroyContext();
     viewport.Detach();
@@ -876,7 +1110,7 @@ void ViewportPickingAndValidation() {
     // 先頭範囲を空にし、同じSlotを使う二番目の範囲だけに適用されることを確認する。
     mesh.submeshes.insert(mesh.submeshes.begin(), SubmeshRange{0, 0, 0, 0});
     tools.SetSubmeshMode(true);
-    const auto droppedReference = DropSubmeshMaterial(f, tools);
+    const auto droppedReference = DeliverViewportMaterial(f, tools);
     const SubmeshKey target{0, 1};
     const auto* renderer = entity.GetComponent<PrimitiveRenderComponent>();
     assert(renderer->submeshMaterials.size() == 1 && renderer->submeshMaterials.front().second == droppedReference);
@@ -896,7 +1130,23 @@ void ViewportPickingAndValidation() {
     tools.SetSubmeshMode(false);
     tools.Prepare(frame, 1);
     assert(!frame.primitives.front().selectedSubmesh);
+    // The normal mode accepts the real multi-format Browser payload with one Instance.
+    // The second drawn span uses a distinct imported material and must also change.
+    mesh.submeshes.push_back({0,3,0,1});
+    tools.SetModel(model, pose);
+    auto* editable = entity.GetComponent<PrimitiveRenderComponent>();
+    editable->materialSlotName = "Old Slot";
+    const auto wholeReference = DeliverViewportMaterial(f, tools, true);
+    assert(renderer->materialAsset == wholeReference && renderer->materialSlotName.empty());
+    assert((renderer->submeshMaterials == SubmeshMaterials{{{0,2}, wholeReference}}));
+    assert(f.properties.Undo() && renderer->materialAsset.empty() && renderer->submeshMaterials.empty());
+    assert(renderer->materialSlotName == "Old Slot");
+    assert(f.properties.Redo() && renderer->materialAsset == wholeReference && renderer->submeshMaterials.size() == 1);
+    assert(!tools.AssignDroppedMaterial(0, 0, droppedReference) && renderer->materialAsset == wholeReference);
+    assert(f.properties.Undo());
+    mesh.submeshes.pop_back();
     mesh.submeshes.erase(mesh.submeshes.begin());
+    tools.SetModel(model, pose);
     AnimationClip clip; clip.duration = 1;
     NodeAnimationChannel channel; channel.translations = {{0,{0,0,0},{},{}},{1,{100,0,0},{},{}}};
     clip.channels.push_back(channel); model.animations.push_back(clip);
@@ -1135,6 +1385,60 @@ void MaterialEditorLayoutAndDraftTests() {
     std::ifstream saved(*base);
     assert(std::string(std::istreambuf_iterator<char>(saved), {}) == graph);
 }
+void DisplayPreferencesPersistence() {
+    const auto uuid = CreateUuid();
+    assert(uuid);
+    const auto root = std::filesystem::temp_directory_path() / ("NexusDisplayPreferences-" + *uuid);
+    const auto config = root / "Config";
+    const auto display = config / "Display.settings";
+    std::filesystem::create_directories(config);
+
+    EditorSettingsStore preferences;
+    preferences.Load(root);
+    assert(!preferences.editor.tripleBuffering && preferences.editor.displayVSync);
+    assert(preferences.SetTripleBuffering(false) && preferences.SetDisplayVSync(true));
+    assert(!std::filesystem::exists(display));
+    std::ofstream(display) << "unknownSetting \"keep me\"\n";
+
+    assert(preferences.SetTripleBuffering(true) && preferences.SetDisplayVSync(false));
+    EditorSettingsStore restored;
+    restored.Load(root);
+    assert(restored.editor.tripleBuffering && !restored.editor.displayVSync);
+    assert(LoadBackBufferCount(config) == 3 && !LoadDisplayVSync(config));
+    assert(restored.SetTripleBuffering(false) && restored.SetDisplayVSync(true));
+    preferences.Load(root);
+    assert(!preferences.editor.tripleBuffering && preferences.editor.displayVSync);
+    assert(LoadBackBufferCount(config) == 2 && LoadDisplayVSync(config));
+    {
+        std::ifstream input(display);
+        const std::string saved(std::istreambuf_iterator<char>(input), {});
+        assert(saved.find("backBufferCount \"2\"") != std::string::npos);
+        assert(saved.find("enableVSync \"true\"") != std::string::npos);
+        assert(saved.find("unknownSetting \"keep me\"") != std::string::npos);
+    }
+
+    // 末尾にゴミがある最後の行が正しい先行行より優先される。別キーの保存でも有効値に化けない。
+    std::ofstream(display, std::ios::trunc) << "backBufferCount \"3\"\nbackBufferCount \"3\"abc\n"
+        "enableVSync \"false\"\nenableVSync \"false\"abc\nunknownSetting \"keep me\"\n";
+    preferences.Load(root);
+    assert(!preferences.editor.tripleBuffering && preferences.editor.displayVSync);
+    assert(preferences.SetTripleBuffering(true));
+    assert(LoadBackBufferCount(config) == 3 && LoadDisplayVSync(config));
+    assert(preferences.SetDisplayVSync(false));
+    assert(LoadBackBufferCount(config) == 3 && !LoadDisplayVSync(config));
+
+    // VSyncも単独で同じ不正値を正しい値で上書きできる。
+    std::ofstream(display, std::ios::trunc) << "backBufferCount \"3\"\n"
+        "enableVSync \"false\"\nenableVSync \"false\"abc\n";
+    preferences.Load(root);
+    assert(preferences.editor.tripleBuffering && preferences.editor.displayVSync);
+    assert(preferences.SetDisplayVSync(false));
+    assert(LoadBackBufferCount(config) == 3 && !LoadDisplayVSync(config));
+
+    std::filesystem::remove(display);
+    std::filesystem::remove(config);
+    std::filesystem::remove(root);
+}
 void CacheAndWorkspaceIntegration() {
     BufferedLogBuffer buffer; uint64_t version = 0;
     assert(buffer.SnapshotIfChanged(version)); assert(!buffer.SnapshotIfChanged(version));
@@ -1170,6 +1474,48 @@ void CacheAndWorkspaceIntegration() {
     std::ofstream(settingsRoot / "Config/Editor.settings", std::ios::trunc) << "giMode \"Invalid\"\n";
     giSettings.Load(settingsRoot);
     assert(giSettings.editor.giMode == "Off");
+    assert(!giSettings.editor.experimentalShadowDrawConstantVaReuse && !giSettings.editor.experimentalMeshletBindingReuse);
+    assert(!giSettings.editor.experimentalRetainedRenderPreparation);
+    static_assert(EditorRetainedPreparationMode::Resolve(false, {}, {}) == EditorRetainedPreparationMode{});
+    static_assert(EditorRetainedPreparationMode::Resolve(true, {}, {}) == EditorRetainedPreparationMode{true, true});
+    static_assert(EditorRetainedPreparationMode::Resolve(true, false, {}) == EditorRetainedPreparationMode{false, true});
+    static_assert(EditorRetainedPreparationMode::Resolve(false, {}, true) == EditorRetainedPreparationMode{false, true});
+    static_assert([] {
+        EditorRetainedPreparationMode mode;
+        return mode.Update({true, true}) && !mode.Update({true, true}) && mode.Update({}) &&
+            !mode.Update({}) && mode.Update({true, true});
+    }());
+    // Rendering experiments round-trip separately, remain project-local, and do not change GI.
+    giSettings.editor.giMode = "Baked";
+    for(const bool shadow : {false, true}) for(const bool mesh : {false, true}) {
+        giSettings.editor.experimentalShadowDrawConstantVaReuse = shadow;
+        giSettings.editor.experimentalMeshletBindingReuse = mesh;
+        giSettings.editor.experimentalRetainedRenderPreparation = shadow != mesh;
+        assert(giSettings.SaveEditor());
+        EditorSettingsStore restored; restored.Load(settingsRoot);
+        assert(restored.editor.experimentalShadowDrawConstantVaReuse == shadow);
+        assert(restored.editor.experimentalMeshletBindingReuse == mesh);
+        assert(restored.editor.experimentalRetainedRenderPreparation == (shadow != mesh));
+        assert(restored.editor.giMode == "Baked");
+    }
+    const auto another = settingsRoot / "OtherProject";
+    std::filesystem::create_directories(another / "Config");
+    EditorSettingsStore newProject; newProject.Load(another);
+    assert(!newProject.editor.experimentalShadowDrawConstantVaReuse && !newProject.editor.experimentalMeshletBindingReuse);
+    assert(!newProject.editor.experimentalRetainedRenderPreparation);
+    giSettings.editor.experimentalRetainedRenderPreparation = true;
+    assert(giSettings.editor.ResetExperimentalCpuOptimizations());
+    assert(!giSettings.editor.experimentalRetainedRenderPreparation);
+    assert(!giSettings.editor.ResetExperimentalCpuOptimizations() && giSettings.editor.giMode == "Baked");
+    assert(giSettings.SaveEditor());
+    EditorSettingsStore reset; reset.Load(settingsRoot);
+    assert(!reset.editor.experimentalShadowDrawConstantVaReuse && !reset.editor.experimentalMeshletBindingReuse);
+    std::ofstream(settingsRoot / "Config/Editor.settings", std::ios::trunc)
+        << "experimentalShadowDrawConstantVaReuse \"yes\"\nexperimentalMeshletBindingReuse \"1\"\n"
+        << "experimentalRetainedRenderPreparation \"True\"\n";
+    reset.Load(settingsRoot);
+    assert(!reset.editor.experimentalShadowDrawConstantVaReuse && !reset.editor.experimentalMeshletBindingReuse);
+    assert(!reset.editor.experimentalRetainedRenderPreparation);
     // 旧Propertiesだけを表示していた設定を、Sceneや他の個人設定を変えずDetailsへ移行する。
     EditorSettingsStore legacySettings; legacySettings.Load(std::filesystem::absolute("Project"));
     legacySettings.user.panels["Details"] = false; legacySettings.user.panels["Properties"] = true;
@@ -1750,6 +2096,7 @@ void ExecutionModeRouting() {
     std::cout << "PASS: one Run/Stop command pair routes by menu mode, blocks mode changes while active, preserves F5/Shift+F5 and restores selection.\n";
 }
 void RunGameRuntimeTests();
+void RunViewportDebugApiTests();
 void RunPhysicsSystemTests();
 void RunReflectedComponentTests();
 namespace NexusEngine::Tests { void RunAnimationStudioTests(); void RunNodeEditorTests(); void RunCurveDocumentTests(); }
@@ -1757,12 +2104,65 @@ namespace NexusEngine::Tests { void RunAnimationStudioTests(); void RunNodeEdito
 #include "InspectorClipboardTests.inl"
 #include "PropertyWidgetTests.inl"
 #include "ViewportInteractionTests.inl"
+#include "OutlinerAndDebugTests.inl"
 namespace NexusEngine::Tests { void RunContentBrowserExtendedTests(); }
 void RunPrefabWorldCommandTest();
+void ViewportDebugOverlayTest() {
+    Fixture f;
+    ViewportTools tools{f.session, f.properties};
+    LocalizationService text;
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.DisplaySize = {640, 480};
+    io.IniFilename = nullptr;
+    unsigned char* pixels = nullptr;
+    int width = 0, height = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    io.Fonts->SetTexID(1);
+    ImGui::NewFrame();
+    ImGuizmo::SetImGuiContext(ImGui::GetCurrentContext());
+    ImGuizmo::BeginFrame();
+    ImGui::SetNextWindowPos({0, 0});
+    ImGui::SetNextWindowSize({640, 480});
+    ImGui::Begin("Debug overlay");
+    auto* draw = ImGui::GetWindowDrawList();
+    const auto blank = draw->VtxBuffer.Size;
+    tools.DrawDebugText(10, 30, 600, 400, text);
+    assert(draw->VtxBuffer.Size == blank);
+    auto state = tools.CaptureForReinstancing();
+    auto& fields = std::get<ReflectionValue::Object>(state.data);
+    fields.at("performanceStats") = ReflectionValue(true);
+    tools.RestoreAfterReinstancing(state);
+    for (int i = 0; i < 30; ++i) tools.RecordFrameTiming(1.f/60.f, .001f, .002f);
+    tools.DrawDebugText(10, 30, 600, 400, text);
+    assert(draw->VtxBuffer.Size > blank);
+    const auto stats = draw->VtxBuffer.Size;
+    bool cyanNearTop = false;
+    for (int i = blank; i < stats; ++i) {
+        const auto& vertex = draw->VtxBuffer[i];
+        cyanNearTop |= vertex.col == IM_COL32(107,210,255,255) &&
+            vertex.pos.x >= 10.f && vertex.pos.x < 110.f && vertex.pos.y >= 30.f && vertex.pos.y < 65.f;
+    }
+    assert(cyanNearTop);
+    assert(f.session.GetLevel()->GetScene()->AddDebugText(1, 1, "Visible warning", {1,1,0,1}, 2));
+    tools.DrawDebugText(10, 30, 600, 400, text);
+    bool yellow = false;
+    for (int i = stats; i < draw->VtxBuffer.Size; ++i)
+        yellow |= draw->VtxBuffer[i].col == IM_COL32(255,255,0,255);
+    assert(yellow);
+    ImGui::End();
+    ImGui::Render();
+    ImGui::DestroyContext();
+}
+
 int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    if (argc == 2 && std::string_view(argv[1]) == "--editable-model-nodes") {
+        EditableModelNodes();
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--node-editor") {
         NexusEngine::Tests::RunNodeEditorTests();
         PostProcessGraphTests();
@@ -1783,7 +2183,12 @@ int main(int argc, char** argv) {
         std::cout << "PASS: Material projection and Content Browser.\n";
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--prefab-drop") {
+        ContentBrowserPrefabDropTest();
+        return 0;
+    }
     if(argc == 2 && std::string_view(argv[1]) == "--prefab") {
+        ContentBrowserPrefabDropTest();
         PrefabEditorTransactions();
         PrefabThumbnailComposition();
         RunPrefabWorldCommandTest();
@@ -1793,13 +2198,28 @@ int main(int argc, char** argv) {
         RuntimePropertyEditing();
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--viewport-debug") {
+        RunViewportDebugApiTests();
+        ViewportDebugOverlayTest();
+        TerminalSuggestionTests();
+        OutlinerAndDebugTests();
+        std::cout << "PASS: viewport debug API and console toggles.\n";
+        return 0;
+    }
     if(argc == 2 && std::string_view(argv[1]) == "--physics") {
         RunPhysicsSystemTests();
         CollisionSettingsEditingTests();
         std::cout << "PASS: Physics system and collision settings.\n";
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--outliner-debug") {
+        OutlinerAndDebugTests();
+        OutlinerRowScopeTests();
+        std::cout << "PASS: Outliner folder persistence and debug console commands.\n";
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--viewport-interactions") {
+        Logger::Get().InitializeDefaultSinks();
         ViewportPickingAndValidation();
         ViewportInteractionTests();
         ViewportSceneGuidesTests();
@@ -1817,6 +2237,7 @@ int main(int argc, char** argv) {
         ContentBrowserServiceTests();
         return 0;
     }
+    EditableModelNodes();
     InspectorClipboardTests();
     try {
         std::cerr << "Running RunCurveDocumentTests\n" << std::flush;
@@ -1841,6 +2262,7 @@ int main(int argc, char** argv) {
     EditorToolbarTests();
     EditorTitleMenuTests();
     EditorToolbarSettingsTests();
+    DisplayPreferencesPersistence();
     AxisWidgetInteraction();
     ComponentAndAssetEditing();
     RuntimePropertyEditing();
@@ -1848,6 +2270,7 @@ int main(int argc, char** argv) {
     FixedAtmosphereEditing();
     FogComponentEditing();
     EntityConsoleTests();
+    OutlinerAndDebugTests();
     TerminalSuggestionTests();
     PrimitiveShapeTests();
     StartupPathTests();
@@ -1860,7 +2283,8 @@ int main(int argc, char** argv) {
     AssetDropInteraction();
     GizmoWorldTransactions(); ImGuizmoInteraction();
     OffsetMeshGizmoInteraction();
-    PropertyTransactions(); StructuralHistory(); DocumentsAndPlay(); HistoryBoundsAndCommands(); LazyPanelLifecycle();
+    PropertyTransactions(); StructuralHistory();
+    DeleteHierarchyHistory(); DocumentsAndPlay(); HistoryBoundsAndCommands(); LazyPanelLifecycle();
     ViewportPickingAndValidation();
     ColliderViewportTests();
     CollisionSettingsEditingTests();

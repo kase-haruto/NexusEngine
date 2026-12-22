@@ -25,6 +25,7 @@
 #include "Graphics/Material/PrimitiveDrawData.h"
 #include "GraphicsRenderer.h"
 #include "RenderScene.h"
+#include "RenderVisibility.h"
 #include "Graphics/Environment/EnvironmentLighting.h"
 #include "Graphics/Lighting/BakedLighting.h"
 #include "Graphics/Shadow/ShadowSystem.h"
@@ -38,6 +39,12 @@
 namespace NexusEngine {
 	enum class TextureColorSpace : uint8_t;
 	struct RendererModelResources;
+
+    // CPU recording optimizations only; independent of quality and mesh shader capability.
+    struct RenderCpuOptimizationSettings final {
+        bool cacheShadowCbvAddresses = false;
+        bool reuseOpaqueMeshBindings = false;
+    };
 
 	/*-----------------------------------------------------------------------------------------
 	 * PrimitiveRenderer
@@ -64,6 +71,11 @@ namespace NexusEngine {
 		const InitializationProfile& GetInitializationProfile() const noexcept { return initializationProfile_; }
 		/** \brief Editor に設定値のみを公開する。Runtime は ImGui に依存しない */
 		[[nodiscard]] MeshletDebugSettings& GetMeshletSettings() noexcept { return meshletSettings_; }
+        [[nodiscard]] RenderVisibilitySettings& GetVisibilitySettings() noexcept { return visibilitySettings_; }
+        // Use on the editor/render recording thread. Applies on the next viewport render.
+        [[nodiscard]] RenderCpuOptimizationSettings GetCpuOptimizationSettings() const noexcept { return cpuOptimizationSettings_; }
+        void SetCpuOptimizationSettings(RenderCpuOptimizationSettings settings) noexcept { cpuOptimizationSettings_ = settings; }
+        [[nodiscard]] const RenderVisibilityStatistics& GetVisibilityStatistics() const noexcept { return visibilityStatistics_; }
 		/** \brief GPU対応と初期化失敗の有無を返す。Pipelineは有効化時に生成する */
 		[[nodiscard]] bool AreMeshShadersAvailable() const noexcept { return meshShadersSupported_ && !meshShaderFailed_; }
 		/**
@@ -185,6 +197,11 @@ namespace NexusEngine {
 		std::vector<bool> meshletAttempted_;
 		bool meshShadersSupported_ = false, meshShaderFailed_ = false;
 		std::filesystem::path shaderDirectory_;
+        struct NodeCullGeometry { RenderBounds local; bool hasGeometry = false; };
+        std::vector<NodeCullGeometry> nodeCullGeometry_;
+        RenderVisibilitySettings visibilitySettings_;
+        RenderCpuOptimizationSettings cpuOptimizationSettings_ {};
+        RenderVisibilityStatistics visibilityStatistics_;
 		MeshletDebugSettings meshletSettings_; //< Editor が変更する表示 / Culling 設定
 		ShadowSystem shadows_; //< Shadow方式とGPU影Resourceの独立所有者
 		EnvironmentLighting environment_; //< IBL GPU ownership independent of materials and viewport

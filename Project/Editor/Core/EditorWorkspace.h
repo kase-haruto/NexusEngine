@@ -41,7 +41,8 @@ namespace NexusEngine {
         /** \brief ImGui初期化後にPanelとサービスを接続する */
         void Initialize(const std::filesystem::path &root,
                         const std::vector<std::function<void(EditorWorkspace &)>> &extensions = {},
-                        const std::filesystem::path &engineRoot = {}, const ProjectContext *project = nullptr);
+                        const std::filesystem::path &engineRoot = {}, const ProjectContext *project = nullptr,
+                        std::function<bool()> readVSync = {}, std::function<void(bool)> writeVSync = {});
         /** \brief OSとメニューから同じ未保存確認を要求する */
         void RequestExit();
         /** \brief OSのDPI変更を次frameのStyleへ反映する */
@@ -70,6 +71,13 @@ namespace NexusEngine {
         AnimationRigDocument& AnimationRig() noexcept;
 		void SetRenderingSettingsDrawer(std::function<void(const LocalizationService&)> drawer);
         const EditorSettingsStore::Editor& EditorPreferences() const { return settings_.editor; }
+        [[nodiscard]] bool SaveRayQualityPreset(const EditorRayQuality& value) {
+            const auto previous = settings_.editor.rayQualityPreset;
+            settings_.editor.rayQualityPreset = value;
+            if(settings_.SaveEditor()) return true;
+            settings_.editor.rayQualityPreset = previous;
+            return false;
+        }
 		MainMenuBar&					   Menu() { return menu_; }
 		EditorCommandRegistry&			   Commands() { return commands_; }
 		/** \brief 拡張commandの失敗も既存のログと通知へ表示する */

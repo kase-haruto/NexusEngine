@@ -6,6 +6,8 @@
 #include "Editor/Gui/Core/GuiContext.h"
 #include "Editor/ImGui/ImGuiRenderer.h"
 #include "EditorSession.h"
+#include "EditorRetainedDrawCache.h"
+#include "EditorRetainedAssetRequests.h"
 #include "Runtime/Application/ApplicationPaths.h"
 #include "Graphics/Model/ModelAssetData.h"
 #include "Graphics/Model/ModelInstance.h"
@@ -15,6 +17,7 @@
 #include <set>
 #include <chrono>
 #include <future>
+#include <vector>
 #include "Graphics/Resource/WicImageDecoder.h"
 
 namespace NexusEngine {
@@ -77,6 +80,7 @@ namespace NexusEngine {
 		void BeginFrame() override;
 		/** \brief Editorが所有するRuntime Levelを更新する */
 		[[nodiscard]] Result<void>		 Update(float deltaTime) override;
+        void SetFrameTiming(float frame, float update, float render) noexcept override;
 		[[nodiscard]] Result<void>		 PrepareRender(uint32_t width, uint32_t height) override;
 		[[nodiscard]] const RenderScene& GetRenderScene() const noexcept { return renderScene_; }
 		/**
@@ -126,7 +130,7 @@ namespace NexusEngine {
 			}
 		};
 		Result<void> PrepareAssets(std::vector<ModelAssetLibrary::Request> required,
-            std::vector<ModelAssetLibrary::Request> previewRequests);
+            std::vector<ModelAssetLibrary::Request> previewRequests, EditorRetainedAssetRequests::Snapshot canonicalRequired = {});
 		Result<void> PrepareCameraPreview(bool requested);
 		void FinishAssetPreparation() noexcept;
 		ImTextureRef RequestAssetPreview(const std::string& key, const std::string& reference, bool texture, int node,
@@ -140,6 +144,23 @@ namespace NexusEngine {
 		size_t assetRequestRevision_ = 0, buildingAssetRevision_ = 0, resolvedAssetRequestRevision_ = 0, failedAssetRequestRevision_ = 0;
         std::chrono::steady_clock::time_point nextMaterialSourcePoll_;
         bool reloadMaterialSources_ = false;
+        struct MaterialThumbnailJob {
+            std::string key, reference;
+            std::chrono::steady_clock::time_point started;
+            size_t slot;
+            size_t generation;
+            bool capturePending = false;
+        };
+        struct MaterialThumbnailSlot {
+            std::string key;
+            std::chrono::steady_clock::time_point lastUse;
+        };
+        std::array<MaterialThumbnailSlot, 64> materialThumbnailSlots_;
+        size_t materialThumbnailGeneration_ = 0;
+        std::optional<ModelAssetLibrary::Request> retainedThumbnailRequest_;
+        ImTextureRef RequestMaterialThumbnail(const std::string& key, const std::string& reference);
+        std::optional<MaterialThumbnailJob> materialThumbnailJob_;
+        std::chrono::steady_clock::time_point nextMaterialThumbnail_;
 		std::future<Result<DecodedImage>> thumbnailBuild_; //< サムネイルの生成もUIスレッドを使わない
 		std::string thumbnailBuildKey_;
 		std::set<std::string> failedThumbnails_;
@@ -164,6 +185,18 @@ namespace NexusEngine {
                     bool animationPreviewWasActive_ = false;
                     bool previewInitializationFailed_ = false;
                 } previewState_;
+                uint64_t renderAssetPublication_ = 1; //< Incremented only when a prepared library is installed.
+                EditorRetainedPreparationMode retainedPreparationMode_;
+                EditorRetainedDrawCache retainedDrawCache_;
+                EditorRetainedAssetRequests retainedAssetRequests_;
+                EditorAssetRequestUnion retainedAssetUnion_;
+                std::vector<PrimitiveRenderItem> retainedPriorPrimitives_;
+                std::vector<uint64_t> retainedSelectionIds_;
+                std::vector<uint8_t> retainedRuntimeSources_;
+                const void* retainedEditorScene_ = nullptr; //< Identity guard only; never dereferenced.
+                size_t retainedSessionGeneration_ = 0;
+                uint64_t retainedPlayEpoch_ = 0;
+                uint64_t renderPreparationObservation_ = 0;
                 size_t uploadedAssetRevision_ = 1;              //< GPUへ反映済みsnapshot
                 std::set<std::string> reportedAssetErrors_;     //< 同じ欠損参照による毎Frameのログ連打を防ぐ
                 std::array<char, 1024> environmentPath_{};      //< Editor入力。RendererはScene設定だけを参照する

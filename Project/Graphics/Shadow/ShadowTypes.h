@@ -9,6 +9,7 @@ NEXUS_REFLECT_VALUE(DirectionalLightData, "DirectionalLightData", direction, ang
 
 #include "Foundation/Math/Matrix4x4.h"
 #include "Graphics/Descriptor/ShaderResourceRef.h"
+#include "Graphics/Renderer/RenderVisibility.h"
 
 namespace NexusEngine {
 	class MeshResource;
@@ -16,6 +17,9 @@ namespace NexusEngine {
 
 	enum class ShadowMode : uint8_t { Auto, RayTracing, ShadowMap };
 	enum class ShadowTechnique : uint8_t { Disabled, RayTracing, ShadowMap };
+    enum class ShadowFallbackReason : uint8_t {
+        None, UnsupportedDevice, RayTracingFailure, AutoAlphaMaterials, UnsupportedAlphaMaterials, NoOpaqueCasters
+    };
 
 	/*-----------------------------------------------------------------------------------------
 	 * ShadowSettings
@@ -65,7 +69,13 @@ namespace NexusEngine {
         std::span<const float> morphWeights; //< Forwardと同じノードのウェイト
         const class GraphicsPipeline* graphPipeline = nullptr;
         const struct PrimitiveDrawData* graphConstants = nullptr;
+        bool cameraVisible = true; // Receiver surface only; never exclude a caster because of this flag.
+        RenderBounds casterBounds; // Valid only when conservative light-space culling is allowed.
 	};
+
+    struct ShadowVisibilityStatistics {
+        uint64_t meshCandidates = 0, meshesRejected = 0, drawCommands = 0, submittedTriangles = 0;
+    };
 
 	struct ShadowStatistics {
 		ShadowTechnique technique = ShadowTechnique::Disabled; //< 現在記録に使用する方式
@@ -75,5 +85,9 @@ namespace NexusEngine {
 		uint64_t tlasBuildCount = 0; //< 累積TLAS再構築数
 		uint64_t tlasUpdateCount = 0; //< 累積Transform update数
 		bool fallback = false; //< 指定RTを利用できずMapへ切替えた場合true
+        ShadowVisibilityStatistics receivers, casters;
+        ShadowFallbackReason fallbackReason = ShadowFallbackReason::None;
+        bool rayTracingWithMaskedShadowMap = false; //< DXR for opaque; raster cutout contribution preserved.
+        bool rayTracingWithNativeAlpha = false; //< MASK visibility evaluated in DXR Any-Hit.
 	};
 }

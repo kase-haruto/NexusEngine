@@ -116,6 +116,13 @@ std::shared_ptr<const std::vector<AssetEntry>> AssetCatalog::Snapshot(const std:
         cache_.clear();
         ++revision_;
     }
+    // カタログに固定した絶対ルートの一覧は、変更通知で無効になるまで同じスナップショットを返す。
+    // 子フォルダと別名は、各パスの辿るシンボリックリンクを解決してから照合する。
+    if (path == root_ && path.is_absolute()) {
+        if (const auto found = cache_.find(path); found != cache_.end()) {
+            return found->second;
+        }
+    }
     std::error_code error;
     const auto key = std::filesystem::weakly_canonical(path, error);
     if (error) {

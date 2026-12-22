@@ -50,6 +50,7 @@
     <ClCompile Include="..\Graphics\Backend\DirectX12\Meshlet\MeshShaderPipeline.cpp" />
     <ClCompile Include="..\Graphics\Backend\DirectX12\PostProcess\PostProcessBackend.cpp" />
     <ClCompile Include="..\Graphics\Backend\DirectX12\RayTracing\OpticalBackend.cpp" />
+    <ClCompile Include="..\Graphics\Backend\DirectX12\RayTracing\OpticalPreparationCache.cpp" />
     <ClCompile Include="..\Graphics\Backend\DirectX12\RayTracing\RayTracingScene.cpp" />
     <ClCompile Include="..\Graphics\Backend\DirectX12\Selection\SelectionOutline.cpp" />
     <ClCompile Include="..\Graphics\Backend\DirectX12\Shadow\RayTracedShadowTechnique.cpp" />
@@ -111,6 +112,7 @@
     <ClCompile Include="..\Platform\Window\ProjectWindow.cpp" />
     <ClCompile Include="..\Platform\Window\StartupSplash.cpp" />
     <ClCompile Include="..\Runtime\Application\GameApplication.cpp" />
+    <ClCompile Include="..\Runtime\Application\DisplaySettings.cpp" />
     <ClCompile Include="..\Runtime\Application\GameRuntime.cpp" />
     <ClCompile Include="..\Runtime\Gameplay\GameApiBridge.cpp" />
     <ClCompile Include="..\Public\Nexus\GameInputActions.cpp" />

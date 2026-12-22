@@ -31,4 +31,7 @@ namespace NexusEngine {
 	uint32_t VertexBuffer::GetVertexCount() const noexcept { return impl_ ? impl_->vertexCount : 0; }
 	void* VertexBuffer::GetNativeResource() const noexcept { return impl_ ? impl_->resource.Get() : nullptr; }
 	uint32_t VertexBuffer::GetStride() const noexcept { return impl_ ? impl_->view.StrideInBytes : 0; }
+    uint64_t VertexBuffer::GetGpuAddress() const noexcept {
+        return impl_ ? impl_->view.BufferLocation : 0;
+    }
 } // namespace NexusEngine

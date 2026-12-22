@@ -22,7 +22,7 @@ flowchart LR
 
 ## Editor
 
-- Outliner の単一 Entity を右クリックして **Create Prefab** を選ぶ。親の配下を含めて Project Assets のルートに保存し、元 Entity に対応情報を付ける。Outliner の行を Content Browser の Project Assets 内にあるフォルダー行、タイル、またはパンくずにドロップすると、そのフォルダーに作成できる。
+- Outliner の単一 Entity を右クリックして **Create Prefab** を選ぶ。親の配下を含めて Project Assets のルートに保存し、元 Entity に対応情報を付ける。Outliner の行を Content Browser の Project Assets 内にあるフォルダー行、タイル、またはパンくずにドロップすると、そのフォルダーに作成できる。開いているフォルダー内の一覧の余白にドロップすると、そのフォルダーが保存先になる。ドロップ後、名前を入力して Apply を押すと保存される。複数フォルダーの統合ビューや仮想一覧では、具体的なフォルダーを選ぶ。
 - Content Browser の作成メニューから、名前と Transform を持つルートだけの Prefab を作成できる。
 - Content Browser から Viewport または Outliner へドラッグする。Outliner の Entity 行は親、Root 行はシーンルートになる。Viewport の配置間隔は既存のモデル配置と同じ。
 - Content Browser のダブルクリックまたは Details の **Open Prefab** で独立した編集文書を開く。既存の Outliner、Details、Viewport、Undo / Redo を使う。Save では単一ルートを検証する。**Return to Scene** は未保存確認を経て元の Level を開き直す。文書切替時は Undo 履歴と選択をリセットする。

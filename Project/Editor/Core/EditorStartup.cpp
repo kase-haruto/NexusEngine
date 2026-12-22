@@ -1,4 +1,5 @@
 #include "EditorApplicationParts.h"
+#include "Editor/Services/ContentBrowserServices.h"
 #include "Foundation/Utility/String/ConvertString.h"
 #include "Graphics/Renderer/GraphicsSystem.h"
 #include "Runtime/Application/ProjectSettings.h"
@@ -73,6 +74,7 @@ namespace NexusEngine {
                 Error(ErrorCategory::Resource, 260, "Cannot configure Editor collision model assets."));
         }
         app.uploadedAssetRevision_ = app.modelLibrary_->Revision();
+        ++app.renderAssetPublication_;
         if (!poseResult) {
             return poseResult;
         }
@@ -133,7 +135,10 @@ namespace NexusEngine {
     ////////////////////////////////////////////////////////////////////////////////////////////
     Result<void> EditorStartup::BuildWorkspace(EditorApplication& app, float dpiScale) {
         app.workspace_ = std::make_unique<EditorWorkspace>(app.session_);
-        app.workspace_->Initialize(app.paths_.projectRoot, app.editorExtensions_, app.paths_.engineRoot, app.paths_.project.get());
+        app.workspace_->Initialize(app.paths_.projectRoot, app.editorExtensions_, app.paths_.engineRoot,
+            app.paths_.project.get(),
+            [graphics = app.graphicsSystem_] { return graphics->IsVSyncEnabled(); },
+            [graphics = app.graphicsSystem_](bool enabled) { graphics->SetVSyncEnabled(enabled); });
         app.workspace_->SetDpiScale(dpiScale);
         app.workspace_->ViewportEditor().SetModel(*app.modelAsset_, app.modelPose_);
         // 表示中はpath解決も再走査しない。失敗もcacheし、明示Refreshでだけ更新する。
@@ -168,6 +173,25 @@ namespace NexusEngine {
                     const auto key = "prefab:" + path + ":generation:" + std::to_string(*previewGeneration);
                     return app.RequestAssetPreview(key, {}, false, -1, file);
                 }
+                const auto extension = file.extension();
+                if (!texture && (extension == ".nxmat" || extension == ".nxmatinstance" || extension == ".nxmattemplate")) {
+                    const auto key = "material-sphere:" + path + ":generation:" + std::to_string(*previewGeneration);
+                    auto found = previewPaths->find(key);
+                    if (found == previewPaths->end()) {
+                        std::string reference;
+                        if (const auto service = app.workspace_->ContentServices()) {
+                            if (const auto index = service->RootFor(file)) {
+                                const auto& root = service->roots[*index];
+                                if (root.id == "Content" || root.engine)
+                                    reference = (root.engine ? "engine://" : "") +
+                                        AssetCatalog::Utf8(file.lexically_relative(root.catalog->Root()));
+                            }
+                        }
+                        found = previewPaths->emplace(key, std::move(reference)).first;
+                    }
+                    return app.RequestMaterialThumbnail(key, found->second);
+                }
+                if (!texture && extension == ".mat") return {};
                 auto found = previewPaths->find(path);
                 if (found == previewPaths->end()) {
                     std::string reference;
@@ -193,6 +217,9 @@ namespace NexusEngine {
             [&app, previewPaths, previewGeneration] {
                 previewPaths->clear();
                 ++*previewGeneration;
+                ++app.materialThumbnailGeneration_;
+                for (auto& slot : app.materialThumbnailSlots_) slot = {};
+                app.retainedThumbnailRequest_.reset();
                 app.failedThumbnails_.clear();
                 app.previewLibrary_.reset();
                 if (app.modelLibrary_) {

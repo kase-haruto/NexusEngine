@@ -5,6 +5,18 @@
 #include "Platform/FileSystem/AssetIdentity.h"
 
 namespace NexusEngine {
+namespace {
+std::filesystem::path ClipReferenceKey(const std::string& reference) {
+    // NULで実パスと区別し、各バイトを区切り文字として解釈されない範囲に移す。
+    std::filesystem::path::string_type key(1, 0);
+    key.reserve(reference.size() + 1);
+    for(const unsigned char byte : reference) {
+        key.push_back(static_cast<std::filesystem::path::value_type>(0x100 + byte));
+    }
+    return std::filesystem::path(std::move(key));
+}
+}
+
 AnimationClipKind EffectiveAnimationClipKind(const AnimationClipDocument& document) {
     if(document.kind != AnimationClipKind::Legacy) {
         return document.kind;
@@ -30,11 +42,16 @@ void AnimationClipAssets::Invalidate() {
     clips_.clear();
 }
 Result<std::shared_ptr<const AnimationClipDocument>> AnimationClipAssets::Load(const std::string& reference) {
+    const auto referenceKey = ClipReferenceKey(reference);
+    if(const auto found = clips_.find(referenceKey); found != clips_.end()) {
+        return found->second;
+    }
     auto path = Key(reference);
     if(!path) {
         return std::unexpected(path.error());
     }
     if(const auto found = clips_.find(*path); found != clips_.end()) {
+        clips_.emplace(referenceKey, found->second);
         return found->second;
     }
     auto document = LoadAnimationClipDocument(*path);
@@ -59,12 +76,25 @@ Result<std::shared_ptr<const AnimationClipDocument>> AnimationClipAssets::Load(c
     }
     auto asset = std::make_shared<const AnimationClipDocument>(std::move(*document));
     clips_.emplace(*path, asset);
+    clips_.emplace(referenceKey, asset);
     return asset;
 }
 void AnimationClipAssets::Override(const std::string& reference, const AnimationClipDocument& document) {
     auto key = Key(reference);
     if(key && ValidateAnimationDocument(document)) {
-        clips_[*key] = std::make_shared<const AnimationClipDocument>(document);
+        auto replacement = std::make_shared<const AnimationClipDocument>(document);
+        if(const auto found = clips_.find(*key); found != clips_.end()) {
+            // 正規化キーと既に解決した別名は同じsnapshotを参照する。
+            const auto previous = found->second;
+            for(auto& [cachedKey, cachedClip] : clips_) {
+                if(cachedClip == previous) {
+                    cachedClip = replacement;
+                }
+            }
+        } else {
+            clips_.emplace(*key, replacement);
+        }
+        clips_.insert_or_assign(ClipReferenceKey(reference), std::move(replacement));
     }
 }
 Result<std::filesystem::path> AnimationClipAssets::Key(const std::string& reference) const {

@@ -505,6 +505,14 @@ public:
         }
     }
 
+    std::array<float, 4> PreviewAt(int node, float u, float v) {
+        previewUv_ = std::array{u, v};
+        *budget_ = 512;
+        active_.clear();
+        values_.clear();
+        return Evaluate(node);
+    }
+
     void Apply(const Json& graph, MaterialOverride& surface) {
         const auto& outputs = graph.at("outputs");
         if (!outputs.is_object()) {
@@ -565,16 +573,20 @@ private:
         return {};
     }
 
+    std::string ParameterResourceMap(const Json& node, std::string_view expected) const {
+        const auto parameter = node.at("parameter").get<std::string>();
+        const auto& definition = definitions_.at(parameter);
+        if (definition.at("type") != (expected == "TextureObject" ? "Texture2D" : "Sampler")) {
+            throw std::runtime_error("Material Graph resource parameter type mismatch");
+        }
+        return "@" + std::to_string(std::distance(definitions_.begin(), definitions_.find(parameter)) * 16);
+    }
+
     std::string ResourceMap(int id, std::string_view expected, unsigned remaining = 8) const {
         const auto& node = *nodes_.at(id);
         if (node.at("type").get_ref<const std::string&>() == expected) {
             if (node.contains("parameter")) {
-                const auto parameter = node.at("parameter").get<std::string>();
-                const auto& definition = definitions_.at(parameter);
-                if (definition.at("type") != (expected == "TextureObject" ? "Texture2D" : "Sampler")) {
-                    throw std::runtime_error("Material Graph resource parameter type mismatch");
-                }
-                return "@" + std::to_string(std::distance(definitions_.begin(), definitions_.find(parameter)) * 16);
+                return ParameterResourceMap(node, expected);
             }
             return FixedGraphMap(node, "map");
         }
@@ -635,6 +647,14 @@ private:
         const auto type = node.at("type").get<std::string>();
         Vector result{};
         std::string expression;
+        if (previewUv_ && !GraphNumericConstantWidth(type) &&
+            type != "TextureCoordinate" && type != "SimpleNoise" && type != "GradientNoise" && type != "Voronoi" &&
+            type != "TilingOffset" && type != "Combine" && type != "Swizzle" && type != "Split" &&
+            type != "Parameter" && type != "PublicParameter" && type != "Boolean" && type != "StaticSwitch" &&
+            std::ranges::none_of(kGraphMath, [&](const auto& op) { return op.operation.name == type; }) &&
+            std::ranges::none_of(kGraphVectorMath, [&](const auto& op) { return op.operation.name == type; })) {
+            throw std::runtime_error("This preview needs scene, GPU, or function inputs: " + type);
+        }
         if (type == "TextureObject" || type == "Sampler") {
             throw std::runtime_error("Texture and Sampler pins must connect to a Texture Sample");
         } else if (type == "TextureSample" || type == "WorldAlignedTexture" || type == "WorldAlignedNormal") {
@@ -654,6 +674,9 @@ private:
             const auto resource = [&](const char* pin, const char* expected, bool sampler) {
                 if (const auto link = node.find(pin); link != node.end()) {
                     return binding(ResourceMap(link->get<int>(), expected), sampler);
+                }
+                if (!sampler && node.contains("parameter")) {
+                    return binding(ParameterResourceMap(node, expected), false);
                 }
                 return binding(FixedGraphMap(node, "map"), sampler);
             };
@@ -767,7 +790,10 @@ private:
             constexpr std::array pins{"a", "b", "weight", "d"};
             const bool combine = type == "Combine";
             std::array<std::string, 4> terms{"0.0f", "0.0f", "0.0f", "0.0f"};
-            if (!combine) terms = {"uv", "float2(1, 1)", "float2(0, 0)", "0"};
+            if (!combine) {
+                terms = {"uv", "float2(1, 1)", "float2(0, 0)", "0"};
+                if (previewUv_) result = {(*previewUv_)[0], (*previewUv_)[1], 0.f, 0.f};
+            }
             for (size_t index = 0; index < (combine ? 4u : 3u); ++index) {
                 if (const auto link = node.find(pins[index]); link != node.end()) {
                     const auto input = link->get<int>();
@@ -788,6 +814,7 @@ private:
             const unsigned mode = type == "SimpleNoise" ? 0 : type == "GradientNoise" ? 1 : 2;
             auto coordinates = std::string("uv");
             Vector fallback{};
+            if (previewUv_) fallback = {(*previewUv_)[0], (*previewUv_)[1], 0.f, 0.f};
             if (const auto link = node.find("a"); link != node.end()) {
                 const int input = link->get<int>();
                 fallback = Evaluate(input);
@@ -1012,6 +1039,7 @@ private:
                        return entry.operation.name == type;
                    }); input != std::end(kGraphInputs)) {
             result = input->fallback;
+            if (previewUv_ && type == "TextureCoordinate") result = {(*previewUv_)[0], (*previewUv_)[1], 0.f, 0.f};
             expression = input->hlsl;
         } else if (const auto vectorOp = std::ranges::find_if(kGraphVectorMath, [&](const auto& entry) {
                        return entry.operation.name == type;
@@ -1082,6 +1110,7 @@ private:
     std::map<std::string, std::pair<Vector, std::string>> namedArguments_;
     std::map<std::string, std::pair<std::string, std::string>> namedResources_;
     std::map<int, const Json*> nodes_;
+    std::optional<std::array<float, 2>> previewUv_;
     std::map<int, Vector> values_;
     std::set<int> active_;
 };
@@ -1119,7 +1148,9 @@ Result<ResolvedMaterialAsset> ResolveMaterial(const std::filesystem::path& proje
         }
         const auto extension = path->extension();
         const bool instance = extension == ".nxmatinstance";
-        if ((!instance && extension != ".nxmat") || (draft ? draft->size() : std::filesystem::file_size(*path)) > 65536) {
+        const bool materialTemplate = chain.empty() && extension == ".nxmattemplate";
+        if ((!instance && !materialTemplate && extension != ".nxmat") ||
+            (draft ? draft->size() : std::filesystem::file_size(*path)) > 65536) {
             return std::unexpected(InvalidMaterial(reference, "expected a material document under 64 KiB"));
         }
         if (chain.size() == 32 || std::ranges::any_of(chain, [&](const auto& parent) {
@@ -1129,7 +1160,12 @@ Result<ResolvedMaterialAsset> ResolveMaterial(const std::filesystem::path& proje
         }
 
         std::ifstream input(NativeFilePath(*path), std::ios::binary);
-        const auto document = draft ? Json::parse(*draft) : Json::parse(input);
+        auto document = draft ? Json::parse(*draft) : Json::parse(input);
+        if (materialTemplate) {
+            if (document.at("version") != 1) return std::unexpected(InvalidMaterial(reference, "unsupported template schema"));
+            auto material = document.at("material");
+            document = std::move(material);
+        }
         if (!document.is_object() || document.at("version") != 1) {
             return std::unexpected(InvalidMaterial(reference, "unsupported schema"));
         }
@@ -1647,6 +1683,35 @@ float NexusGraphNoise(float2 position, uint mode) {
         return source;
     } catch (const std::exception& exception) {
         return std::unexpected(InvalidMaterial({}, exception.what()));
+    }
+}
+
+Result<std::vector<std::array<float, 4>>> PreviewMaterialGraphNode(std::string_view contents,
+    int id, unsigned size, const MaterialOverride& inputs) {
+    if (size < 1 || size > 32 || contents.size() > 65536)
+        return std::unexpected(InvalidMaterial({}, "Inline preview exceeds its evaluation limit."));
+    try {
+        const auto asset = Json::parse(contents);
+        const auto& graph = asset.at("graph");
+        if (!graph.at("nodes").is_array() || graph.at("nodes").size() > 64)
+            return std::unexpected(InvalidMaterial({}, "Too many nodes for inline preview."));
+        const auto values = asset.value("parameters", Json::object()).value("graphValues", Json::object());
+        MaterialGraphEvaluator evaluator(graph, inputs, nullptr, nullptr, "node_", 0, nullptr, &values);
+        std::vector<std::array<float, 4>> pixels;
+        pixels.reserve(size * size);
+        const float span = static_cast<float>(size);
+        for (unsigned y = 0; y < size; ++y) {
+            for (unsigned x = 0; x < size; ++x) {
+                auto sample = evaluator.PreviewAt(id, (static_cast<float>(x) + .5f) / span,
+                    (static_cast<float>(y) + .5f) / span);
+                for (auto& channel : sample) channel = std::clamp(channel, 0.f, 1.f);
+                sample[3] = 1.f;
+                pixels.push_back(sample);
+            }
+        }
+        return pixels;
+    } catch (const std::exception& error) {
+        return std::unexpected(InvalidMaterial({}, error.what()));
     }
 }
 

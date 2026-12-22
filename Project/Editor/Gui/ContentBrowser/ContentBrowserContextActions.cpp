@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cstdio>
 #include "Platform/FileSystem/AtomicFile.h"
+#include "Graphics/Model/ModelAssetLibrary.h"
+#include <cctype>
 
 namespace NexusEngine {
 bool ContentBrowserPanel::CanCopyFiles() const {
@@ -214,6 +216,39 @@ void ContentBrowserPanel::DrawEntryActions(const EditorContext &context, const A
         }
     }
     const auto extension = entry.path.extension();
+    auto modelExtension = AssetCatalog::Utf8(extension);
+    std::ranges::transform(modelExtension, modelExtension.begin(), [](unsigned char value) {
+        return static_cast<char>(std::tolower(value));
+    });
+    const bool projectModel = context.content && entryRoot && !services_->roots[*entryRoot].readOnly &&
+        !assetRelative.empty() && !assetRelative.is_absolute() && *assetRelative.begin() != ".." &&
+        !entry.directory && (modelExtension == ".glb" || modelExtension == ".gltf");
+    if (projectModel && UI::IconMenuItem("scene.model", context.text.Text("cb.placeEditableModelNodes").c_str(),
+        false, state_.selection.size() == 1 && !context.session.IsPlaying())) {
+        const auto path = ResolveFileWithinRoot(context.content->Root(), AssetCatalog::Utf8(assetRelative));
+        if (!path) {
+            error_ = path.error().GetMessageText();
+        } else {
+            const auto reference = context.content->StableReference(*path);
+            if (!reference) {
+                error_ = reference.error().GetMessageText();
+            } else {
+                // Load through the same project-asset resolver as an ordinary Model entity.
+                ModelAssetLibrary assets(context.content->Root(), ModelAssetData{});
+                const auto model = assets.Model(*reference);
+                if (!model) {
+                    error_ = model.error().GetMessageText();
+                } else {
+                    const auto added = context.sceneEdits.PlaceModelNodes(AssetCatalog::Utf8(path->stem()), *reference, **model);
+                    if (!added) {
+                        error_ = added.error().GetMessageText();
+                    } else {
+                        services_->ClearSelection();
+                    }
+                }
+            }
+        }
+    }
     if ((extension == ".nxmat" || extension == ".nxmatinstance") && entryRoot &&
         (services_->roots[*entryRoot].engine || services_->roots[*entryRoot].id == "Content") &&
         UI::IconMenuItem("add", context.text.Text("material.createInstance").c_str(), false,

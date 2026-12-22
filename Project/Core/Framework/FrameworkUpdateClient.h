@@ -26,6 +26,7 @@ namespace NexusEngine {
         }
         /** \brief Graphics破棄前に借用参照を解除する。GPU/Windowの所有権は移さない */
         virtual void DetachGraphics() noexcept {}
+        virtual void SetFrameTiming(float, float, float) noexcept {}
 		[[nodiscard]] virtual Result<void> Update(float deltaTime) = 0;
 		/** \brief Update完了後にViewport寸法を使って描画入力を抽出する */
 		[[nodiscard]] virtual Result<void> PrepareRender(uint32_t width, uint32_t height) {

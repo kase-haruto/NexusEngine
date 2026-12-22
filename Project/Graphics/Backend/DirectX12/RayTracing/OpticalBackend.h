@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include "Graphics/RayTracing/OpticalSystem.h"
 #include "Graphics/Backend/DirectX12/RayTracing/RayTracingScene.h"
+#include "Graphics/Backend/DirectX12/RayTracing/OpticalPreparationCache.h"
 #include "Graphics/Resource/ConstantBuffer.h"
 #include "Graphics/Backend/DirectX12/Lighting/DDGIProcessor.h"
 
@@ -82,6 +83,7 @@ namespace NexusEngine {
 		CommandQueue* queue_ = nullptr; //< GraphicsSystem所有の同期先
 		BindlessDescriptorTable* bindless_ = nullptr; //< 既存共有Heap、非所有
 		RayTracingScene scene_;
+        OpticalPreparationCache preparationCache_;
 		Microsoft::WRL::ComPtr<ID3D12RootSignature> root_;
 		Microsoft::WRL::ComPtr<ID3D12StateObject> pipeline_;
 		Microsoft::WRL::ComPtr<ID3D12Resource> shaderTable_, output_;

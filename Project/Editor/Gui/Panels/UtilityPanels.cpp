@@ -1,4 +1,5 @@
 #include "UtilityPanels.h"
+#include "Editor/Gui/ViewportOverlayText.h"
 #include "Editor/Gui/Icons/EditorIcons.h"
 #include "Editor/Services/EditorCommandRegistry.h"
 #include "Editor/Services/SceneEditService.h"
@@ -14,6 +15,7 @@
 #include "Editor/Services/SceneEditService.h"
 #include "Editor/Core/EditorSession.h"
 #include "Foundation/Logging/Logger.h"
+#include "Graphics/Material/MaterialAsset.h"
 #include "Runtime/Scene/Components/CameraComponent.h"
 #include "Platform/FileSystem/AtomicFile.h"
 #include "ThirdParty/imgui/imgui.h"
@@ -395,7 +397,7 @@ namespace NexusEngine {
 			suggestionIndex_	= 0;
 			scrollToSuggestion_ = true;
 		}
-		suggestions_ = input.starts_with('/') && input.find_first_of(" \t\r\n") == input.npos
+		suggestions_ = input.starts_with('/') && input.find_first_of("\r\n") == input.npos
 						   ? console_.Complete(input)
 						   : std::vector<std::string>{};
 	}
@@ -465,7 +467,11 @@ namespace NexusEngine {
 		UpdateSuggestions(input_.data());
 		if(inputActive) suggestionsOpen_ = true;
 		if(suggestions_.empty()) suggestionsOpen_ = false;
-		if(execute && !suggestions_.empty()) {
+        const std::string_view typed{input_.data()};
+        const auto unprefixed = typed.starts_with('/') ? typed.substr(1) : typed;
+        const bool executeTyped = typed.ends_with(' ') || typed.ends_with('\t') ||
+            console_.HasCommand(unprefixed) || std::ranges::find(suggestions_, unprefixed) != suggestions_.end();
+		if(execute && !suggestions_.empty() && !executeTyped) {
 			pendingCompletion_ = '/' + suggestions_[suggestionIndex_] + ' ';
 			focusInput_		   = true;
 			execute			   = false;
@@ -549,6 +555,28 @@ namespace NexusEngine {
 			changed |= ImGui::Checkbox(context.text.Label("settings.viewportStartup", "viewportStartup").c_str(), &settings_.editor.viewport);
 		} else {
 			ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.43f);
+			int buffering = settings_.editor.tripleBuffering ? 1 : 0;
+			const auto bufferingChoices = context.text.Text("settings.doubleBuffering") + '\0' +
+				context.text.Text("settings.tripleBuffering") + '\0';
+			const auto displaySaveError = context.text.Label("settings.displaySaveFailed", "DisplaySettingsSaveError");
+			if (ImGui::Combo(context.text.Label("settings.backBufferCount", "backBufferCount").c_str(),
+				&buffering, bufferingChoices.c_str()) && !settings_.SetTripleBuffering(buffering == 1)) {
+				ImGui::OpenPopup(displaySaveError.c_str());
+			}
+			ImGui::TextWrapped("%s", context.text.Text("settings.backBufferCountHelp").c_str());
+			bool displayVSync = settings_.editor.displayVSync;
+			if (ImGui::Checkbox(context.text.Label("settings.displayVSync", "displayVSync").c_str(), &displayVSync) &&
+				!settings_.SetDisplayVSync(displayVSync)) {
+				ImGui::OpenPopup(displaySaveError.c_str());
+			}
+			ImGui::TextWrapped("%s", context.text.Text("settings.displayVSyncHelp").c_str());
+			if (ImGui::BeginPopupModal(displaySaveError.c_str(),
+				nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+				if (ImGui::Button(context.text.Label("close", "closeDisplaySettingsSaveError").c_str())) {
+					ImGui::CloseCurrentPopup();
+				}
+				ImGui::EndPopup();
+			}
             const char* modes[] = {"Off", "DDGI", "RTGI", "Baked"};
 			int			mode	= 0;
 			for(int i = 0; i < 4; ++i)
@@ -559,6 +587,25 @@ namespace NexusEngine {
 				changed					= true;
 			}
 			ImGui::TextWrapped("%s", context.text.Text("settings.giHelp").c_str());
+            ImGui::SeparatorText(context.text.Text("settings.experimentalCpuOptimizations").c_str());
+            ImGui::TextWrapped("%s", context.text.Text("settings.cpuOptimizationBaseline").c_str());
+            ImGui::TextWrapped("%s", context.text.Text("settings.cpuOptimizationHelp").c_str());
+            auto& editor = settings_.editor;
+            changed |= ImGui::Checkbox(context.text.Label("settings.retainedPreparationCpuOptimization", "retainedPreparationCpuOptimization").c_str(),
+                &editor.experimentalRetainedRenderPreparation);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                ImGui::SetTooltip("%s", context.text.Text("settings.retainedPreparationCpuOptimizationHelp").c_str());
+            changed |= ImGui::Checkbox(context.text.Label("settings.shadowCbvCpuOptimization", "shadowCbvCpuOptimization").c_str(),
+                &editor.experimentalShadowDrawConstantVaReuse);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                ImGui::SetTooltip("%s", context.text.Text("settings.shadowCbvCpuOptimizationHelp").c_str());
+            changed |= ImGui::Checkbox(context.text.Label("settings.meshBindingCpuOptimization", "meshBindingCpuOptimization").c_str(),
+                &editor.experimentalMeshletBindingReuse);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                ImGui::SetTooltip("%s", context.text.Text("settings.meshBindingCpuOptimizationHelp").c_str());
+            if (ImGui::Button(context.text.Label("settings.resetExperimentalCpuOptimizations", "resetExperimentalCpuOptimizations").c_str()))
+                changed |= editor.ResetExperimentalCpuOptimizations();
+
             rendering_(context.text);
             ImGui::PopItemWidth();
 		}
@@ -720,9 +767,7 @@ namespace NexusEngine {
                     (dropped->front().extension() == ".nxmat" || dropped->front().extension() == ".nxmatinstance")) {
                     const float x = (mouse.x - origin.x) / size.x;
                     const float y = (mouse.y - origin.y) / size.y;
-                    if (!tools_.SubmeshMode()) {
-                        ImGui::SetTooltip("%s", context.text.Text("viewport.submeshOff").c_str());
-                    } else if (payload->IsDelivery()) {
+                    if (payload->IsDelivery()) {
                         const auto& file = dropped->front();
                         auto reference = context.content->StableReference(file);
                         if (!reference && context.browser) {
@@ -734,13 +779,27 @@ namespace NexusEngine {
                                 }
                             }
                         }
-                        if (!reference || !tools_.AssignSubmeshMaterial(x, y, *reference)) {
-                            NEXUS_LOG_WARNING("ContentBrowser", "Drop one material onto a visible submesh.");
+                        std::filesystem::path engineContent;
+                        if (context.browser) {
+                            for (const auto& root : context.browser->roots) {
+                                if (root.engine) { engineContent = root.catalog->Root(); break; }
+                            }
+                        }
+                        if (!reference) {
+                            NEXUS_LOG_WARNING("ContentBrowser", "The dropped material is not a project or Engine Content asset.");
+                        } else if (const auto material = LoadMaterialAsset(context.content->Root(), engineContent, *reference);
+                                   !material) {
+                            NEXUS_LOG_WARNING("ContentBrowser", material.error().GetMessageText());
+                        } else if (!tools_.AssignDroppedMaterial(x, y, *reference)) {
+                            NEXUS_LOG_WARNING("ContentBrowser", "Drop one material onto a visible mesh in edit mode.");
                         } else if (context.browser) {
                             context.browser->ClearSelection();
                         }
-                    } else if (const auto hit = tools_.QuerySurface(x, y)) {
-                        ImGui::SetTooltip("Mesh %u / Submesh %u", hit->part.first, hit->part.second);
+                    } else if (tools_.SubmeshMode()) {
+                        if (const auto hit = tools_.QuerySurface(x, y))
+                            ImGui::SetTooltip("Mesh %u / Submesh %u", hit->part.first, hit->part.second);
+                    } else {
+                        ImGui::SetTooltip("%s", context.text.Text("viewport.materialDropObject").c_str());
                     }
                     ImGui::EndDragDropTarget();
                     return;
@@ -876,11 +935,14 @@ namespace NexusEngine {
 						static_cast<void>(key);
 						messages.push_back(item);
 					}
-					if(logs_)
-						if(auto snapshot = logs_->SnapshotIfChanged(logRevision_)) records_ = std::move(*snapshot);
+					if (logs_) {
+						if (auto snapshot = logs_->SnapshotWarningsIfChanged(logRevision_)) {
+							records_ = std::move(*snapshot);
+						}
+					}
 					const auto cutoff = std::chrono::system_clock::now() - std::chrono::seconds(8);
 					for(auto it = records_.rbegin(); it != records_.rend(); ++it) {
-						if(it->timestamp < cutoff || it->level < LogLevel::Warning) continue;
+						if(it->timestamp < cutoff) continue;
 						const std::string message = "[" + it->category + "] " + it->message;
 						if(std::ranges::none_of(messages, [&](const auto& item) { return item.text == message; }))
 							messages.push_back({message, it->level >= LogLevel::Error});
@@ -905,7 +967,13 @@ namespace NexusEngine {
                 // 小さな子Windowだけが入力を受ける。画像のItemを戻して、残りの領域は従来のPickingへ渡す。
                 ImGui::GetCurrentContext()->LastItemData = imageItem;
 				tools_.DrawOverlay(origin.x, origin.y, size.x, size.y,
-                                   inputBlocked);
+                                   inputBlocked || ImGui::GetDragDropPayload() != nullptr);
+                // Use the diagnostics' text origin. Live diagnostics stay first and keep their log action.
+                const auto windowPadding = ImGui::GetStyle().WindowPadding;
+                const float notesY = diagnosticOrigin.y + windowPadding.y + (showMessages ? diagnosticSize.y : 0.f);
+                const float notesBottom = origin.y + size.y * .65f;
+                tools_.DrawDebugText(diagnosticOrigin.x + windowPadding.x, notesY,
+                    diagnosticWidth - windowPadding.x * 2.f, notesBottom - notesY, context.text);
                 if (DrawContextMenu(context)) {
                     ImGui::SetCursorScreenPos(imageEnd);
                     return;
@@ -922,9 +990,10 @@ namespace NexusEngine {
 						std::replace(message.begin(), message.end(), '\r', ' ');
 						const auto label = context.text.Text(messages[i].error ? "log.error" : "log.warning") + " " + message;
 						const auto position = ImGui::GetCursorScreenPos();
-						ImGui::GetWindowDrawList()->AddText({position.x + 1, position.y + 1}, IM_COL32(0, 0, 0, 210), label.c_str());
-						ImGui::TextColored(messages[i].error ? ImVec4(1, .32f, .3f, 1) : ImVec4(1, .78f, .25f, 1),
-										   "%s", label.c_str());
+                        const auto color = ImGui::ColorConvertFloat4ToU32(messages[i].error
+                            ? ImVec4(1, .32f, .3f, 1) : ImVec4(1, .78f, .25f, 1));
+                        UI::DrawViewportOverlayText(*ImGui::GetWindowDrawList(), position, color, label.c_str());
+                        ImGui::Dummy(ImGui::CalcTextSize(label.c_str()));
 						if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s", messages[i].text.c_str());
 					}
 					ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));

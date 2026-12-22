@@ -1,13 +1,31 @@
 #pragma once
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 #include "ToolbarLayout.h"
+#include "EditorRayQualityPreset.h"
 #include "Terminal/TerminalSettings.h"
 #include "Runtime/Application/ProjectSettings.h"
 
 namespace NexusEngine {
+// Existing environment overrides are process-local QA controls; a missing or malformed override uses the project preference.
+struct EditorRetainedPreparationMode final {
+    bool draw = false;
+    bool requests = false;
+    [[nodiscard]] static constexpr EditorRetainedPreparationMode Resolve(bool projectOptIn,
+        std::optional<bool> drawOverride, std::optional<bool> requestsOverride) noexcept {
+        return {drawOverride.value_or(projectOptIn), requestsOverride.value_or(projectOptIn)};
+    }
+    constexpr bool operator==(const EditorRetainedPreparationMode&) const noexcept = default;
+    // A true result requires a cold boundary before either cache is used again.
+    constexpr bool Update(const EditorRetainedPreparationMode next) noexcept {
+        if (*this == next) return false;
+        *this = next;
+        return true;
+    }
+};
 /*-----------------------------------------------------------------------------------------
  * EditorSettingsStore
  * - User / Editor / Project設定の保存先と永続化を管理する
@@ -33,9 +51,24 @@ public:
     } user;
     struct Editor {
         std::string giMode = "Off"; //< Off / DDGI / RTGI / Baked
+        EditorRayQuality rayQualityPreset; // Empty for all existing projects: preserves authored and live settings.
         bool grid = true; //< Grid表示
         bool gizmo = true; //< トランスフォームGizmo表示
         bool viewport = true; //< Viewport初期表示
+        // CPU-only Editor viewport experiments. Missing or malformed configuration leaves them off.
+        bool experimentalShadowDrawConstantVaReuse = false;
+        bool experimentalMeshletBindingReuse = false;
+        bool experimentalRetainedRenderPreparation = false;
+        bool tripleBuffering = false; //< 既存末尾パディングに置く。次回起動で使用する共有表示設定。
+        bool displayVSync = true; //< 起動時の垂直同期。セッション中の一時上書きとは別。
+        bool ResetExperimentalCpuOptimizations() noexcept {
+            const bool changed = experimentalShadowDrawConstantVaReuse || experimentalMeshletBindingReuse ||
+                experimentalRetainedRenderPreparation;
+            experimentalShadowDrawConstantVaReuse = false;
+            experimentalMeshletBindingReuse = false;
+            experimentalRetainedRenderPreparation = false;
+            return changed;
+        }
     } editor;
     using Project = ProjectSettings;
     Project project;
@@ -47,6 +80,9 @@ public:
     [[nodiscard]] bool SaveProject() const;
     /** \brief エディタ動作設定を明示的に保存する */
     [[nodiscard]] bool SaveEditor() const;
+    /** \brief プロジェクト共有のバックバッファ数を保存し、成功時だけ設定値を更新する。 */
+    [[nodiscard]] bool SetTripleBuffering(bool enabled);
+    [[nodiscard]] bool SetDisplayVSync(bool enabled);
     [[nodiscard]] const std::filesystem::path& UserDirectory() const { return userDirectory_; }
     const std::filesystem::path &ProjectDirectory() const noexcept;
 

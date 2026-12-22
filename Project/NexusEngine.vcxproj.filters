@@ -109,6 +109,9 @@
     <ClCompile Include="Core\Framework\NexusFramework.cpp">
       <Filter>Core\Framework</Filter>
     </ClCompile>
+    <ClCompile Include="Runtime\Application\DisplaySettings.cpp">
+      <Filter>Runtime</Filter>
+    </ClCompile>
     <ClCompile Include="Foundation\Error\Error.cpp">
       <Filter>Foundation\Error</Filter>
     </ClCompile>
@@ -319,6 +322,9 @@
     </ClInclude>
     <ClInclude Include="Core\Framework\NexusFramework.h">
       <Filter>Core\Framework</Filter>
+    </ClInclude>
+    <ClInclude Include="Runtime\Application\DisplaySettings.h">
+      <Filter>Runtime</Filter>
     </ClInclude>
     <ClInclude Include="Foundation\Error\Error.h">
       <Filter>Foundation\Error</Filter>
@@ -621,6 +627,8 @@
     <None Include="Shaders\Shadow\Depth.VS.hlsl" />
     <None Include="Shaders\Shadow\Resolve.CS.hlsl" />
     <None Include="Shaders\RayTracing\Shadow.hlsl" />
+    <None Include="Shaders\RayTracing\ShadowAlpha.hlsl" />
+    <None Include="Shaders\Shadow\ShadowMapVisibility.hlsli" />
   </ItemGroup>
   <ItemGroup>
     <Filter Include="Runtime\Level">
