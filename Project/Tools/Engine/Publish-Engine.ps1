@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory=$true)][string]$Destination,
     [Parameter(Mandatory=$true)][string]$EngineId,
     [Parameter(Mandatory=$true)][string]$Version,
-    [string]$MonoRoot = $env:NEXUS_MONO_ROOT
+    [string]$MonoRoot
 )
 $ErrorActionPreference = 'Stop'
 $sourceFile = [IO.Path]::GetFullPath($SourceManifest)
@@ -27,12 +27,18 @@ if(-not $parent) { throw 'Installed Engine destination needs a parent directory.
 # Installed templates use Mono even without a separately installed SDK.
 # Validate before compiling or creating staging; bundled files enter inventory below.
 # A launcher already running may have inherited its environment before Mono was configured.
-if(-not $MonoRoot) { $MonoRoot = [Environment]::GetEnvironmentVariable('NEXUS_MONO_ROOT', 'User') }
-if(-not $MonoRoot) { $MonoRoot = [Environment]::GetEnvironmentVariable('NEXUS_MONO_ROOT', 'Machine') }
-if(-not $MonoRoot) { $MonoRoot = Join-Path $sdkSource 'ThirdParty/Mono/Runtime' }
 $monoDeployment = Join-Path $sdkSource 'Tools/Project/Deploy-MonoRuntime.ps1'
-if(-not [IO.Directory]::Exists($MonoRoot)) { throw 'Publishing requires the official Mono x64 SDK. Set -MonoRoot or NEXUS_MONO_ROOT; the runtime will be bundled for launcher users.' }
-& $monoDeployment -MonoRoot $MonoRoot -ValidateOnly
+. (Join-Path $PSScriptRoot 'Resolve-PublishMonoRoot.ps1')
+$candidates = [ordered]@{}
+if(-not $PSBoundParameters.ContainsKey('MonoRoot')) {
+    foreach($scope in @('Process','User','Machine')) {
+        $candidates["NEXUS_MONO_ROOT ($scope)"] = [Environment]::GetEnvironmentVariable('NEXUS_MONO_ROOT', $scope)
+    }
+    $candidates['bundled runtime'] = Join-Path $sdkSource 'ThirdParty/Mono/Runtime'
+}
+$resolvedMono = Resolve-PublishMonoRoot -DeploymentScript $monoDeployment -Explicit $PSBoundParameters.ContainsKey('MonoRoot') -ExplicitRoot $MonoRoot -Candidates $candidates
+$MonoRoot = $resolvedMono.Root
+Write-Verbose "Using Mono SDK from $($resolvedMono.Source): $MonoRoot"
 [IO.Directory]::CreateDirectory($parent) | Out-Null
 $staging = Join-Path $parent ('.nexus-install-' + [guid]::NewGuid().ToString())
 [IO.Directory]::CreateDirectory($staging) | Out-Null

@@ -1,4 +1,9 @@
 {
+  "engines/nexus-2.0.8-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-60994f038c6d/nexus-2.0.8-Release.zip",
+    "sha256": "c39a66e5636c61e30e1c6fe3da5b08f2dba2dec2e5d8afd9041ce719d46a00b1",
+    "bytes": 225259507
+  },
   "engines/nexus-2.0.7-Release.zip": {
     "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-51c56e584c69/nexus-2.0.7-Release.zip",
     "sha256": "ed26f1abbc10cbb58201695e5fa27e0c08ac6a3c91ab1002d6c6f07eba717d13",
@@ -305,10 +310,10 @@
     "version": "1.0.0-dffe159ef2b5",
     "changes": "NexusEngine Launcher のインストーラー"
   },
-  "engines/nexus-2.0.8-Release.zip": {
-    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-60994f038c6d/nexus-2.0.8-Release.zip",
-    "bytes": 225259507,
-    "sha256": "c39a66e5636c61e30e1c6fe3da5b08f2dba2dec2e5d8afd9041ce719d46a00b1",
-    "version": "2.0.8"
+  "engines/nexus-2.0.9-Release.zip": {
+    "url": "https://github.com/kase-haruto/NexusEngine/releases/download/distribution-43340e83774f/nexus-2.0.9-Release.zip",
+    "bytes": 229319853,
+    "sha256": "d64160ec318a70fdeb10c22b572a567d7569285e84440e287f2f17466a3136d2",
+    "version": "2.0.9"
   }
 }

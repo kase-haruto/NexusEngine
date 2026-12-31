@@ -31,9 +31,72 @@ function Invoke-Expected([string[]]$Arguments,[int]$Expected = 0) {
 }
 $null = Invoke-Expected @('engine-register',$file,$registry)
 $null = Invoke-Expected @('engine-register',$file,$registry)
-$unexpectedCpp = @(Get-ChildItem -LiteralPath (Join-Path $clone 'SDK') -Recurse -Filter '*.cpp' | Where-Object { $_.FullName -ne (Join-Path $clone 'SDK/Public/Nexus/GameInputActions.cpp') })
-if($unexpectedCpp.Count) { throw 'Installed SDK contains Engine implementation cpp files.' }
-if(-not (Test-Path -LiteralPath (Join-Path $clone 'SDK/Public/Nexus/GameInputActions.cpp'))) { throw 'Installed SDK is missing the public Input Actions facade implementation.' }
+# SDK 2.1 adds only the exact four matching ImGui core translation units for
+# independently compiled Editor plugins, not arbitrary Engine implementation source.
+$installed = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+$installedVersion = [version]($installed.version -replace '[-+].*$','')
+$expectsPluginSdk = $installedVersion -ge [version]'2.1.0' -or
+    (Test-Path -LiteralPath (Join-Path $clone 'SDK/Public/Nexus/EditorPlugin.h') -PathType Leaf)
+$allowedCpp = @('SDK/Public/Nexus/GameInputActions.cpp')
+$requiredPlugin = @()
+if($expectsPluginSdk) {
+    $allowedCpp += @('SDK/ThirdParty/imgui/imgui.cpp','SDK/ThirdParty/imgui/imgui_draw.cpp',
+        'SDK/ThirdParty/imgui/imgui_tables.cpp','SDK/ThirdParty/imgui/imgui_widgets.cpp')
+    $requiredPlugin = @('SDK/Public/Nexus/EditorPlugin.h','SDK/Build/Nexus.EditorPlugin.props',
+        'SDK/Tools/Project/Build-EditorPlugin.ps1','SDK/ThirdParty/imgui/imgui.h',
+        'SDK/ThirdParty/imgui/imgui_internal.h','SDK/ThirdParty/imgui/imconfig.h',
+        'SDK/ThirdParty/imgui/imstb_rectpack.h','SDK/ThirdParty/imgui/imstb_textedit.h',
+        'SDK/ThirdParty/imgui/imstb_truetype.h','SDK/ThirdParty/imgui/VERSION.txt',
+        'SDK/ThirdParty/imgui/LICENSE.txt','Templates/Samples/EditorPlugin/CounterExample.cpp',
+        'Templates/Samples/EditorPlugin/plugin.json','Templates/Samples/EditorPlugin/Plugin.vcxproj',
+        'Templates/Samples/EditorPlugin/README.md')
+}
+function Assert-SdkSourceContract {
+    $sdkSource = Join-Path $clone 'SDK'
+    $actualCpp = @(Get-ChildItem -LiteralPath $sdkSource -Recurse -File -Filter '*.cpp' | ForEach-Object {
+        $_.FullName.Substring($clone.Length + 1).Replace('\','/')
+    })
+    $unexpected = @($actualCpp | Where-Object { $_ -cnotin $allowedCpp })
+    if($unexpected.Count) { throw ('Installed SDK contains unapproved implementation cpp: ' + ($unexpected -join ', ')) }
+    foreach($relative in @($allowedCpp) + @($requiredPlugin)) {
+        $required = Join-Path $clone $relative
+        if(-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Missing expected SDK source or plugin file: $relative" }
+        $digest = (Get-FileHash -LiteralPath $required -Algorithm SHA256).Hash.ToLowerInvariant()
+        $record = $installed.inventory.PSObject.Properties[$relative]
+        if(-not $record -or $record.Value -cne $digest) { throw "Expected SDK file is missing from inventory or changed: $relative" }
+    }
+}
+Assert-SdkSourceContract
+# Positive allowlist and independent negative examples in the owned clone.
+# Do not execute any plugin DLL in this source/inventory test.
+$unexpectedPath = Join-Path $clone 'SDK/Editor/UnexpectedImplementation.cpp'
+if(Test-Path -LiteralPath $unexpectedPath) { throw 'SDK test injection path already exists.' }
+if([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($unexpectedPath)) -ne (Join-Path $clone 'SDK/Editor')) {
+    throw 'Unsafe SDK test injection path.'
+}
+try {
+    [IO.File]::WriteAllText($unexpectedPath,'// Intentional unexpected implementation for the owned SDK test clone.', $utf8)
+    $rejected = $false
+    try { Assert-SdkSourceContract } catch { $rejected = $_.Exception.Message -match 'contains unapproved implementation cpp' }
+    if(-not $rejected) { throw 'Unexpected implementation CPP was not rejected.' }
+} finally {
+    if(Test-Path -LiteralPath $unexpectedPath) { Remove-Item -LiteralPath $unexpectedPath }
+}
+$missingSource = Join-Path $clone $allowedCpp[-1]
+$hiddenSource = $missingSource + '.testmissing'
+if((Test-Path -LiteralPath $hiddenSource) -or -not (Test-Path -LiteralPath $missingSource -PathType Leaf)) { throw 'Invalid missing-source test fixture.' }
+if(-not [IO.Path]::GetFullPath($missingSource).StartsWith($clone + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Unsafe SDK missing-source test path.'
+}
+try {
+    Move-Item -LiteralPath $missingSource -Destination $hiddenSource
+    $rejected = $false
+    try { Assert-SdkSourceContract } catch { $rejected = $_.Exception.Message -match 'Missing expected SDK source or plugin file' }
+    if(-not $rejected) { throw 'Missing expected source was not rejected.' }
+} finally {
+    if(Test-Path -LiteralPath $hiddenSource) { Move-Item -LiteralPath $hiddenSource -Destination $missingSource }
+}
+Assert-SdkSourceContract
 if(Test-Path -LiteralPath (Join-Path $clone 'SDK/Runtime/Reflection/Generated/GeneratedReflection.h')) { throw 'Installed SDK exported the legacy Game-dependent reflection header.' }
 $gameIncludes = @(Get-ChildItem -LiteralPath (Join-Path $clone 'SDK') -Recurse -File | Where-Object { $_.Extension -in @('.h','.hpp','.inl') } | Select-String -Pattern '#\s*include\s*["<](Game|Samples)[/\\]')
 if($gameIncludes.Count) { throw 'Installed SDK public headers depend on a specific Game/Sample.' }
@@ -96,4 +159,4 @@ if($DevelopmentManifest) {
     $null = Invoke-Expected @('engine-publish',[IO.Path]::GetFullPath($DevelopmentManifest),$clone,'must-not-replace','9.9.9') 1
     if([IO.File]::ReadAllText($file) -cne $manifestBytes) { throw 'Publishing changed an existing installation.' }
 }
-Write-Output "PASS: Installed versions coexist; copied SDK has no Engine cpp; changed/missing-inventory/untracked files and overwrite are rejected. Artifacts: $root"
+Write-Output "PASS: Installed versions coexist; copied SDK has exactly its approved public facade and matching plugin ImGui sources; changed/missing-inventory/untracked files and overwrite are rejected. Artifacts: $root"

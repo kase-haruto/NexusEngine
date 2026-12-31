@@ -578,3 +578,58 @@ void ContentBrowserResponsiveIntegration() {
     std::free(previous);
     std::cout << "PASS: Responsive Content Browser actual toolbar, UTF-8 search, asset selection, visual modes and Sources.\n";
 }
+
+// ContentBrowserの実Open resolverと既存DocumentServiceの未保存保護を通す。
+void ContentBrowserNestedLevelOpenIntegration() {
+    const auto uuid = CreateUuid();
+    assert(uuid);
+    const auto project = std::filesystem::absolute("Generated/ContentBrowserNestedLevelTests") / *uuid;
+    const auto levels = project / "Levels";
+    const auto nested = levels / L"確認用" / "Blockout";
+    std::filesystem::create_directories(nested);
+    Fixture f;
+    assert(f.edits.Create("Entity"));
+    const auto entity = f.session.GetSelection();
+    const auto modern = nested / "Nested.LEVEL";
+    assert(f.documents.Save(modern) && !f.documents.IsDirty());
+    const auto legacy = nested / "Legacy.JSON";
+    const auto external = project / "Outside.level";
+    std::filesystem::copy_file(modern, legacy);
+    std::filesystem::copy_file(modern, external);
+    const auto settings = nested / "Settings.JSON";
+    const auto falseSignature = nested / "False.json";
+    const auto malformed = nested / "Malformed.json";
+    std::ofstream(settings) << R"({"format":"NEXUS_LEVEL"})";
+    std::ofstream(falseSignature) << "NEXUS_LEVEL_EXTRA 20";
+    std::ofstream(malformed) << "NEXUS_LEVEL 999999";
+    const auto resolve = [&](const auto& path) {
+        return ContentBrowserActions::ResolveLevelForOpen(levels, path);
+    };
+    assert(resolve(modern) && resolve(legacy));
+    assert(!resolve(settings) && !resolve(falseSignature) && !resolve(external));
+    assert(!resolve(levels / ".." / "Outside.level"));
+    assert(!resolve(nested / "Missing.level") && !resolve(nested));
+    assert(!resolve(nested / "Normal.nxmat")); // 通常のfallback dispatch契約
+    // 旧形式が識別された場合も、無効なversionは既存documentによって拒否される。
+    assert(resolve(malformed));
+    f.documents.Request(EditorDocumentService::Action::Open, *resolve(malformed));
+    assert(!f.documents.Error().empty());
+    assert(f.session.GetLevel()->FindEntity(entity).IsAlive());
+    f.documents.Request(EditorDocumentService::Action::Open, *resolve(legacy));
+    assert(f.documents.Error().empty() && f.session.GetLevel()->FindEntity(entity).IsAlive());
+    assert(f.session.GetLevelDocument()->GetFilePath() == *resolve(legacy));
+    assert(f.edits.Create("Entity"));
+    f.documents.Request(EditorDocumentService::Action::Open, *resolve(modern));
+    assert(f.documents.ConfirmationRequired());
+    f.documents.Cancel();
+    assert(f.documents.IsDirty() && f.session.GetLevelDocument()->GetFilePath() == *resolve(legacy));
+
+    // symlink作成権限があるWindowsでは、Levels外へのリンクもresolverで拒否する。
+    std::error_code error;
+    const auto escape = nested / "Escape.level";
+    std::filesystem::create_symlink(external, escape, error);
+    if (!error) {
+        assert(!resolve(escape));
+    }
+    std::cout << "PASS: Nested Level open, case-insensitive extensions, legacy signature, containment and document confirmation.\n";
+}

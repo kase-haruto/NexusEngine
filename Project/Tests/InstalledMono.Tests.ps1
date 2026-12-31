@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 $workspace = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $root = Join-Path $workspace ('Generated/InstalledMonoTests/' + [guid]::NewGuid().ToString('N'))
 $sdk = Join-Path $root 'Installed SDK'
@@ -33,6 +33,23 @@ Expect-Failure { & $deploy -MonoRoot $mono } 'OutputDirectory is required'
 $incomplete = Join-Path $root 'Incomplete SDK'
 foreach($relative in $required[0..3]) { Write-Fixture (Join-Path $incomplete $relative) }
 Expect-Failure { & $deploy -MonoRoot $incomplete -ValidateOnly } 'lib/mono/gac'
+
+# Exercise the publisher's real resolver, with simulated scopes rather than modifying User/Machine environment.
+. (Join-Path $workspace 'Project/Tools/Engine/Resolve-PublishMonoRoot.ps1')
+$missing = Join-Path $root 'Missing'
+$empty = Join-Path $root 'Empty SDK'
+[IO.Directory]::CreateDirectory($empty) | Out-Null
+$selected = Resolve-PublishMonoRoot -DeploymentScript $deploy -Explicit $false -Candidates ([ordered]@{ Process=$missing; User=$incomplete; Machine=$mono; Bundled=$output })
+if($selected.Root -cne $mono -or $selected.Source -cne 'Machine') { throw 'Did not skip missing/incomplete environment SDKs.' }
+$selected = Resolve-PublishMonoRoot -DeploymentScript $deploy -Explicit $false -Candidates ([ordered]@{ Process=$mono; User=$output; Bundled=$output })
+if($selected.Root -cne $mono -or $selected.Source -cne 'Process') { throw 'Valid process SDK lost precedence.' }
+$selected = Resolve-PublishMonoRoot -DeploymentScript $deploy -Explicit $false -Candidates ([ordered]@{ Process=$null; User=$empty; Machine=$missing; Bundled=$output })
+if($selected.Root -cne $output -or $selected.Source -cne 'Bundled') { throw 'Valid bundled SDK fallback failed.' }
+$selected = Resolve-PublishMonoRoot -DeploymentScript $deploy -Explicit $true -ExplicitRoot $mono -Candidates ([ordered]@{ Process=$output })
+if($selected.Root -cne $mono -or $selected.Source -cne '-MonoRoot') { throw 'Explicit SDK lost precedence.' }
+Expect-Failure { Resolve-PublishMonoRoot -DeploymentScript $deploy -Explicit $true -ExplicitRoot $incomplete -Candidates ([ordered]@{ Process=$mono }) } 'lib/mono/gac'
+Expect-Failure { Resolve-PublishMonoRoot -DeploymentScript $deploy -Explicit $true -ExplicitRoot '' -Candidates ([ordered]@{ Process=$mono }) } 'Publishing requires the official Mono x64 SDK'
+Expect-Failure { Resolve-PublishMonoRoot -DeploymentScript $deploy -Explicit $false -Candidates ([ordered]@{ Process=$empty; User=$incomplete; Machine=$missing }) } 'User: Incomplete Mono SDK: lib/mono/gac'
 
 # Publishing fails before native builds or staging when the author lacks Mono.
 $source = Join-Path $root 'Development'

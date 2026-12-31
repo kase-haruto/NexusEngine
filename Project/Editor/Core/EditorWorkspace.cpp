@@ -30,6 +30,7 @@
 #include "Platform/Development/LiveCodingAgent.h"
 #include "Tools/Project/SourceCodeEditor.h"
 #include "Editor/Services/SourceFileActions.h"
+#include "Editor/Services/ContentBrowserActions.h"
 #include <stdexcept>
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -339,10 +340,12 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
                 return std::make_unique<ContentBrowserPanel>(
                     *assets_,
                     [this, project](const auto &path) {
-                        if ((path.extension() == ".json" || path.extension() == ".level") &&
-                            path.parent_path() == levels_->Root()) {
-                            OpenLevel(path);
-                        } else if (path.extension() == ".nxprefab" && ResolveFileWithinRoot(assets_->Root(),
+                        const auto extension = path.extension();
+                        if (const auto levelPath = ContentBrowserActions::ResolveLevelForOpen(levels_->Root(), path)) {
+                            OpenLevel(*levelPath);
+                            return;
+                        }
+                        if (extension == ".nxprefab" && ResolveFileWithinRoot(assets_->Root(),
                                    AssetCatalog::Utf8(path.lexically_relative(assets_->Root())))) {
                             pendingPrefab_ = path;
                         } else if (path.extension() == ".nxmat" || path.extension() == ".nxmatinstance") {

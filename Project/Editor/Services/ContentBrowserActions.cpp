@@ -1,5 +1,7 @@
 #include "ContentBrowserActions.h"
 #include <algorithm>
+#include <fstream>
+#include <cwchar>
 #include "Platform/FileSystem/AtomicFile.h"
 #include "Foundation/Utility/String/ConvertString.h"
 #ifndef NOMINMAX
@@ -14,6 +16,36 @@
 #pragma comment(lib, "ole32.lib")
 
 namespace NexusEngine {
+std::optional<std::filesystem::path> ContentBrowserActions::ResolveLevelForOpen(
+    const std::filesystem::path &levelsRoot, const std::filesystem::path &file) {
+    const auto extension = file.extension().wstring();
+    if (_wcsicmp(extension.c_str(), L".level") != 0 && _wcsicmp(extension.c_str(), L".json") != 0) {
+        return {};
+    }
+    // 子folderでも、正規化されたリンク先がLevels外へ出る場合は既存resolverで拒否する。
+    const auto level = ResolveFileWithinRoot(levelsRoot, AssetCatalog::Utf8(file.lexically_relative(levelsRoot)));
+    std::error_code error;
+    if (!level || !std::filesystem::is_regular_file(NativeFilePath(*level), error) || error) {
+        return {};
+    }
+    const auto actualExtension = level->extension().wstring();
+    if (_wcsicmp(actualExtension.c_str(), L".level") == 0) {
+        return *level;
+    }
+    if (_wcsicmp(actualExtension.c_str(), L".json") != 0) {
+        return {};
+    }
+    // 旧形式はJSON本体ではなくNEXUS_LEVELのテキスト。識別子だけを検査し、
+    // version・本文の完全な検証は既存LevelSerializer/DocumentServiceへ委ねる。
+    std::ifstream input(NativeFilePath(*level));
+    std::string token;
+    input.width(12);
+    if ((input >> token) && token == "NEXUS_LEVEL") {
+        return *level;
+    }
+    return {};
+}
+
 Result<void> ContentBrowserActions::CreateFolder(AssetCatalog &catalog, const std::filesystem::path &parent,
                                                  std::string_view name) {
     if (name.empty() || name == "." || name == ".." || name.starts_with(".nexus") || name.back() == '.' ||

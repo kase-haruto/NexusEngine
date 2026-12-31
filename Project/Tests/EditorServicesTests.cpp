@@ -2301,6 +2301,10 @@ int main(int argc, char** argv) {
         ContentBrowserIconTests();
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--nested-level-open") {
+        ContentBrowserNestedLevelOpenIntegration();
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--content-browser-ui") {
         ContentBrowserViewIntegration();
         ContentBrowserResponsiveIntegration();
