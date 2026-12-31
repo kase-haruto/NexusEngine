@@ -1,7 +1,9 @@
+#include "ThirdParty/imnodes/imnodes_internal.h"
 #include "Editor/Gui/Nodes/NodeEditor.h"
 #include "Graphics/Material/MaterialGraphDefaults.h"
 #include "Editor/Gui/Widgets/PreviewOrbit.h"
-#include "ThirdParty/imnodes/imnodes.h"
+#include "Editor/ImGui/ImGuiStyle.h"
+#include "Editor/Services/LocalizationService.h"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -70,6 +72,139 @@ void CheckSharedPreviewCamera(ImGuiIO& io) {
         "Preview focus did not restore framing while retaining the orbit.");
 }
 }
+
+void CheckNodeUtilities(ImGuiIO& io) {
+    LocalizationService text;
+    ExpectNodes(text.Load("Project/Resources/Editor/Localization"), "Node localization not loaded.");
+    const std::vector<UI::PaletteEntry> entries{
+        {1, "Vector Multiply", "Math", "multiply 乗算"},
+        {2, "Multiply", "Math", "mul 乗算"},
+        {3, "Scale", "Math", "multiply 乗算"},
+        {4, "Multiply Texture", "Texture", "画像"},
+        {5, "Blend", "Texture", "画像 合成"}
+    };
+    const auto hits = UI::RankPaletteEntries(entries, "MULTI math");
+    ExpectNodes(hits == std::vector<size_t>{1,0,2}, "Palette case/AND/prefix ranking changed.");
+    ExpectNodes(UI::RankPaletteEntries(entries, "乗算　MATH") == std::vector<size_t>{0,1,2},
+        "Japanese alias and full-width separator were not matched.");
+    ExpectNodes(UI::RankPaletteEntries(entries, "not present").empty(), "Unknown query produced a fake result.");
+    ExpectNodes(UI::RankPaletteEntries(entries, "").size() == entries.size(), "Empty palette query hid items.");
+
+    UI::NodeEditor first, second;
+    first.AddComment({2,1,2}, "Test");
+    first.AddComment({1,2}, "Duplicate");
+    first.AddComment({}, "");
+    first.AddComment({2,3}, "Prune");
+    ExpectNodes(first.CommentCount() == 2 && second.CommentCount() == 0, "Comment duplicate/context isolation failed.");
+    first.PruneComments({2});
+    ExpectNodes(first.CommentCount() == 1, "Comment prune did not remove duplicate survivors.");
+    first.PruneComments({});
+    ExpectNodes(first.CommentCount() == 0, "Empty comments survived prune.");
+    first.AddComment({1}, "Old graph");
+    first.ClearGroups();
+    ExpectNodes(first.CommentCount() == 0, "Replacing graph did not clear comments.");
+
+    const auto checkFrame = [&](bool light, bool small) {
+        UI::ApplyEditorStyle({light, 18.f, 1.5f});
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({20,20});
+        ImGui::SetNextWindowSize({small ? 340.f : 820.f, 620.f});
+        ImGui::Begin("Navigation controls", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        UI::NodeEditorSession session(first);
+        const auto actions = first.Navigation(1.f, true, text);
+        ImGui::BeginChild("NavCanvas", {0, small ? 100.f : 400.f});
+        {
+            UI::NodeEditorCanvas canvas(first);
+            const auto accent = ImGui::ColorConvertFloat4ToU32(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark));
+            ExpectNodes(first.Theme().selection == accent, "Node selection does not match editor accent.");
+            const auto grid = ImGui::ColorConvertFloat4ToU32(ImGui::GetStyleColorVec4(ImGuiCol_ChildBg));
+            ExpectNodes(first.Theme().grid == grid, "Node grid did not follow the editor theme.");
+            first.SetNodePosition(1,{40.f,40.f});
+            DrawNode(first);
+            first.MiniMap();
+            const bool enabled = first.NativeContext()->EditorCtx->MiniMapEnabled;
+            ExpectNodes(enabled == (first.MiniMapVisible() && !small), "Minimap toggle/size restriction failed.");
+            canvas.Close();
+        }
+        ImGui::EndChild();
+        ImGui::End();
+        ImGui::Render();
+        return actions;
+    };
+    checkFrame(false, false);
+    checkFrame(false, false);
+    auto* window = ImGui::FindWindowByName("Navigation controls");
+    ExpectNodes(window != nullptr, "Node navigation window unavailable.");
+    const void* context = first.NativeContext();
+    const auto seed = ImHashData(&context, sizeof(context), window->ID);
+    const auto activate = [&](const char* id) {
+        ImGui::FocusWindow(window);
+        ImGui::ActivateItemByID(ImHashStr(id, 0, seed));
+        return checkFrame(false, false);
+    };
+    const auto fitAll = activate("###NodeFitAll");
+    ExpectNodes(fitAll.frameAll && !fitAll.frameSelection, "Frame-all control not routed.");
+    const auto fitSelection = activate("###NodeFitSelection");
+    ExpectNodes(fitSelection.frameSelection, "Frame-selection control not routed.");
+    const auto zoomIn = activate("###NodeZoomIn");
+    ExpectNodes(zoomIn.requestedZoom > 1.f, "Zoom-in control not routed.");
+    activate("###NodeMiniMap");
+    ExpectNodes(!first.MiniMapVisible() && second.MiniMapVisible(), "Minimap toggle leaked to another editor.");
+    checkFrame(true, true);
+    checkFrame(true, true);
+    ExpectNodes(window->ScrollMax.x < 1.f, "Narrow navigation caused horizontal overflow.");
+    activate("###NodeMiniMap");
+    ExpectNodes(first.MiniMapVisible(), "Minimap toggle could not be restored.");
+    UI::ApplyEditorStyle();
+
+    // 実Popupの検索欄に文字を入力し、IME/検索Enterが直接ノード作成しないことを確認する。
+    const auto previousFlags = io.ConfigFlags;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    const auto paletteFrame = [&](bool open = false) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({20,20});
+        ImGui::SetNextWindowSize({640,520});
+        ImGui::Begin("Palette input test", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        UI::NodeEditorSession session(first);
+        int result = -1;
+        if (open) {
+            ImGui::OpenPopup("Palette input");
+        }
+        if (ImGui::BeginPopup("Palette input")) {
+            result = first.Palette(entries, &text);
+            ImGui::EndPopup();
+        }
+        ImGui::End();
+        ImGui::Render();
+        return result;
+    };
+    ExpectNodes(paletteFrame(true) < 0 && paletteFrame() < 0, "Opening a palette created an item.");
+    io.AddInputCharactersUTF8("MULTI math");
+    ExpectNodes(paletteFrame() < 0, "Typing a node query created a node.");
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    ExpectNodes(paletteFrame() < 0, "Search Enter activated a node before explicit result selection.");
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    ExpectNodes(paletteFrame() < 0, "Search key release created a node.");
+    // 検索を抜けてから実Selectableの明示的なnavigation activateを送る。
+    ImGuiWindow* paletteRows = nullptr;
+    for (auto* candidate : ImGui::GetCurrentContext()->Windows) {
+        if (candidate->Active && std::string_view(candidate->Name).find("Node palette") != std::string_view::npos) {
+            paletteRows = candidate;
+        }
+    }
+    ExpectNodes(paletteRows != nullptr, "Palette result child not found.");
+    const int key = 2;
+    const auto itemSeed = ImHashData(&key, sizeof(key), paletteRows->ID);
+    ImGui::FocusWindow(paletteRows);
+    ImGui::ActivateItemByID(ImHashStr("###PaletteItem", 0, itemSeed));
+    auto picked = paletteFrame();
+    if (picked < 0) {
+        picked = paletteFrame();
+    }
+    ExpectNodes(picked == key, "Explicit palette result activation did not choose the matched node.");
+    io.ConfigFlags = previousFlags;
+}
+
 void RunNodeEditorTests() {
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
@@ -160,6 +295,7 @@ void RunNodeEditorTests() {
             ImGui::Render();
         }
     }
+    CheckNodeUtilities(io);
     CheckSharedPreviewCamera(io);
     ImGui::DestroyContext();
     std::cout << "PASS: shared preview right drag, middle drag, wheel zoom and focus\n";

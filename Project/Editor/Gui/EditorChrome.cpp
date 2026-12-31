@@ -160,6 +160,9 @@ namespace NexusEngine {
 		bool		 first		  = true;
         float drawnBottom = contentStart.y;
 		for(auto& entry : entries_) {
+			if (entry.section.visible && !entry.section.visible()) {
+				continue;
+			}
 			// フォントサイズや言語の変更を毎フレーム反映し、固定ピクセル幅には依存しない。
 			const float width		  = entry.labelKey.empty() ? entry.section.minimumWidthEm * ImGui::GetFontSize() :
                 (UI::FindEditorIcon(entry.section.id) ? ImGui::GetFontSize() : ImGui::CalcTextSize(text.Text(entry.labelKey).c_str()).x) + ImGui::GetStyle().FramePadding.x * 2;
@@ -220,7 +223,9 @@ namespace NexusEngine {
 
 			// 無効化されたボタンにも右クリックを許可し、配置変更と機能の実行可否を分離する。
 			// 既存のPopupが開いている場合は、背後のセクションで配置メニューを開かない。
-			if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+			if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) &&
+                !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
+                ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
 				ImGui::OpenPopup("SectionLayout");
 			}
 			if(ImGui::BeginPopup("SectionLayout")) {

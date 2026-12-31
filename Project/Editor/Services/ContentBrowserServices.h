@@ -6,6 +6,7 @@
 #include "Graphics/Material/MaterialAsset.h"
 #include "Foundation/Math/Vector3.h"
 #include <map>
+#include "ThirdParty/imgui/imgui.h"
 
 namespace NexusEngine {
 class TypeRegistry;
@@ -69,6 +70,11 @@ class ContentBrowserServices final : public MaterialPreviewState {
     std::filesystem::path materialEditorFile;
     std::shared_ptr<const MaterialDrafts> appliedMaterialDrafts; //< Workerと共有する変更不能な編集用スナップショット
     void ApplyMaterialDraft(const std::filesystem::path& file, std::optional<std::string> draft);
+    // Only the selected inspector may request a one-shot GPU capture. Empty means use the CPU tile.
+    enum class SelectedModelPreviewStatus { Pending, Ready, Busy, Failed };
+    std::function<ImTextureRef(const std::filesystem::path&)> renderSelectedModelPreview;
+    std::filesystem::path selectedModelPreviewTarget;
+    SelectedModelPreviewStatus selectedModelPreviewStatus = SelectedModelPreviewStatus::Pending;
     std::string materialPreviewRequest, materialPreviewRendered;
     std::optional<ResolvedMaterialAsset> materialPreviewDraft, materialPreviewBaseline;
     bool retryPreview = false;

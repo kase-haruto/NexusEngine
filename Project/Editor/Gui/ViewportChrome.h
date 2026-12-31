@@ -8,12 +8,6 @@
 #include <cmath>
 
 namespace NexusEngine {
-struct ViewportUiRect {
-    ImVec2 position{}, size{};
-    bool Contains(ImVec2 point) const {
-        return point.x >= position.x && point.y >= position.y && point.x < position.x + size.x && point.y < position.y + size.y;
-    }
-};
 /** \brief PNG未配置時も文字幅でShelfを広げず、Themeの文字色で図形を描く */
 inline void DrawViewportGlyph(ImDrawList& draw, ImVec2 p, float side, ViewportToolGlyph glyph) {
     const auto color = ImGui::GetColorU32(ImGuiCol_Text);
@@ -108,117 +102,16 @@ inline void ViewportDetailArrow(const char* id,const char* popup,float height) {
         // 自動Popup配置は開いた位置や画面端でアイコン側へ戻るため、Header全体の下へ明示的に固定する。
         const float gap = UI::CurrentEditorTheme().viewportTools.detailPopupGap*ImGui::GetFontSize()/18;
         const auto* viewport = ImGui::GetWindowViewport();
-        const float minimumRight = viewport->WorkPos.x+gap+1;
-        const float right = std::clamp(p.x+width,minimumRight,std::max(minimumRight,viewport->WorkPos.x+viewport->WorkSize.x-gap));
-        const float top = std::max(p.y+height,ImGui::GetWindowPos().y+ImGui::GetWindowSize().y)+gap;
-        ImGui::SetNextWindowSizeConstraints({0,0},{std::max(1.f,right-viewport->WorkPos.x-gap),
-            std::max(1.f,viewport->WorkPos.y+viewport->WorkSize.y-top-gap)});
-        ImGui::SetNextWindowPos({right,top},ImGuiCond_Always,{1,0});
+        // Global toolbar buttons may be near either edge. Give details usable width
+        // and open below the entire toolbar rather than the retired viewport header.
+        const float leftLimit = viewport->WorkPos.x + gap;
+        const float maxWidth = std::max(1.f, std::min(ImGui::GetFontSize() * 34.f, viewport->WorkSize.x - gap * 2));
+        const float left = std::clamp(p.x, leftLimit,
+            std::max(leftLimit, viewport->WorkPos.x + viewport->WorkSize.x - gap - maxWidth));
+        const float top = std::max(p.y + height, ImGui::GetWindowPos().y + ImGui::GetWindowSize().y) + gap;
+        ImGui::SetNextWindowSizeConstraints({0, 0}, {maxWidth,
+            std::max(1.f, viewport->WorkPos.y + viewport->WorkSize.y - top - gap)});
+        ImGui::SetNextWindowPos({left, top}, ImGuiCond_Always);
     }
 }
-/*-----------------------------------------------------------------------------------------
- * ViewportToolShelf
- * - Viewport上の小さな子Window内にToolの一覧と選択状態を描画する
- * - 選択通知は既存Commandへ渡し、Transform処理やScene編集は持たない
- *---------------------------------------------------------------------------------------*/
-class ViewportToolShelf final {
-public:
-    /** \brief RegistryのToolを描画する。戻り値は入力を遮断する実際の小領域 */
-    ViewportUiRect Draw(ImVec2 origin, ImVec2 available, const LocalizationService& text, const ViewportToolRegistry& registry) {
-        const auto style = UI::CurrentEditorTheme().viewportTools;
-        // Command内で別Toolが登録されても、描画中のDescriptor参照を無効にしない。
-        const auto tools = registry.Tools();
-        const float scale = ImGui::GetFontSize()/18;
-        const float button = style.button*scale, padding = style.padding*scale, spacing = style.spacing*scale;
-        float height = style.toggleHeight*scale + spacing + padding*2;
-        std::string group;
-        for(const auto& tool : tools) {
-            if(!group.empty() && group != tool.group) height += style.groupSpacing*scale;
-            height += button+spacing; group = tool.group;
-        }
-        const float width = (expanded_ ? style.expandedWidth : style.button+style.padding*2)*scale;
-        const ImVec2 size{std::min(width, available.x), std::min(height, available.y)};
-        if(size.x <= 0 || size.y <= 0) return {};
-        ImGui::SetCursorScreenPos(origin);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {padding,padding});
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {spacing,spacing});
-        auto background = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg); background.w = .9f;
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, background);
-        if(ImGui::BeginChild("ViewportToolShelf", size, ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoSavedSettings)) {
-            if(ImGui::Button(expanded_ ? "<###ExpandShelf" : ">###ExpandShelf", {ImGui::GetContentRegionAvail().x,style.toggleHeight*scale})) expanded_ = !expanded_;
-            if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",text.Text(expanded_ ? "viewport.collapseTools" : "viewport.expandTools").c_str());
-            group.clear();
-            for(const auto& tool : tools) {
-                if(!group.empty() && group != tool.group) {
-                    ImGui::Separator(); ImGui::Dummy({0,std::max(0.f,style.groupSpacing*scale-spacing*2-1)});
-                }
-                group = tool.group;
-                ImGui::PushID(tool.id.c_str());
-                const auto& commands = registry.Commands();
-                ImGui::BeginDisabled(!commands.CanExecute(tool.id));
-                const bool selected = commands.IsChecked(tool.id);
-                if(ViewportGlyphButton(tool.iconKey,"##Tool",{ImGui::GetContentRegionAvail().x,button},tool.glyph,
-                    expanded_ ? text.Text(tool.labelKey).c_str() : nullptr,selected)) commands.Execute(tool.id);
-                ImGui::EndDisabled();
-                if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                    ImGui::BeginTooltip(); ImGui::TextUnformatted(text.Text(tool.labelKey).c_str());
-                    if(*commands.Shortcut(tool.id)) ImGui::TextDisabled("%s",commands.Shortcut(tool.id));
-                    ImGui::EndTooltip();
-                }
-                ImGui::PopID();
-            }
-        }
-        ImGui::EndChild(); ImGui::PopStyleColor(); ImGui::PopStyleVar(2);
-        return {origin,size};
-    }
-private:
-    bool expanded_ = false; //< 既定はアイコンのみ。Toolの状態・編集処理は所有しない
-};
-/*-----------------------------------------------------------------------------------------
- * ViewportHeader
- * - 座標系・Snap・視点・表示設定だけを小幅のOverlayとして構成する
- * - 実際の設定値は既存ViewportToolsが管理する
- *---------------------------------------------------------------------------------------*/
-class ViewportHeader final {
-public:
-    static float Width() {
-        const auto style = UI::CurrentEditorTheme().viewportTools;
-        const float scale = ImGui::GetFontSize()/18;
-        const bool collapsed = ImGui::GetStateStorage()->GetBool(ImGui::GetID("ViewportHeaderCollapsed"));
-        // 子Windowの境界は整数pixelへ丸められる。DPI倍率が端数でも最後の組を折り返さない余白を確保する。
-        return std::ceil((style.padding*2+style.detailArrowWidth+(collapsed ? 0 : (style.button+style.detailArrowWidth)*4+style.button+style.spacing*5))*scale) + 2;
-    }
-    /** \brief 設定UIを小幅の子Windowへ構成し、その入力領域を返す */
-    template<class DrawSettings>
-    static ViewportUiRect Draw(ImVec2 origin, ImVec2 available, const LocalizationService& text, DrawSettings draw) {
-        const auto style = UI::CurrentEditorTheme().viewportTools;
-        const float scale = ImGui::GetFontSize()/18, padding = style.padding*scale;
-        auto* storage = ImGui::GetStateStorage();
-        const auto collapseId = ImGui::GetID("ViewportHeaderCollapsed");
-        const bool collapsed = storage->GetBool(collapseId);
-        const float width = std::min(available.x,Width());
-        if(width <= 0 || available.y <= 0) return {};
-        ImGui::SetCursorScreenPos(origin);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{padding,padding});
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{style.spacing*scale,style.spacing*scale});
-        auto background = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg); background.w = .9f;
-        ImGui::PushStyleColor(ImGuiCol_ChildBg,background);
-        ImGui::SetNextWindowSizeConstraints({0,0},{width,std::max(1.f,available.y)});
-        // 高さの自動計測中に縦Scrollbarが出ると、有効幅が縮んで折返しが固定される。
-        // Headerは行数に合わせて伸長させ、スクロールによる幅の変動を避ける。
-        if(ImGui::BeginChild("ViewportHeader",{width,0},ImGuiChildFlags_AutoResizeY|ImGuiChildFlags_AlwaysUseWindowPadding,
-            ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse)) {
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{0,0});
-            const bool collapseClicked = ImGui::Button(collapsed ? "<###CollapseOverlay" : ">###CollapseOverlay",{style.detailArrowWidth*scale,style.button*scale});
-            ImGui::PopStyleVar();
-            if(collapseClicked) storage->SetBool(collapseId,!collapsed);
-            if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",text.Text(collapsed ? "viewport.expandOverlay" : "viewport.collapseOverlay").c_str());
-            if(!collapsed) { ImGui::SameLine(); draw(); }
-        }
-        ImGui::EndChild();
-        const auto size = ImGui::GetItemRectSize();
-        ImGui::PopStyleColor(); ImGui::PopStyleVar(2);
-        return {origin,size};
-    }
-};
 }

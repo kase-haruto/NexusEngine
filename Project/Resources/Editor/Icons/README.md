@@ -206,3 +206,31 @@ Content Browser のアセット画像は24・72・256pxを収録したアトラ�
 
 ## Content Browser 追加画像（2026-12-17）
 asset_input_action / asset_input_context / asset_animator / asset_timeline / asset_material_instance / asset_material_function / asset_material_template / asset_pbr_set は IconSources.json 内の自作 SVG を使用。変更時は SVG を 24・72・256 px に個別にラスタライズし、336×260 の透過 PNG の (2,2)・(2,30)・(78,2) に配置し SHA-256 も更新する。色はテーマの color で指定し、選択時は CheckMark を優先する。初回は128枚まで4並列で読み、登録後に描画する。
+
+## Material Symbols アイコン監査・追加（2026-12-31）
+
+全既存PNG/登録ID/実際の呼び出しを確認し、意味が通じる操作（再生・停止・一時停止、移動/回転/拡縮、フォルダ・レベル・画像・音声など）は維持しました。コード操作はゲームの再生操作と形で区別します。C#とC++のボタンは同じ工具記号に `C#` / `C++` を常時表示し、各スクリプト/ネイティブコードのビルド・再ロードであることを日英のTooltipで示します。
+
+| 操作／キー | 採用した Material Symbols Outlined |
+|---|---|
+| `project.reloadCSharp` / `project.reloadCpp` | 共通の `construction`（工具）＋C# / C++ の文字 |
+| `runtime.changes` | `difference` |
+| `runtime.reset` | `settings_backup_restore` |
+| `details.pin` / `details.unpin` | `keep` / `keep_off`（Viewportの選択Lockとは区別） |
+| `asset.batchEdit` / `asset.health` | `edit_note` / `fact_check` |
+| `asset_prefab` | `category`（組み合わせられた形状） |
+| `place.sphere` / `place.plane` / `place.cone` | `circle` / `crop_square` / `change_history` |
+
+RuntimeのPlay/Pause表示は既存の `play.start` / `play.pause` に対応付けます。DetailsのCurve Binding/Keyframe/Skeletal Animationは既存の曲線/アニメーション図柄、Place ActorsのSkyLight/HeightFogは既存の専用図柄を再利用します。床・壁・天井・PlatformはPlaneの図柄でCubeと区別します。ファイルや操作の意味が同じ場合は別名で同じ画像を再利用し、Save/Save Allは保存図柄の統一を優先します。独自のC++/C#/Headerファイル、マテリアルのInstance/Function/Template、Inputなどの識別図柄は維持します。
+
+新規・差替11件の公式SVGを `MaterialSymbolsSource/` に同梱し、[Google Material Symbols](https://developers.google.com/fonts/docs/material_symbols?hl=ja) のOutlined の固定コミットから得たURLとSVG/PNG SHA-256を `IconSources.json` に保存しています。ライセンスは同梱の `MaterialSymbols.LICENSE.txt` (Apache-2.0)。PNGはWindows開発機のWPFで白いAlpha Maskに変換した派生物です。
+
+PowerShell 7 でリポジトリのルートから以下を実行します。既定は検証のみ、意図的な再生成時だけ `-UpdateManifest` を指定してください（ネット接続不要）。
+
+```powershell
+pwsh -File Project/Tools/UI/Regenerate-MaterialSymbols.ps1
+pwsh -File Project/Tools/UI/Regenerate-MaterialSymbols.ps1 -UpdateManifest
+node Project/Tests/ReviewConsistency.mjs
+```
+
+126枚（最大128枚）。追加時は既存の意味が合う画像を再利用し、上限・24/72/256のAtlas配置を守ってください。新規ライブラリやランタイムの依存はありません。テーマ固有色、選択色、DPIによるTier選択は従来の描画経路を維持します。

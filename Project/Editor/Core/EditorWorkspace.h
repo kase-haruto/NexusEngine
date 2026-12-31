@@ -29,6 +29,7 @@
 namespace NexusEngine {
     class SourceCreationService;
     class ContentBrowserServices;
+    class EditorPluginService;
     /*-----------------------------------------------------------------------------------------
      * EditorWorkspace
      * - 既存EditorSessionと独立したPanel・Command・Settingsサービスを組み立てる
@@ -197,6 +198,7 @@ namespace NexusEngine {
           void RestoreWorkspacePanels(const std::filesystem::path& previous, const std::string& previousSuffix);
           bool WorldSwitchBlocked() const;
           PanelRegistry panels_;                 //< Panel所有
+          std::unique_ptr<EditorPluginService> editorPlugins_;
           MainMenuBar menu_;                     //< メニュー描画
           DockingLayout layout_;                 //< 配置永続化
           ViewportSession viewport_;             //< 接続未設定ならDisconnected表示

@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
@@ -16,8 +16,12 @@
     <ClCompile Include="SearchBarTests.cpp" />
     <ClCompile Include="LevelMenuTests.cpp" />
     <ClCompile Include="..\Editor\Gui\MainMenuBar.cpp" />
+    <ClCompile Include="..\Editor\Gui\Panels\PanelRegistry.cpp" />
     <ClCompile Include="..\Editor\Services\LocalizationService.cpp" />
     <ClCompile Include="..\Editor\Gui\Widgets\SearchBar.cpp" />
+    <ClCompile Include="..\Editor\Gui\Icons\EditorIcons.cpp" />
+    <ClCompile Include="..\Editor\Gui\Widgets\AssetItemWidget.cpp" />
+    <ClCompile Include="..\Editor\ImGui\ImGuiStyle.cpp" />
     <ClCompile Include="..\Editor\Gui\Core\GuiContext.cpp" />
     <ClCompile Include="..\Foundation\Error\Error.cpp" />
     <ClCompile Include="..\ThirdParty\imgui\imgui.cpp" />

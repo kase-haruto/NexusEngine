@@ -6,6 +6,8 @@
 #include "Editor/Services/ContentBrowserServices.h"
 #include "Editor/Services/ContentImportService.h"
 #include "Editor/Services/ContentMutationService.h"
+#include "AssetBatchEditDialog.h"
+#include "ContentHealthCheckPanel.h"
 #include <array>
 #include <functional>
 
@@ -101,6 +103,9 @@ class ContentBrowserPanel final : public IEditorPanel {
     std::string listingKey_;
     bool showEngine_ = false, showEditor_ = false, showProject_ = true, showDeveloper_ = false, showPlugins_ = false, recursive_ = false;
     ContentMutationService mutation_;
+    AssetBatchEditDialog batchEdit_;
+    ContentHealthCheckPanel healthPanel_;
+    bool healthRequested_ = false;
     bool mutationRequested_ = false;
     ContentImportService import_;
     ContentImportOptions importOptions_;
@@ -127,5 +132,6 @@ class ContentBrowserPanel final : public IEditorPanel {
     std::optional<std::string> attach_;
     size_t attachSelectionRevision_ = 0;
     std::optional<ContentLocation> pendingNavigate_;
+    std::optional<std::filesystem::path> revealScroll_; //< 主Browserのローカル選択を可視位置へ移す。
 };
 } // namespace NexusEngine

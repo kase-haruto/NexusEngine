@@ -35,7 +35,8 @@ void PanelRegistry::Draw(const EditorContext& context, bool disableEditing, std:
         // 非表示の文書は破棄せず、描画要求と入力だけを止める。
         const auto id = entry.Id();
         const bool specialist = id == "MaterialEditor" || id == "AnimationStudio" || id == "InputConfiguration";
-        const bool common = id.starts_with("ContentBrowser") || id == "Terminal" || id == "OutputLog";
+        const bool common = id.starts_with("ContentBrowser") || id == "Terminal" || id == "OutputLog" ||
+            id == "WidgetGallery" || id == "EditorPluginManager" || id.starts_with("EditorPlugin.");
         const bool prefabPanel = editor == "Prefab" && (id == "Viewport" || id == "Outliner" || id == "Details");
         // 入力診断中もGame Viewへ明示的にフォーカスを渡せるよう、Play中だけ同じViewportを表示する。
         const bool inputViewport = editor == "InputConfiguration" && id == "Viewport" && context.session.IsPlaying();

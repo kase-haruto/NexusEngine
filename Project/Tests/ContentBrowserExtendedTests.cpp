@@ -9,6 +9,7 @@
 #include "Platform/FileSystem/AtomicFile.h"
 #include "Platform/FileSystem/AssetIdentity.h"
 #include "Graphics/Material/MaterialAsset.h"
+#include "Graphics/Material/MaterialHlslSource.h"
 #include "Graphics/Model/ModelAssetLibrary.h"
 #include "Graphics/Shader/ShaderCompiler.h"
 #include "Graphics/Renderer/RenderScene.h"
@@ -277,6 +278,38 @@ void RunContentBrowserExtendedTests() {
         assert(referencedValue->graphProgram->externalSources.size() == 1);
         const std::string custom = R"({"version":1,"template":"Unlit","graph":{"nodes":[{"id":1,"type":"Color","value":[0.1,0.2,0.3,1.0]},{"id":2,"type":"CustomHlsl","a":1,"source":"CustomMaterial.hlsl","aName":"color","aType":"float3","outputType":"float3","functionName":"ScaleColor","stage":"Pixel","fallback":[0.1,0.2,0.3,1.0]}],"outputs":{"emissive":2}}})";
         std::ofstream(assets / "CustomMaterial.hlsl") << "return color * 2.0;";
+        // The source used by the open action is also the compiler's reference resolver.
+        const auto shaderPath = std::filesystem::canonical(assets / "CustomMaterial.hlsl");
+        const auto shader = ResolveMaterialHlslSource(assets, engine, "CustomMaterial.hlsl");
+        assert(shader && *shader == shaderPath);
+        const auto projectShader = ResolveMaterialHlslSource(assets, engine, "project://CustomMaterial.hlsl");
+        assert(projectShader && *projectShader == shaderPath);
+        const auto shaderIdentity = EnsureAssetIdentity(assets, shaderPath);
+        assert(shaderIdentity);
+        const auto identifiedShader = ResolveMaterialHlslSource(assets, engine, *shaderIdentity);
+        assert(identifiedShader && *identifiedShader == shaderPath);
+        Put(engine / "EngineCustom.hlsl", "return a;");
+        const auto engineShader = std::filesystem::canonical(engine / "EngineCustom.hlsl");
+        const auto engineRelative = ResolveMaterialHlslSource(assets, engine, "EngineCustom.hlsl", true);
+        const auto enginePrefixed = ResolveMaterialHlslSource(assets, engine, "engine://EngineCustom.hlsl");
+        assert(engineRelative && *engineRelative == engineShader);
+        assert(enginePrefixed && *enginePrefixed == engineShader);
+        assert(!ResolveMaterialHlslSource(assets, engine, "project://CustomMaterial.hlsl", true));
+        assert(!ResolveMaterialHlslSource(assets, engine, "editor://CustomMaterial.hlsl"));
+        assert(!ResolveMaterialHlslSource(assets, engine, ""));
+        assert(!ResolveMaterialHlslSource(assets, engine, "Missing.hlsl"));
+        assert(!ResolveMaterialHlslSource(assets, engine, "Multi.nxmatfunc"));
+        assert(!ResolveMaterialHlslSource(assets, engine, AssetCatalog::Utf8(shaderPath)));
+        assert(!ResolveMaterialHlslSource(assets, engine, "../Outside.hlsl"));
+        std::filesystem::create_directory(assets / "Directory.hlsl");
+        assert(!ResolveMaterialHlslSource(assets, engine, "Directory.hlsl"));
+        Put(assets / "Empty.hlsl", "");
+        assert(ResolveMaterialHlslSource(assets, engine, "Empty.hlsl")); // Open to repair, even before compile succeeds.
+        auto emptyShader = custom;
+        const auto sourcePosition = emptyShader.find("CustomMaterial.hlsl");
+        assert(sourcePosition != std::string::npos);
+        emptyShader.replace(sourcePosition, std::string("CustomMaterial.hlsl").size(), "Empty.hlsl");
+        assert(!GenerateMaterialGraphHlsl(emptyShader, assets, engine));
         const auto customAsset = EvaluateMaterialDraft(assets, engine, "Graph.nxmat", custom);
         assert(customAsset && customAsset->graphProgram->pixelSource.find("node_2_ScaleColor") != std::string::npos);
         const auto customSource = GenerateMaterialGraphHlsl(custom, assets, engine);
@@ -351,6 +384,150 @@ void RunContentBrowserExtendedTests() {
             assert(!PreviewMaterialGraphNode(previewGraph, 4, 8));
             assert(!PreviewMaterialGraphNode(previewGraph, 3, 33));
         }
+
+        // 新しい順序付き入力は3個以上・全数値幅・未接続0に対応し、旧A/Bの式はそのまま。
+        const auto legacyExpression = R"({"graph":{"nodes":[{"id":1,"type":"Scalar","value":0.25},{"id":2,"type":"Scalar","value":0.5},{"id":3,"type":"CustomHlsl","a":1,"b":2,"expression":"a + b","fallback":0.75}],"outputs":{"baseColor":3}}})";
+        const auto legacySource = GenerateMaterialGraphHlsl(legacyExpression);
+        assert(legacySource && legacySource->find("const float4 a = node_1; const float4 b = node_2;") != std::string::npos);
+        assert(ShaderCompiler{}.Compile({.sourcePath = L"LegacyCustom.hlsl", .targetProfile = L"lib_6_6",
+            .sourceText = *legacySource}));
+        using Json = nlohmann::json;
+        const auto structured = Json::parse(R"({
+            "version":1,"template":"StandardPBR",
+            "graph":{"nodes":[
+                {"id":1,"type":"Scalar","value":0.25},
+                {"id":2,"type":"Float2","value":[0.1,0.2]},
+                {"id":3,"type":"Float3","value":[0.3,0.4,0.5]},
+                {"id":4,"type":"TextureSample","map":"BaseColor"},
+                {"id":5,"type":"CustomHlsl","customInputs":[
+                    {"id":27,"name":"gain","type":"float","node":1},
+                    {"id":2,"name":"coords","type":"float2","node":2},
+                    {"id":42,"name":"direction","type":"float3","node":3},
+                    {"id":7,"name":"texel","type":"float4","node":4},
+                    {"id":12,"name":"unsetValue","type":"float4"}
+                ],"functionName":"Dynamic","outputType":"float4",
+                "body":"return float4(gain + coords.x, direction.y, texel.z, unsetValue.w);",
+                "rayBody":"return float4(gain, coords.x, direction.y, texel.z);",
+                "fallback":[0.2,0.3,0.4,1.0]}
+            ],"outputs":{"baseColor":5}}})");
+        const auto signature = "float4 node_5_Dynamic(float gain, float2 coords, float3 direction, float4 texel, float4 unsetValue, float2 uv, float3 normal, float3 view, float time)";
+        const auto compiled = GenerateMaterialGraphHlsl(structured.dump(), assets, engine);
+        assert(compiled && compiled->find(signature) != std::string::npos &&
+            compiled->find("node_5_Dynamic(node_1.x, node_2.xy, node_3.xyz, node_4, (0.0f).xxxx, uv, normal, view, time)") != std::string::npos);
+        // 同一helperを実DXCでRaster/DXR双方のマクロ条件でコンパイルする。
+        assert(ShaderCompiler{}.Compile({.sourcePath = L"StructuredCustom.hlsl", .targetProfile = L"lib_6_6",
+            .sourceText = *compiled}));
+        assert(ShaderCompiler{}.Compile({.sourcePath = L"StructuredCustomRay.hlsl", .targetProfile = L"lib_6_6",
+            .sourceText = "#define NEXUS_GRAPH_RAY\n" + *compiled}));
+        const auto fallbackValue = EvaluateMaterialDraft(assets, engine, "Graph.nxmat", structured.dump());
+        assert(fallbackValue && fallbackValue->surface.baseColor == (std::array<float, 4>{.2f, .3f, .4f, 1.f}));
+
+
+        // 旧A/Bの明示的なfloat4→float3 swizzleを新しいnamed inputへ移しても意味を保つ。
+        auto migration = Json::parse(R"({"graph":{"nodes":[{"id":1,"type":"Color","value":[0.1,0.2,0.3,1]},{"id":2,"type":"CustomHlsl","a":1,"aName":"tint","aType":"float3","body":"return tint;","outputType":"float3","fallback":[0.1,0.2,0.3,1]}],"outputs":{"emissive":2}}})");
+        const auto beforeMigration = GenerateMaterialGraphHlsl(migration.dump());
+        assert(beforeMigration && beforeMigration->find("node_2_Evaluate(node_1.xyz, ") != std::string::npos);
+        assert(ShaderCompiler{}.Compile({.sourcePath = L"LegacyCustomFloat3.hlsl", .targetProfile = L"lib_6_6",
+            .sourceText = *beforeMigration}));
+        auto& migrationNode = migration["graph"]["nodes"][1];
+        migrationNode["customInputs"] = Json::array({{{"id", 1}, {"name", "tint"}, {"type", "float3"}, {"node", 1}}});
+        migrationNode.erase("a");
+        migrationNode.erase("aName");
+        migrationNode.erase("aType");
+        const auto afterMigration = GenerateMaterialGraphHlsl(migration.dump());
+        assert(afterMigration && afterMigration->find("node_2_Evaluate(node_1.xyz, uv, normal, view, time)") != std::string::npos);
+        assert(ShaderCompiler{}.Compile({.sourcePath = L"StructuredMigratedFloat3.hlsl", .targetProfile = L"lib_6_6",
+            .sourceText = *afterMigration}));
+
+        // TextureSample RGBAからRGBへ安全に狭め、Scalarは従来のfloat4保持表現によりbroadcastできる。
+        auto converted = structured;
+        auto& convertedInputs = converted["graph"]["nodes"][4]["customInputs"];
+        convertedInputs[2]["node"] = 1;
+        convertedInputs[3]["type"] = "float3";
+        const auto convertedSource = GenerateMaterialGraphHlsl(converted.dump());
+        assert(convertedSource && convertedSource->find("node_5_Dynamic(node_1.x, node_2.xy, node_1.xyz, node_4.xyz") != std::string::npos);
+        assert(ShaderCompiler{}.Compile({.sourcePath = L"StructuredCustomConversion.hlsl", .targetProfile = L"lib_6_6",
+            .sourceText = *convertedSource}));
+
+        auto reordered = structured;
+        auto& reorderedInputs = reordered["graph"]["nodes"][4]["customInputs"];
+        std::swap(reorderedInputs[0], reorderedInputs[2]);
+        reorderedInputs[2]["name"] = "newGain";
+        reordered["graph"]["nodes"][4]["body"] = "return float4(newGain + coords.x, direction.y, texel.z, unsetValue.w);";
+        reordered["graph"]["nodes"][4]["rayBody"] = "return float4(newGain, coords.x, direction.y, texel.z);";
+        const auto reorderedSource = GenerateMaterialGraphHlsl(reordered.dump());
+        assert(reorderedSource && reorderedSource->find("float3 direction, float2 coords, float newGain") != std::string::npos &&
+            reorderedSource->find("node_5_Dynamic(node_3.xyz, node_2.xy, node_1.x, node_4") != std::string::npos);
+        assert(reorderedInputs[2]["id"] == 27 && reorderedInputs[2]["node"] == 1);
+
+        // inline式も新形式の型付きhelper。空arrayの引数リストには余分な区切りを出さない。
+        auto inlineExpression = structured;
+        auto& inlineNode = inlineExpression["graph"]["nodes"][4];
+        inlineNode.erase("body");
+        inlineNode["expression"] = "float4(gain, coords.x, direction.y, texel.z)";
+        const auto inlineSource = GenerateMaterialGraphHlsl(inlineExpression.dump());
+        assert(inlineSource && inlineSource->find(signature) != std::string::npos);
+        assert(ShaderCompiler{}.Compile({.sourcePath = L"StructuredExpression.hlsl", .targetProfile = L"lib_6_6",
+            .sourceText = *inlineSource}));
+        const auto noInputs = R"({"graph":{"nodes":[{"id":1,"type":"CustomHlsl","customInputs":[],"body":"return time;","outputType":"float","fallback":0}],"outputs":{"roughness":1}}})";
+        const auto noInputSource = GenerateMaterialGraphHlsl(noInputs);
+        assert(noInputSource && noInputSource->find("float node_1_Evaluate(float2 uv, float3 normal, float3 view, float time)") != std::string::npos);
+        assert(ShaderCompiler{}.Compile({.sourcePath = L"StructuredEmpty.hlsl", .targetProfile = L"lib_6_6",
+            .sourceText = *noInputSource}));
+
+        // 外部Raster/Ray本体・保存済みID順の往復、依存sourceの追跡も既存経路を利用。
+        auto externalStructuredGraph = structured;
+        auto& externalNode = externalStructuredGraph["graph"]["nodes"][4];
+        Put(assets / "DynamicRaster.hlsl", externalNode.at("body").get<std::string>());
+        Put(assets / "DynamicRay.hlsl", externalNode.at("rayBody").get<std::string>());
+        externalNode.erase("body");
+        externalNode.erase("rayBody");
+        externalNode["source"] = "DynamicRaster.hlsl";
+        externalNode["raySource"] = "DynamicRay.hlsl";
+        const auto externalFile = assets / "DynamicCustom.nxmat";
+        assert(SaveMaterialAsset(assets, engine, externalFile, externalStructuredGraph.dump()));
+        const auto saved = ContentMetadataProvider::Text(externalFile);
+        assert(saved && Json::parse(*saved)["graph"]["nodes"][4]["customInputs"] == externalNode["customInputs"]);
+        const auto loaded = LoadMaterialAsset(assets, engine, "DynamicCustom.nxmat");
+        assert(loaded && loaded->graphProgram && loaded->graphProgram->externalSources.size() == 2);
+        const auto externalSource = GenerateMaterialGraphHlsl(externalStructuredGraph.dump(), assets, engine);
+        assert(externalSource && *externalSource == *compiled);
+
+        // 出力未接続も含め、構造・重複・予約名・値型・missing・cycleをCPU/Shaderの前段で拒否。
+        const auto reject = [&](const auto& mutate) {
+            auto invalid = structured;
+            mutate(invalid["graph"], invalid["graph"]["nodes"][4]);
+            invalid["graph"]["outputs"] = Json::object();
+            assert(!GenerateMaterialGraphHlsl(invalid.dump()));
+            assert(!EvaluateMaterialDraft(assets, engine, "Graph.nxmat", invalid.dump()));
+        };
+        reject([](Json&, Json& node) { node["customInputs"][1]["id"] = 27; });
+        reject([](Json&, Json& node) { node["customInputs"][1]["name"] = "gain"; });
+        reject([](Json&, Json& node) { node["customInputs"][1]["name"] = "uv"; });
+        reject([](Json&, Json& node) { node["customInputs"][1]["name"] = "float4"; });
+        reject([](Json&, Json& node) { node["customInputs"][1]["name"] = "bad-name"; });
+        reject([](Json&, Json& node) { node["customInputs"][1]["type"] = "Texture2D"; });
+        reject([](Json&, Json& node) { node["customInputs"][1]["node"] = 999; });
+        reject([](Json&, Json& node) { node["customInputs"][1]["node"] = 5; });
+        reject([](Json&, Json& node) { node["customInputs"][1]["node"] = 0; });
+        reject([](Json&, Json& node) { node["customInputs"][2]["node"] = 2; });
+        reject([](Json& graph, Json&) { graph["nodes"][3]["type"] = "TextureObject"; });
+        reject([](Json& graph, Json&) { graph["nodes"][3]["type"] = "Sampler"; });
+        reject([](Json& graph, Json&) {
+            graph["nodes"][0]["type"] = "Boolean";
+            graph["nodes"][0]["value"] = true;
+        });
+        reject([](Json&, Json& node) { node["a"] = 1; });
+        reject([](Json&, Json& node) { node["outputType"] = "int"; });
+        auto large = structured;
+        auto& more = large["graph"]["nodes"][4]["customInputs"];
+        for (int inputIndex = 100; more.size() < 32; ++inputIndex) {
+            more.push_back({{"id", inputIndex}, {"name", "Input" + std::to_string(inputIndex)}, {"type", "float"}});
+        }
+        assert(GenerateMaterialGraphHlsl(large.dump()));
+        more.push_back({{"id", 200}, {"name", "OverflowInput"}, {"type", "float"}});
+        assert(!GenerateMaterialGraphHlsl(large.dump()));
+
         const auto stageSpecific = R"({"graph":{"nodes":[{"id":1,"type":"CustomHlsl","body":"return ddx(uv.x);","rayBody":"return uv.x;","outputType":"float","fallback":0}],"outputs":{"roughness":1}}})";
         const auto stageSource = GenerateMaterialGraphPixelHlsl(stageSpecific);
         assert(stageSource && stageSource->find("#ifdef NEXUS_GRAPH_RAY\nreturn uv.x;") != std::string::npos);

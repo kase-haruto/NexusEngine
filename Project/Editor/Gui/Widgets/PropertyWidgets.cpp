@@ -41,14 +41,13 @@ public:
         ImGui::PushID(static_cast<int>(options.id.value >> 32));
         ImGui::PushID(static_cast<int>(options.id.value & 0xffffffffu));
         ImGui::BeginDisabled(!options.enabled);
-        // 角と境界を入力種別で統一する。EditorのDPI倍率はfont寸法から受け取る。
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ImGui::GetFontSize() * .22f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
+        // 角丸・paddingは適用中Themeを継承。入力の輪郭だけをDPIに合わせる。
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, std::max(1.f, ImGui::GetStyle().FontScaleMain));
         label_ += "###PropertyField";
         if(options.size.x > 0) ImGui::SetNextItemWidth(options.size.x);
     }
     ~PropertyScope() {
-        ImGui::PopStyleVar(2);
+        ImGui::PopStyleVar();
         ImGui::EndDisabled();
         ImGui::PopID();
         ImGui::PopID();
@@ -160,7 +159,7 @@ ItemResult PropertyVector(const ItemOptions& options, std::span<float> values, f
     const Color axes[] = {theme.axisX, theme.axisY, theme.axisZ, theme.axisW};
     const char* labels[] = {"X", "Y", "Z", "W"};
     const auto& style = ImGui::GetStyle();
-    const float width = ImGui::CalcItemWidth();
+    const float width = std::max(1.f, ImGui::CalcItemWidth());
     const float count = static_cast<float>(values.size());
     // Keep values readable in narrow docked panels by stacking the components.
     // 小さいdockでも横並びを優先し、数値欄を確保できない幅だけ縦へ切り替える。
@@ -182,12 +181,15 @@ ItemResult PropertyVector(const ItemOptions& options, std::span<float> values, f
         draw->AddRectFilled(position, {position.x + badge, position.y + ImGui::GetFrameHeight()},
                             ImGui::GetColorU32(ImVec4{axis.red, axis.green, axis.blue, axis.alpha * .22f}),
                             ImGui::GetStyle().FrameRounding);
-        draw->AddRectFilled(position, {position.x + std::max(2.f, ImGui::GetFontSize() * .12f), position.y + ImGui::GetFrameHeight()},
+        draw->AddRectFilled(position, {position.x + std::min(badge, std::max(1.f, ImGui::GetFontSize() * .12f)), position.y + ImGui::GetFrameHeight()},
                             ImGui::GetColorU32(ImVec4{axis.red, axis.green, axis.blue, axis.alpha}));
         const auto textSize = ImGui::CalcTextSize(labels[index]);
+        // 軸は色帯+文字の二重表現。文字は通常Textのコントラストを利用し、極狭幅でも隣の値欄へはみ出さない。
+        draw->PushClipRect(position, {position.x + badge, position.y + ImGui::GetFrameHeight()}, true);
         draw->AddText({position.x + (badge - textSize.x) * .5f,
                        position.y + (ImGui::GetFrameHeight() - textSize.y) * .5f},
-                      ImGui::GetColorU32(ImVec4{axis.red, axis.green, axis.blue, axis.alpha}), labels[index]);
+                      ImGui::GetColorU32(ImGuiCol_Text), labels[index]);
+        draw->PopClipRect();
         ImGui::SameLine(0, 0);
         if (compact) {
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {std::min(style.FramePadding.x, 2.f), style.FramePadding.y});
@@ -200,15 +202,13 @@ ItemResult PropertyVector(const ItemOptions& options, std::span<float> values, f
         }
         // Capture each real input before decoration/grouping changes LastItemData.
         result.status = result.status | Capture(changed).status;
-        if (compact && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
             ImGui::BeginTooltip();
             ImGui::Text("%s: %.9g", labels[index], static_cast<double>(values[index]));
             if (!options.tooltip.empty()) {
                 ImGui::TextUnformatted(options.tooltip.data(), options.tooltip.data() + options.tooltip.size());
             }
             ImGui::EndTooltip();
-        } else {
-            Tooltip(options);
         }
         ImGui::EndGroup();
         ImGui::PopID();

@@ -1,11 +1,13 @@
 #pragma once
 #include "IEditorPanel.h"
 #include <filesystem>
+#include <memory>
 #include "Editor/Gui/ComponentBrowser/AddComponentWindow.h"
 #include "Editor/Gui/Properties/PropertyCategoryView.h"
 
 namespace NexusEngine {
     class ProjectContext;
+    class InspectorPinState;
 
 	/*-----------------------------------------------------------------------------------------
 	 * DetailsPanel
@@ -20,7 +22,7 @@ namespace NexusEngine {
 		//===================================================================*/
 		explicit DetailsPanel(const PropertyCategoryRegistry& registry, EditorSettingsStore* settings = nullptr,
                               const ProjectContext* project = nullptr);
-		~DetailsPanel()								 = default;
+		~DetailsPanel();
 		DetailsPanel(const DetailsPanel&)			 = delete;
 		DetailsPanel& operator=(const DetailsPanel&) = delete;
 		std::string_view Id() const noexcept override { return "Details"; }
@@ -29,6 +31,8 @@ namespace NexusEngine {
 		void Draw(const EditorContext& context) override;
 		std::string_view ActiveCategory() const { return categories_.ActiveCategory(); }
 	private:
+        std::unique_ptr<InspectorPinState> pin_; //< Details固有の編集対象。Workspace選択は変更しない
+        bool pinNotice_ = false;
         AddComponentWindow componentBrowser_; //< 追加UIだけを委譲し、Detailsへ検索描画を詰め込まない
 		PropertyCategoryView categories_; //< ページ別の表示状態。編集履歴は共通サービスが所有する
         std::array<char, 65> newScriptName_{};

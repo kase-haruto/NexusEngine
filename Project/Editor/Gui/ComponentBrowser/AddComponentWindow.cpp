@@ -195,7 +195,7 @@ bool AddComponentWindow::Draw(const EditorContext& context) {
     if(!chosen.empty()) {
         const auto* type = context.types.Find(chosen);
         if(type && ComponentBrowserModel::Availability(context, *type, targets_).enabled) {
-            added = type->addInstance ? context.sceneEdits.AddScriptInstance(*type) : context.sceneEdits.AddComponent(*type, targets_);
+            added = type->addInstance ? context.sceneEdits.AddScriptInstance(*type, targets_) : context.sceneEdits.AddComponent(*type, targets_);
         }
         if(added) {
             ImGui::CloseCurrentPopup();

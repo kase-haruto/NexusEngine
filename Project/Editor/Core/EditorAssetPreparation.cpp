@@ -23,6 +23,9 @@
 #include <tuple>
 #include <cctype>
 #include <unordered_map>
+#include <fstream>
+#include "Platform/FileSystem/AssetIdentity.h"
+#include "Platform/FileSystem/AtomicFile.h"
 
 #include "Runtime/Scene/Components/DirectionalLightComponent.h"
 #include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
@@ -114,6 +117,11 @@ namespace NexusEngine {
             nextMaterialSourcePoll_ = now + std::chrono::seconds(1);
             if (modelLibrary_->PollMaterialSources()) {
                 reloadMaterialSources_ = true;
+                ++materialThumbnailGeneration_;
+                materialThumbnailNeedsRefresh_ = true;
+                for (auto& slot : materialThumbnailSlots_) {
+                    slot = {};
+                }
                 assetBuildCancellation_.request_stop();
                 ++assetRequestRevision_;
             }
@@ -162,6 +170,12 @@ namespace NexusEngine {
 					const auto publicationStart = std::chrono::steady_clock::now();
 					if(prepared.renderer) {
 						auto idle = graphicsSystem_->WaitForIdle(); if(!idle) return idle;
+                        if (previewGraphTexturesNeedRetire_) {
+                            if (cameraPreviewRenderer_) {
+                                cameraPreviewRenderer_->RetirePreviewGraphTexturesAfterIdle();
+                            }
+                            previewGraphTexturesNeedRetire_ = false;
+                        }
 						auto previousAsset = modelAsset_;
 						modelPose_ = std::move(prepared.pose);
 						materialRenderer_->CommitPreparedModel(*prepared.renderer);
@@ -301,6 +315,12 @@ namespace NexusEngine {
 					renderer->SetModelInput(modelAsset_.get(), &modelPose_);
 					renderer->SetRenderScene(&cameraPreviewScene_);
 					auto idle = graphicsSystem_->WaitForIdle(); if(!idle) return idle;
+                    if (previewGraphTexturesNeedRetire_) {
+                        if (cameraPreviewRenderer_) {
+                            cameraPreviewRenderer_->RetirePreviewGraphTexturesAfterIdle();
+                        }
+                        previewGraphTexturesNeedRetire_ = false;
+                    }
 					if(cameraPreviewRenderer_) {
 						cameraPreviewRenderer_->CommitPreparedModel(*renderer);
 						cameraPreviewRenderer_->SetModelInput(modelAsset_.get(), &modelPose_);
@@ -388,7 +408,14 @@ namespace NexusEngine {
         }
     }
 
-    ImTextureRef EditorApplication::RequestMaterialThumbnail(const std::string& key, const std::string& reference) {
+    ImTextureRef EditorApplication::RequestMaterialThumbnail(const std::string& key, const std::string& reference,
+        const std::filesystem::path& selectedModel) {
+        // A genuine external directory change may affect any material texture shared
+        // by the scene. Native gallery materials wait for explicit Content Refresh;
+        // CPU model previews continue independently.
+        if (selectedModel.empty() && materialThumbnailNeedsRefresh_) {
+            return {};
+        }
         const auto now = std::chrono::steady_clock::now();
         for (size_t i = 0; i < materialThumbnailSlots_.size(); ++i) {
             auto& slot = materialThumbnailSlots_[i];
@@ -401,7 +428,8 @@ namespace NexusEngine {
             now < nextMaterialThumbnail_ || session_.IsPlaying()) return {};
         if (workspace_) {
             const auto content = workspace_->ContentServices();
-            if ((content && !content->materialPreviewRequest.empty()) ||
+            if ((content && (!content->materialPreviewRequest.empty() ||
+                    (selectedModel.empty() && content->appliedMaterialDrafts))) ||
                 workspace_->AnimationStudio().previewImageVisible ||
                 (session_.GetCameraPreview().IsValid() && workspace_->Viewport().IsCameraPreviewVisible())) return {};
         }
@@ -410,7 +438,13 @@ namespace NexusEngine {
         if (oldest->key.empty() || now - oldest->lastUse > std::chrono::seconds(2)) {
             if (failedThumbnails_.size() >= 128) failedThumbnails_.clear();
             materialThumbnailJob_.emplace(MaterialThumbnailJob{key, reference, now,
-                static_cast<size_t>(oldest - materialThumbnailSlots_.begin()), materialThumbnailGeneration_});
+                static_cast<size_t>(oldest - materialThumbnailSlots_.begin()), materialThumbnailGeneration_, false, selectedModel,
+                ++nextMaterialThumbnailToken_});
+            if (!selectedModel.empty()) {
+                NEXUS_LOG_INFO("ContentThumbnail", "Queued selected-model capture: " + reference);
+            } else {
+                NEXUS_LOG_DEBUG("ContentThumbnail", "Queued material sphere: " + reference);
+            }
         }
         return {};
     }
@@ -418,35 +452,73 @@ namespace NexusEngine {
     ////////////////////////////////////////////////////////////////////////////////////////////
 	ImTextureRef EditorApplication::RequestAssetPreview(const std::string& key, const std::string& reference,
         bool texture, int node, const std::filesystem::path& prefab) {
-		auto cached = imguiRenderer_.FindPreview(key);
-		if(cached._TexData || !imguiRenderer_.CanCreatePreview()) return cached;
-		if(thumbnailBuild_.valid()) {
-			if(thumbnailBuild_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return {};
-			try {
-				auto image = thumbnailBuild_.get();
-				if(image) imguiRenderer_.CreatePreview(thumbnailBuildKey_, *image);
-				else failedThumbnails_.insert(thumbnailBuildKey_);
-			} catch(const std::exception&) { failedThumbnails_.insert(thumbnailBuildKey_); }
-			return imguiRenderer_.FindPreview(key);
-		}
-		// 本体の読み込みを優先し、大きいモデルをサムネイル用に同時ロードしない。
-		if(assetBuild_.valid() || failedThumbnails_.contains(key)) return {};
-		if(failedThumbnails_.size() >= 128) failedThumbnails_.clear();
-		thumbnailBuildKey_ = key;
-                auto library = std::make_unique<ModelAssetLibrary>(
-                    previewLibrary_ && reference != kStartupModelAssetReference ? *previewLibrary_ : *modelLibrary_);
+        const auto now = std::chrono::steady_clock::now();
+        // Consume a completed job even when the next visible card is already cached.
+        // Refresh can change a model or a dependent texture while the worker is running.
+        if (thumbnailBuild_.valid() && thumbnailBuild_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            const bool current = thumbnailBuildGeneration_ == thumbnailGeneration_;
+            try {
+                auto image = thumbnailBuild_.get();
+                if (current) {
+                    if (image) {
+                        imguiRenderer_.CreatePreview(thumbnailBuildKey_, *image);
+                    } else {
+                        failedThumbnails_.insert(thumbnailBuildKey_);
+                    }
+                }
+            } catch (const std::exception&) {
+                if (current) {
+                    failedThumbnails_.insert(thumbnailBuildKey_);
+                }
+            }
+            nextAssetThumbnail_ = now + std::chrono::milliseconds(75);
+        }
+        auto cached = imguiRenderer_.FindPreview(key);
+        if (cached._TexData || !imguiRenderer_.CanCreatePreview()) {
+            return cached;
+        }
+        // Give scene loads priority. Only one low-priority job, no queue for scrolled-off cards.
+        if (session_.IsPlaying() || assetBuild_.valid() || thumbnailBuild_.valid() ||
+            now < nextAssetThumbnail_ || failedThumbnails_.contains(key)) {
+            return {};
+        }
+        if (failedThumbnails_.size() >= 128) {
+            failedThumbnails_.clear();
+        }
+        thumbnailBuildKey_ = key;
+        thumbnailBuildGeneration_ = thumbnailGeneration_;
+        // A per-job library bounds the CPU residency of unrelated scrolled past assets.
+        // The synthetic startup model has no normal file and must use its existing source.
+        auto library = reference == kStartupModelAssetReference
+            ? std::make_unique<ModelAssetLibrary>(*modelLibrary_)
+            : std::make_unique<ModelAssetLibrary>(std::make_shared<ModelAssetData>(), modelLibrary_->Root(),
+                ModelAssetLibrary::ReloadStartup{}, paths_.engineRoot / "EngineContent");
                 thumbnailBuild_ =
                     std::async(std::launch::async,
-                               [library = std::move(library), reference, texture, node, prefab]() -> Result<DecodedImage> {
+                               [library = std::move(library), reference, texture, node, prefab,
+                                engineContent = paths_.engineRoot / "EngineContent"]() -> Result<DecodedImage> {
                                    if (!prefab.empty()) {
                                        return CreatePrefabThumbnail(prefab, *library);
                                    }
                                    if (texture) {
-                                       auto bytes = library->Texture(reference);
-                                       if (!bytes) {
-                                           return std::unexpected(std::move(bytes.error()));
+                                       // The runtime Texture() path validates by doing a full RGBA decode.
+                                       // Thumbnails instead use the same checked root resolution with a bounded read.
+                                       auto file = ResolveRuntimeAssetReference(library->Root(), engineContent, reference);
+                                       if (!file) {
+                                           return std::unexpected(file.error());
                                        }
-                                       auto image = WicImageDecoder{}.Decode(**bytes);
+                                       std::ifstream input(NativeFilePath(*file), std::ios::binary | std::ios::ate);
+                                       const auto length = input.tellg();
+                                       if (!input || length <= 0 || length > 32 * 1024 * 1024) {
+                                           return std::unexpected(Error(ErrorCategory::Resource, 130, "Thumbnail image exceeds the encoded budget."));
+                                       }
+                                       std::vector<uint8_t> bytes(static_cast<size_t>(length));
+                                       input.seekg(0);
+                                       input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                                       if (!input) {
+                                           return std::unexpected(Error(ErrorCategory::Resource, 130, "Cannot read preview image."));
+                                       }
+                                       auto image = WicImageDecoder{}.DecodePreview(bytes);
                                        if (!image) {
                                            return std::unexpected(std::move(image.error()));
                                        }

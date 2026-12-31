@@ -125,7 +125,47 @@ NexusEngine::Result<void> NexusEngine::EditorSession::Create() {
 	return {};
 }
 
+NexusEngine::SceneViewRestrictions& NexusEngine::EditorSession::ViewportRestrictions() {
+    auto* level = GetLevel();
+    viewportRestrictions_.Synchronize(level ? level->GetScene() : nullptr, Generation());
+    return viewportRestrictions_;
+}
+NexusEngine::SceneViewRestrictionState NexusEngine::EditorSession::ViewportRestriction(EntityId id) {
+    if (IsPlaying() || HasAnimationPreview()) {
+        return {};
+    }
+    return ViewportRestrictions().Effective(id);
+}
+bool NexusEngine::EditorSession::CanManipulateViewportSelection() {
+    if (IsPlaying() || HasAnimationPreview()) {
+        return false;
+    }
+    auto& restrictions = ViewportRestrictions();
+    if (restrictions.Empty()) {
+        return true;
+    }
+    auto* level = GetLevel();
+    if (!level) {
+        return false;
+    }
+    // 複数選択の一部だけを黙って移動せず、制限を含む場合は操作全体を抑止する。
+    for (auto id : Selection().All()) {
+        if (restrictions.Effective(level->FindEntity(id).GetId()).BlocksPicking()) {
+            return false;
+        }
+    }
+    return true;
+}
+void NexusEngine::EditorSession::FilterEditorViewport(RenderScene& frame, std::vector<uint8_t>* sources) {
+    if (!IsPlaying() && !HasAnimationPreview()) {
+        auto& restrictions = ViewportRestrictions();
+        restrictions.Prune();
+        restrictions.Filter(frame, sources);
+    }
+}
+
 void NexusEngine::EditorSession::Close() noexcept {
+    viewportRestrictions_.Synchronize(nullptr, Generation());
     EndAnimationPreview();
 	StopPlay();
 	selection_.Clear();

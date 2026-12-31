@@ -27,6 +27,10 @@ std::string LocalizationService::Text(std::string_view key) const {
     return std::string(key);
 }
 std::string LocalizationService::Label(std::string_view key, std::string_view id) const {
-    return Text(key) + "###" + std::string(id);
+    auto label = Text(key);
+    // ImGui hides text at the first "##". A visible trailing '#'
+    // must not merge with the stable ID delimiter (e.g. "C####button").
+    if(!label.empty() && label.back() == '#') label += ' ';
+    return label + "###" + std::string(id);
 }
 }

@@ -1,4 +1,6 @@
 #include "ContentBrowserServices.h"
+#include "SelectedModelPreviewFreshness.h"
+#include <algorithm>
 #include "Platform/FileSystem/AtomicFile.h"
 #include "Platform/FileSystem/AssetIdentity.h"
 #include "Runtime/Reflection/TypeRegistry.h"
@@ -7,6 +9,52 @@
 #include "Graphics/Material/MaterialAsset.h"
 
 namespace NexusEngine {
+void SelectedModelPreviewFreshness::Reset() {
+    observedSourceRevision_.reset();
+    externalChange_ = false;
+    freshModels_.clear();
+}
+
+void SelectedModelPreviewFreshness::ManualRefresh(std::optional<size_t> contentRevision) {
+    Reset();
+    observedSourceRevision_ = contentRevision;
+}
+
+bool SelectedModelPreviewFreshness::ExternalChange(std::optional<size_t> sourceRevision) {
+    if (sourceRevision && observedSourceRevision_ == sourceRevision) {
+        return false;
+    }
+    observedSourceRevision_ = sourceRevision;
+    externalChange_ = true;
+    freshModels_.clear();
+    return true;
+}
+
+bool SelectedModelPreviewFreshness::RequiresRefresh(std::string_view model, bool cached) const {
+    if (!externalChange_ || !cached) {
+        return false;
+    }
+    return std::none_of(freshModels_.begin(), freshModels_.end(), [&](const auto& item) {
+        return item == model;
+    });
+}
+
+void SelectedModelPreviewFreshness::MarkQueuedFresh(std::string model) {
+    if (model.empty()) {
+        return;
+    }
+    // The GPU capture cache has 64 resident slots. Bound remembered refs to the
+    // same scale, with conservative fallback to Refresh after an old ref ages out.
+    if (const auto found = std::find(freshModels_.begin(), freshModels_.end(), model); found != freshModels_.end()) {
+        freshModels_.erase(found);
+    }
+    constexpr size_t maxFreshModels = 64;
+    if (freshModels_.size() >= maxFreshModels) {
+        freshModels_.erase(freshModels_.begin());
+    }
+    freshModels_.push_back(std::move(model));
+}
+
 void ContentBrowserServices::ApplyMaterialDraft(const std::filesystem::path& file, std::optional<std::string> draft) {
     if (!appliedMaterialDrafts && !draft) {
         return;

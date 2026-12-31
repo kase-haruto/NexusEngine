@@ -386,6 +386,11 @@ void ContentBrowserPanel::DrawEntryActions(const EditorContext &context, const A
                                   const auto found = std::ranges::find(visible_, file, &AssetEntry::path);
                                   return found != visible_.end() && (!type.source || !found->directory);
                               });
+    if (UI::IconMenuItem("asset.batchEdit", context.text.Text("cb.batch.title").c_str(), false,
+        !context.session.IsPlaying() && state_.selection.size() > 1 && state_.selection.size() <= 256 &&
+        !mutation_.Busy() && !import_.Busy() && !mutationRequested_ && !importRequested_)) {
+        batchEdit_.Open(state_.selection, context.session.Generation());
+    }
     if (UI::IconMenuItem("duplicate", context.text.Text("cb.duplicateSelection").c_str(), false, duplicatable)) {
         if (type.source) {
             RequestSourceClone(entry.path);

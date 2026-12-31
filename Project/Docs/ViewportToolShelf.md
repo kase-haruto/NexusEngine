@@ -1,5 +1,20 @@
 # Viewport Tool Shelf
 
+
+## 2026-12-31 現行方針：エディタToolbarへの統合
+
+実際の編集操作でShelfとToolbarを分離する必要性が薄かったため、旧左側ToolShelf・右上ViewportHeaderを廃止し、Controlsを上部の既存EditorToolbarへ統合した。
+- Scene Editor / Prefab：選択・移動・回転・拡縮、登録拡張Tool、Submesh（詳細矢印から材質リセット）、Local/World、Snap（配置設定含む）、Camera（速度/FOV/Focus/Play視点）、表示（Gizmo/Guides/Collider/Diagnostics/Stats/Camera previewサイズ）。
+- セクションID viewport.tools / viewport.submesh / viewport.space / viewport.snap / viewport.camera / viewport.display。既存Toolbarの折り返し・Altドラッグ・配置保存・リセットと同じ扱い。WorkSpace非表示時は配置を削除しない。InputConfigurationのPlay中は従来のGame ViewとCamera/Displayを利用でき、その他専門Workspaceでは表示しない。
+- 既存ViewportToolRegistry/ViewportToolsを正本とする。W/E/RはViewportまたは統合Toolbarがフォーカスされたときのみ同じCommandをdispatchし、Popup、Text入力、Play、操作中に誤発火させない。Toolの選択/拡張、Gizmo実体・Undo、シーン/カメラの編集方式は従来のまま。
+- Viewportに残すのはScene画像、Gizmo・ガイド・Colliderデバッグ、Camera preview、診断/Stats、Sceneコンテキストメニュー。Toolbar操作はScene Pick/Game inputへ伝播させない。Camera previewと診断子Windowの既存遮断を維持する。詳細PopupはToolbar下に開き、画面端/狭幅でも利用可能にする。
+
+
+検証結果（2026-12-31）：標準Release x64ビルドと独立確認Editorで統合、旧overlay消失、主要設定Popup、回転active、Material→Scene Workspace切替、警告/ガイドを確認。Debug `NexusEditorTests --viewport-toolbar` はToolbar/Viewport focus・Tool状態・拡張Tool・100〜200% DPI・260px幅150%・Play視点・Popup・preview/診断・背景入力・Toolbar配置の回帰を通過。他6項目の関連回帰とGUIテスト合格。実機狭幅/DPI/Prefab/InputConfiguration/実Play全体は未確認。
+
+以下は統合前の設計・実装記録（2026-12-31より前）であり、現行操作には上記を優先する。
+
+
 Viewport左端にSelect／移動／回転／拡縮を表示します。通常は幅36、ボタン28、余白4、間隔3の論理ピクセルを使い、UI倍率へ変換します。
 「>」でツール名付きの幅150へ展開し、「<」でアイコン表示へ戻せます。
 Headerは右上に配置し、Local/World、Snap、視点、表示の4つの設定を持ちます。

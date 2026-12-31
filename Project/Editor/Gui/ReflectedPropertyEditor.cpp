@@ -56,17 +56,12 @@ namespace {
 class PropertyRowStyle final {
 public:
     PropertyRowStyle() {
-        const auto& style = ImGui::GetStyle();
-        const float font = ImGui::GetFontSize();
-        // Labelと入力欄へ同じpaddingを適用し、背の高い入力でもbaselineを揃える。
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {std::max(style.FramePadding.x, font * .4f), std::max(style.FramePadding.y, font * .28f)});
-        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, {style.CellPadding.x, std::max(style.CellPadding.y, font * .16f)});
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {style.ItemSpacing.x, std::max(style.ItemSpacing.y, font * .32f)});
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, font * .22f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
+        // Editor Themeの既定padding/行間/角丸をそのまま使い、Inspectorだけの二重余白をなくす。
+        // Custom Drawerと共通Widgetの輪郭を揃え、DPI変更はEditorStyleへ任せる。
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, std::max(1.f, ImGui::GetStyle().FontScaleMain));
     }
     ~PropertyRowStyle() {
-        ImGui::PopStyleVar(5);
+        ImGui::PopStyleVar();
     }
 };
 /** 所属だけを編集する。衝突相手の編集はProject共通Panelへ集約する。 */
@@ -278,6 +273,7 @@ void DrawReflectedProperty(const EditorContext& context, std::string_view typeId
     }
     if (fullWidth && !asset) {
         const auto icon = descriptor.kind == PropertyKind::Rotation ? "viewport.rotate" :
+            typeId == "Transform" && propertyId == "scale" ? "viewport.scale" :
             descriptor.kind == PropertyKind::Color ? "asset_material" :
             descriptor.kind == PropertyKind::EntityReference ? "scene.entity" :
             descriptor.kind == PropertyKind::ComponentReference ? "component.Default" : "viewport.translate";

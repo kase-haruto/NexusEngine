@@ -16,6 +16,7 @@ public:
     struct Tool { std::string labelKey, command; }; //< 動的Tools登録
     /** \brief 将来のEditorツールを追加する */
     void RegisterTool(Tool tool) { tools_.push_back(std::move(tool)); }
+    void UnregisterTool(std::string_view command) noexcept;
     /** \brief 各メニューを描く。未登録commandは無効になる */
     void Draw(const LocalizationService& text, const EditorCommandRegistry& commands, PanelRegistry& panels,
         const std::vector<std::string>& recent, const std::function<void(const std::string&)>& openRecent,

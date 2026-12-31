@@ -1,7 +1,9 @@
 #include "ContentAssetInspector.h"
+#include "PinnedAssetInspector.h"
 #include "Editor/Services/ContentBrowserServices.h"
 #include "Editor/Services/ContentDragPayload.h"
 #include "Editor/Services/MaterialGraphTextureDrop.h"
+#include "Editor/Services/MaterialCustomHlslEdit.h"
 #include <cctype>
 #include "Editor/Services/SelectionService.h"
 #include "Editor/Gui/Icons/EditorIcons.h"
@@ -11,6 +13,8 @@
 #include "ThirdParty/imgui/misc/cpp/imgui_stdlib.h"
 #include "ThirdParty/nlohmann/json.hpp"
 #include "Graphics/Material/MaterialAsset.h"
+#include "Graphics/Material/MaterialHlslSource.h"
+#include "Tools/Project/SourceCodeEditor.h"
 #include "Graphics/Material/MaterialGraphDefaults.h"
 #include "Graphics/Shader/ShaderCompiler.h"
 #include <future>
@@ -51,6 +55,7 @@ struct MaterialInspectorDocument {
     float graphZoom = 1.f;
     std::string graphSearch;
     int dragPin = 0;
+    UI::CustomHlslCanvasPins customHlslPins;
     int editingPin = 0;
     std::array<float, 3> operandDraft{}; //< 数値ドラッグの確定までアセットは変更しない。
     UI::NodeEditor::ContextHit graphContext{};
@@ -61,6 +66,12 @@ struct MaterialInspectorDocument {
     bool graphMoving = false;
     std::vector<int> pendingSelection; //< 次フレームでノード寸法が確定してから選択する。
     std::string graphActionMessage;
+    struct HlslSourceStatus {
+        std::string reference, error;
+        std::optional<std::filesystem::path> resolved;
+        std::chrono::steady_clock::time_point nextCheck{};
+    };
+    std::map<std::pair<int, bool>, HlslSourceStatus> hlslSources;
     std::string compileStatus; //< 下部ステータスと診断ポップアップで共有する。
     std::vector<int> selection;
     bool frameGraph = true;
@@ -327,6 +338,7 @@ std::filesystem::path ExtractMaterialFunction(Json& graph, const std::vector<int
                 for (auto& pin : *pins) if (pin.is_number_integer()) visit(pin);
             }
         }
+        UI::VisitCustomHlslLinks(node, visit);
     };
     int inputId = next;
     for (auto& node : changed.at("nodes")) {
@@ -921,28 +933,79 @@ void MaterialEditorPanel::Draw(const EditorContext& context) {
     DrawMaterialDocument(context, service, file, &layout_);
 }
 
-bool DrawContentAssetInspector(const EditorContext &context) {
-    // Drag中は既存Entity Detailsを維持し、Texture/Model/Sourceのdrop領域を隠さない。
-    if (ImGui::GetDragDropPayload()) {
+namespace {
+bool DrawAssetSelection(const EditorContext& context, std::span<const std::filesystem::path> selected,
+    ContentInspectorMode& mode, ContentMetadataRequest& metadataRequest, bool pinned) {
+    if (!context.browser || selected.empty()) {
         return false;
     }
-    if (!context.browser || !context.browser->SelectionActive(context.selection.Revision())) {
-        return false;
-    }
-    auto &service = *context.browser;
-    service.Poll();
-    const auto selected = service.Selected();
-    if (selected.empty()) {
-        return false;
-    }
-    const auto &file = selected.back();
+    auto& service = *context.browser;
+    const auto file = selected.back(); // Selectがvectorを置換しても描画先を変えない
     ImGui::TextWrapped("%s", AssetCatalog::Utf8(file.filename()).c_str());
     ImGui::TextDisabled("%zu selected", selected.size());
     ImGui::Separator();
     ImGui::TextWrapped("%s", AssetCatalog::Utf8(file).c_str());
-    if (ImGui::Button(context.text.Text("cb.entityProperties").c_str())) {
+    ImGui::BeginDisabled(pinned);
+    const bool showEntity = ImGui::Button(context.text.Text("cb.entityProperties").c_str());
+    if (pinned && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", context.text.Text("details.unpinForSelection").c_str());
+    }
+    ImGui::EndDisabled();
+    if (showEntity) {
         service.ClearSelection();
         return true;
+    }
+    // モデル一覧とhoverは常にCPU近似。選択Assetだけ、明示トグル中のGPU撮影を許可する。
+    const auto extension = file.extension().wstring();
+    const bool modelPreview = service.renderSelectedModelPreview &&
+        (_wcsicmp(extension.c_str(), L".glb") == 0 || _wcsicmp(extension.c_str(), L".gltf") == 0 ||
+         _wcsicmp(extension.c_str(), L".obj") == 0);
+    if (service.selectedModelPreviewTarget != file || !modelPreview) {
+        service.selectedModelPreviewTarget.clear();
+    }
+    if (modelPreview) {
+        bool render = service.selectedModelPreviewTarget == file;
+        if (ImGui::Checkbox(context.text.Label("cb.modelPreviewRender", "RenderSelectedAsset").c_str(), &render)) {
+            service.selectedModelPreviewTarget = render ? file : std::filesystem::path{};
+        }
+        const float side = std::min(220.f * ImGui::GetStyle().FontScaleMain,
+            std::max(1.f, ImGui::GetContentRegionAvail().x));
+        ImTextureRef image;
+        if (render) {
+            image = service.renderSelectedModelPreview(file);
+            using Status = ContentBrowserServices::SelectedModelPreviewStatus;
+            const auto status = service.selectedModelPreviewStatus;
+            const char* key = status == Status::Ready ? "cb.modelPreviewReady" :
+                status == Status::Busy ? "cb.modelPreviewBusy" :
+                status == Status::Failed ? "cb.modelPreviewFailed" : "cb.modelPreviewPending";
+            ImGui::TextWrapped("%s", context.text.Text(key).c_str());
+        }
+        if (image._TexData || image._TexID != ImTextureID_Invalid) {
+            ImGui::Image(image, {side, side});
+        } else if (context.assets) {
+            context.assets->DrawPreview(AssetCatalog::Utf8(file), false, -1, side);
+            ImGui::TextDisabled("%s", context.text.Text("cb.modelPreviewApprox").c_str());
+        }
+    }
+    const bool materialPreview = _wcsicmp(extension.c_str(), L".nxmat") == 0 ||
+        _wcsicmp(extension.c_str(), L".nxmatinstance") == 0 ||
+        _wcsicmp(extension.c_str(), L".nxmattemplate") == 0;
+    if (materialPreview && context.assets) {
+        // Material一覧はすでに実PBR球の撮影cacheを使用する。
+        // Asset Detailsでも同じ画像を拡大し、別Renderer/毎frameの撮影要求を増やさない。
+        const float side = std::min(220.f * ImGui::GetStyle().FontScaleMain,
+            std::max(1.f, ImGui::GetContentRegionAvail().x));
+        ImGui::TextUnformatted(context.text.Text("cb.materialPreviewTitle").c_str());
+        const auto image = context.assets->PreviewImage(AssetCatalog::Utf8(file), false, -1);
+        if (image._TexData || image._TexID != ImTextureID_Invalid) {
+            ImGui::Image(image, {side, side});
+        } else {
+            UI::EditorIcon("asset_material", std::min(side, ImGui::GetFontSize() * 3.f));
+            ImGui::TextWrapped("%s", context.text.Text("cb.materialPreviewFallback").c_str());
+        }
+        if (service.appliedMaterialDrafts) {
+            ImGui::TextWrapped("%s", context.text.Text("cb.materialPreviewDraftHelp").c_str());
+        }
     }
     DrawMaterialDocument(context, service, file);
     DrawMaterialFunctionDocument(service, file);
@@ -958,12 +1021,12 @@ bool DrawContentAssetInspector(const EditorContext &context) {
             }
         }
     }
-    if (service.metadata.Busy()) {
+    if (metadataRequest.Busy()) {
         EditorIcon("loading");
         ImGui::SameLine();
         ImGui::TextUnformatted(context.text.Text("cb.readMetadata").c_str());
     }
-    if (const auto &metadata = service.metadata.Value()) {
+    if (const auto& metadata = metadataRequest.Value(); metadata && (metadata->file.empty() || metadata->file == file)) {
         if (!metadata->guid.empty()) {
             ImGui::TextWrapped("GUID: %s", metadata->guid.c_str());
         }
@@ -985,7 +1048,8 @@ bool DrawContentAssetInspector(const EditorContext &context) {
             ImGui::TextWrapped("Class: %s", metadata->className.c_str());
         }
         for (const auto &[name, value] : metadata->fields) {
-            ImGui::TextWrapped("%s: %s", name.c_str(), value.c_str());
+            const auto translated = name == "Tags" ? context.text.Text("cb.batch.tag") : name;
+            ImGui::TextWrapped("%s: %s", translated.c_str(), value.c_str());
         }
         if (!metadata->error.empty()) {
             EditorIcon("warning");
@@ -993,16 +1057,20 @@ bool DrawContentAssetInspector(const EditorContext &context) {
             ImGui::TextWrapped("%s", metadata->error.c_str());
         }
     }
+    const auto changeMode = [&](ContentInspectorMode value) {
+        mode = value;
+        if (!pinned) {
+            service.Select(std::vector<std::filesystem::path>(selected.begin(), selected.end()), context.selection.Revision(), value);
+        }
+    };
     if (ImGui::Button(context.text.Text("cb.dependencies").c_str())) {
-        service.Select(std::vector<std::filesystem::path>(selected.begin(), selected.end()),
-                       context.selection.Revision(), ContentInspectorMode::Dependencies);
+        changeMode(ContentInspectorMode::Dependencies);
     }
     ImGui::SameLine();
     if (ImGui::Button(context.text.Text("cb.references").c_str())) {
-        service.Select(std::vector<std::filesystem::path>(selected.begin(), selected.end()),
-                       context.selection.Revision(), ContentInspectorMode::References);
+        changeMode(ContentInspectorMode::References);
     }
-    if (service.InspectorMode() != ContentInspectorMode::Metadata) {
+    if (mode != ContentInspectorMode::Metadata) {
         service.dependencies.Request(service.GraphRoots());
         if (service.dependencies.Busy()) {
             EditorIcon("loading");
@@ -1010,7 +1078,7 @@ bool DrawContentAssetInspector(const EditorContext &context) {
             ImGui::TextUnformatted(context.text.Text("cb.buildDependencies").c_str());
         }
         const auto graph = service.dependencies.Snapshot();
-        if (service.InspectorMode() == ContentInspectorMode::References) {
+        if (mode == ContentInspectorMode::References) {
             const auto found = graph->references.find(file);
             if (found != graph->references.end()) {
                 for (const auto &from : found->second) {
@@ -1041,5 +1109,27 @@ bool DrawContentAssetInspector(const EditorContext &context) {
         }
     }
     return true;
+}
+} // namespace
+bool DrawContentAssetInspector(const EditorContext& context) {
+    // Drag中は既存Entity Detailsを維持する。固定Assetは別の入口から常に表示する。
+    if (ImGui::GetDragDropPayload() || !context.browser || !context.browser->SelectionActive(context.selection.Revision())) {
+        return false;
+    }
+    auto& service = *context.browser;
+    service.Poll();
+    auto mode = service.InspectorMode();
+    return DrawAssetSelection(context, service.Selected(), mode, service.metadata, false);
+}
+bool DrawPinnedContentAssetInspector(const EditorContext& context,
+    std::span<const std::filesystem::path> files, ContentInspectorMode& mode, ContentMetadataRequest& metadata) {
+    if (files.empty() || !context.browser) {
+        return false;
+    }
+    // アセット選択のImGui入力と固定中の入力を分け、同じラベルで別文書へ値を持ち越さない。
+    ImGui::PushID(AssetCatalog::Utf8(files.back()).c_str());
+    const bool drawn = DrawAssetSelection(context, files, mode, metadata, true);
+    ImGui::PopID();
+    return drawn;
 }
 } // namespace NexusEngine::UI

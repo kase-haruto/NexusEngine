@@ -909,15 +909,7 @@ namespace NexusEngine {
 				const float	 header	  = ImGui::GetFrameHeightWithSpacing();
                 const auto chromeStyle = UI::CurrentEditorTheme().viewportTools;
                 const float chromeScale = ImGui::GetFontSize()/18, margin = chromeStyle.margin*chromeScale;
-                ImGui::BeginDisabled(context.session.IsPlaying());
-                const auto shelf = toolShelf_.Draw({origin.x+margin,origin.y+margin},
-                    {std::max(1.f,size.x-margin*2),std::max(1.f,size.y-margin*2)},context.text,tools_.ToolRegistry());
-                // 表示設定はPlay中も操作可能。編集Tool shelfだけを無効にする。
-                ImGui::EndDisabled();
-                const float headerWidth = std::max(1.f,std::min(size.x-shelf.size.x-margin*3,
-                    ViewportHeader::Width()));
-                const auto viewportHeader = ViewportHeader::Draw({origin.x+size.x-margin-headerWidth,origin.y+margin},
-                    {headerWidth,std::max(1.f,size.y*.35f)},context.text,[&] { tools_.DrawHeader(context.text); });
+                tools_.UpdateDiagnostics(context.text);
 				const float	 requestedWidths[]{220, 320, 480};
 				float		 previewWidth = std::min(requestedWidths[tools_.PreviewSize()] * ImGui::GetFontSize() / 16,
 													 std::min(size.x * .48f, (size.y - header - padding * 4) * 16 / 9));
@@ -950,8 +942,8 @@ namespace NexusEngine {
 					std::stable_sort(messages.begin(), messages.end(), [](const auto& a, const auto& b) { return a.error > b.error; });
 				}
 				const size_t shown			 = std::min<size_t>(4, messages.size());
-				const float	 diagnosticWidth = std::min(size.x - shelf.size.x - margin - padding * 2, ImGui::GetFontSize() * 38);
-				const ImVec2 diagnosticOrigin{shelf.position.x + shelf.size.x + padding, viewportHeader.position.y + viewportHeader.size.y + padding};
+				const float diagnosticWidth = std::max(0.f, std::min(size.x - margin * 2 - padding * 2, ImGui::GetFontSize() * 38));
+				const ImVec2 diagnosticOrigin{origin.x + margin, origin.y + margin};
 				const ImVec2 diagnosticSize{diagnosticWidth, line * static_cast<float>(shown) + header + padding * 2};
 				const bool	 showMessages = shown && diagnosticWidth >= 120 && diagnosticSize.y < size.y * .5f &&
                     diagnosticOrigin.y + diagnosticSize.y <= origin.y + size.y - padding;
@@ -960,8 +952,8 @@ namespace NexusEngine {
 					return mouse.x >= p.x && mouse.y >= p.y && mouse.x < p.x + extent.x && mouse.y < p.y + extent.y;
 				};
 				// 子パネルを描く前に画像のhoverを使い、オーバーレイから背後への入力を遮断する。
-                const bool inputBlocked = shelf.Contains(mouse) || viewportHeader.Contains(mouse) ||
-                    (showPreview && inside(previewOrigin, previewSize)) || (showMessages && inside(diagnosticOrigin, diagnosticSize));
+                const bool inputBlocked = (showPreview && inside(previewOrigin, previewSize)) ||
+                    (showMessages && inside(diagnosticOrigin, diagnosticSize));
                 session_.SetGameInputFocus(ImGui::IsWindowFocused() && !inputBlocked &&
                     !ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId));
                 // 小さな子Windowだけが入力を受ける。画像のItemを戻して、残りの領域は従来のPickingへ渡す。

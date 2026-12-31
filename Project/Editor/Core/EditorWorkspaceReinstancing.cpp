@@ -1,4 +1,5 @@
 #include "EditorWorkspace.h"
+#include "Editor/Services/EditorPluginService.h"
 #include "Editor/Services/ContentBrowserServices.h"
 #include "ThirdParty/imgui/imgui.h"
 #include "ThirdParty/imgui/imgui_internal.h"
@@ -44,6 +45,10 @@ ReflectionValue EditorWorkspace::CaptureForReinstancing() {
 void EditorWorkspace::ReleaseForReinstancing() noexcept {
     // ここでは設定ファイルを保存せず、破棄前に非所有参照と操作履歴を切断する。
     // Toolbarのコールバックは旧コードの関数を参照するため、再登録できるよう破棄する。
+    if (editorPlugins_) {
+        editorPlugins_->Shutdown();
+        editorPlugins_.reset();
+    }
     reloadPoller_ = {}; framePollers_.clear(); toolbar_.Clear(); commands_.Clear();
     panels_.Clear();
     // Source作成のcallbackも旧Project job/codeを借用するため、Panel破棄後に切断する。

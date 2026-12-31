@@ -40,6 +40,10 @@ class AssetCatalog final {
     bool AutomaticRefresh() const noexcept;
     void PollChanges() const;
     size_t Revision() const noexcept;
+    // Source changes/uncertain refreshes are distinct from list/type metadata changes.
+    size_t SourceRevision() const noexcept;
+    const std::string& SourceRevisionCause() const noexcept;
+    static bool IsInternalAtomicTemporary(const std::filesystem::path& path);
     const std::string &WatchStatus() const noexcept;
 
     bool ReadOnly() const noexcept;
@@ -60,6 +64,7 @@ class AssetCatalog final {
 
   private:
     bool Contains(const std::filesystem::path &path) const;
+    void MarkSourceChanged(std::string cause) const;
     std::filesystem::path root_, current_; //< 正規化した範囲
     bool readOnly_; //< 配布ルートは参照時もsidecarを書き換えない
     ContentItemRegistry types_;
@@ -67,9 +72,10 @@ class AssetCatalog final {
     mutable std::set<std::filesystem::path> changedFolders_, autoInvalidated_;
     mutable size_t slowAutomaticScans_ = 0;
     mutable std::chrono::steady_clock::time_point changesAt_{}, watchWindow_{}, lastWatchPoll_{};
-    mutable size_t revision_ = 0, watchEvents_ = 0, watchOverflows_ = 0;
+    mutable size_t revision_ = 0, sourceRevision_ = 0, watchEvents_ = 0, watchOverflows_ = 0;
     mutable bool automatic_ = false, overflow_ = false;
     mutable std::string watchStatus_;
+    mutable std::string pendingSourceCause_, sourceRevisionCause_;
 
     mutable size_t scanCount_ = 0;
     mutable size_t typeGeneration_ = 0;

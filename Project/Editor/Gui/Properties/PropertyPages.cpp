@@ -106,7 +106,7 @@ void RegisterPropertyPages(PropertyCategoryRegistry& registry) {
         [](const auto& context) { return HasType(context, "Camera"); },
         [](const auto& context) {
             DrawType(context, "Camera");
-            const auto id = context.session.GetSelection();
+            const auto id = context.selection.Primary();
             const bool active = context.session.GetCameraPreview() == id;
             if(ImGui::Button(context.text.Label(active ? "viewport.previewStop" : "viewport.previewStart", "CameraPreview").c_str())) {
                 if(active) context.session.ClearCameraPreview();

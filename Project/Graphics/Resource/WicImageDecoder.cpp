@@ -2,6 +2,7 @@
 
 // c++
 #include <limits>
+#include <algorithm>
 
 // windows
 #include <objbase.h>
@@ -18,7 +19,16 @@ namespace NexusEngine {
 	// WICを利用してencoded画像をRGBA8へdecodeする
 	/////////////////////////////////////////////////////////////////////////////////////////
 	Result<DecodedImage> WicImageDecoder::Decode(const std::span<const uint8_t> encodedData) const {
-		if(encodedData.empty() || encodedData.size() > (std::numeric_limits<DWORD>::max)()) {
+        return DecodeImpl(encodedData, false);
+    }
+
+    Result<DecodedImage> WicImageDecoder::DecodePreview(const std::span<const uint8_t> encodedData) const {
+        return DecodeImpl(encodedData, true);
+    }
+
+    Result<DecodedImage> WicImageDecoder::DecodeImpl(const std::span<const uint8_t> encodedData, bool preview) const {
+		if(encodedData.empty() || encodedData.size() > (std::numeric_limits<DWORD>::max)() ||
+            (preview && encodedData.size() > 32U * 1024U * 1024U)) {
 			return std::unexpected(Error(ErrorCategory::Resource, kInvalidImage,
 				"Encoded image data is empty or too large for WIC."));
 		}
@@ -63,10 +73,35 @@ namespace NexusEngine {
 			return std::unexpected(Error(ErrorCategory::Resource, kInvalidImage,
 				"Decoded image dimensions are invalid."));
 		}
+        // Do not allocate a full-size texture on the thumbnail worker. Extremely large
+        // source images are rejected before WIC pixel decoding, even with the scaler.
+        Microsoft::WRL::ComPtr<IWICBitmapScaler> scaler;
+        IWICBitmapSource* source = frame.Get();
+        if (preview) {
+            constexpr uint32_t maxSide = 256;
+            constexpr uint64_t maxSourcePixels = 16ULL * 1024 * 1024;
+            if (static_cast<uint64_t>(image.width) * image.height > maxSourcePixels) {
+                return std::unexpected(Error(ErrorCategory::Resource, kInvalidImage, "Thumbnail source dimensions exceed the preview budget."));
+            }
+            const auto extent = (std::max)(image.width, image.height);
+            if (extent > maxSide) {
+                image.width = (std::max)(1U, static_cast<uint32_t>(static_cast<uint64_t>(image.width) * maxSide / extent));
+                image.height = (std::max)(1U, static_cast<uint32_t>(static_cast<uint64_t>(image.height) * maxSide / extent));
+                result = factory->CreateBitmapScaler(&scaler);
+                if (FAILED(result)) {
+                    return std::unexpected(MakeDirectXError(kWicFailure, result, "Failed to create thumbnail scaler."));
+                }
+                result = scaler->Initialize(frame.Get(), image.width, image.height, WICBitmapInterpolationModeFant);
+                if (FAILED(result)) {
+                    return std::unexpected(MakeDirectXError(kWicFailure, result, "Failed to scale thumbnail image."));
+                }
+                source = scaler.Get();
+            }
+        }
 		Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
 		result = factory->CreateFormatConverter(&converter);
 		if(FAILED(result)) return std::unexpected(MakeDirectXError(kWicFailure, result, "Failed to create WIC format converter."));
-		result = converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA,
+		result = converter->Initialize(source, GUID_WICPixelFormat32bppRGBA,
 			WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom);
 		if(FAILED(result)) return std::unexpected(MakeDirectXError(kWicFailure, result, "Failed to convert image to RGBA8."));
 

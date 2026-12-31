@@ -87,8 +87,9 @@ void ViewportInteractionTests() {
 }
 void OutlinerRowScopeTests() {
     Fixture f;
-    assert(f.session.GetLevel()->CreateEntity("First row").IsAlive());
-    assert(f.session.GetLevel()->CreateEntity("Second row").IsAlive());
+    auto first = f.session.GetLevel()->CreateEntity("First row");
+    auto second = f.session.GetLevel()->CreateEntity("Second row");
+    assert(first.IsAlive() && second.IsAlive());
     OutlinerPanel panel;
     LocalizationService text;
     assert(text.Load("Project/Resources/Editor/Localization"));
@@ -104,15 +105,52 @@ void OutlinerRowScopeTests() {
     int width, height;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
     io.Fonts->SetTexID(1);
-    for (int frame = 0; frame < 3; ++frame) {
+    const auto drawFrame = [&](ImVec2 mouse, bool down) {
+        io.AddMousePosEvent(mouse.x, mouse.y);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
         ImGui::NewFrame();
+        ImGui::SetNextWindowPos({0, 0});
         ImGui::SetNextWindowSize({500, 400});
         ImGui::Begin("Outliner row scope test");
         panel.Draw(context);
         assert(ImGui::GetCurrentWindow()->IDStack.Size == 1);
         ImGui::End();
         ImGui::Render();
+    };
+    drawFrame({-10,-10}, false);
+    drawFrame({-10,-10}, false);
+    auto& gui = *ImGui::GetCurrentContext();
+    const ImGuiTable* table = nullptr;
+    for (int i = 0; i < gui.Tables.GetMapSize(); ++i) {
+        auto* candidate = gui.Tables.TryGetMapData(i);
+        if (candidate && candidate->ColumnsCount == 4) {
+            table = candidate;
+            break;
+        }
     }
+    assert(table && table->RowPosY2 > table->RowPosY1);
+    const float y = (table->RowPosY1 + table->RowPosY2) * .5f;
+    const float half = (gui.FontSize + gui.Style.FramePadding.x * 2) * .5f;
+    const ImVec2 eye{table->Columns[2].WorkMinX + half, y};
+    const ImVec2 lock{table->Columns[3].WorkMinX + half, y};
+    const auto click = [&](ImVec2 position) {
+        drawFrame(position, false);
+        drawFrame(position, true);
+        drawFrame(position, false);
+    };
+    // 実際のTable制御列の標準Buttonをクリック。選択やWorld値を変更せず独立した制限を切り替える。
+    auto& restrictions = f.session.ViewportRestrictions();
+    click(eye);
+    const auto eyeFirst = restrictions.Direct(first.GetId()), eyeSecond = restrictions.Direct(second.GetId());
+    assert(eyeFirst.hidden != eyeSecond.hidden);
+    const auto target = eyeFirst.hidden ? first.GetId() : second.GetId();
+    assert(!restrictions.Direct(target).locked && f.session.Selection().All().empty());
+    click(lock);
+    assert(restrictions.Direct(target).hidden && restrictions.Direct(target).locked);
+    click(eye);
+    assert(!restrictions.Direct(target).hidden && restrictions.Direct(target).locked);
+    click(lock);
+    assert(restrictions.Empty() && f.session.Selection().All().empty());
     ImGui::DestroyContext();
-    std::cout << "PASS: Outliner multi-row ID scopes remain balanced across Name and Type columns.\n";
+    std::cout << "PASS: Outliner four-column ID scopes and actual eye/lock button clicks.\n";
 }

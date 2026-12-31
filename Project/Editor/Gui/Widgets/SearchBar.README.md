@@ -1,9 +1,9 @@
 # SearchBar
 
 > Editor統合追記: Outliner / Output Log / Content BrowserがこのWidgetを使用する。
-> 共通Styleは`Tools/UI/ImGuiStyle.h`に置き、Editor/Launcherで元の配色と寸法を共有する。
-> 寸法補正はWindow DPI × FontScaleMain（User UI Scale）に対応する。
-> 下記の過去のテスト実行記録とは別に、今回の変更はビルド・実行せず静的確認のみ実施した。
+> 2026-12-30: Editorは`GuiTheme.h`/`Editor/ImGui/ImGuiStyle.cpp`で低彩度・青Accentの意味色を使用する。Launcher共通基準は変更しない。
+> EditorのFontScaleMainには既にUI倍率とDPIが含まれるため、Window DPIを重ねて乗算しない。
+> 2026-12-30: Debug x64 NexusGuiTestsをビルド・実行成功（Dark/Light・150%の反復・検索入力中のTheme切替を追加）。以降の調査時点の記録は履歴。
 
 虫眼鏡付きの検索入力Widget。`NexusEngine::UI` の自由関数として描画し、UTF-8の検索文字列はPanelが所有する。検索、ソート、キャッシュ、永続化、GPUリソース管理は行わない。
 
@@ -53,7 +53,7 @@ labelは必須の非空識別子で、表示しない。同じWindow内では異
 
 ## 描画と入力
 
-1. ビューポートDPIから高さ32、左余白10、アイコン14、間隔8を拡大する。大きなフォントでは高さを拡張する。
+1. 適用済みFontScaleMainから左余白6、アイコン最大14、間隔5の寸法を得る。高さはフォント実寸＋余白と論理最小高さ16の大きい方。
 2. labelをPushIDし、内部の非表示ラベルを固定する。
 3. アクティブなImGui入力状態と外部文字列が異なる場合、ReloadUserBufAndKeepSelection()を要求する。
 4. std::stringを終端付きvectorへコピーし、InputTextEx()を一度呼ぶ。入力のレイアウト登録、ID、マウス、Tab、選択、カーソル、コピー＆ペースト、IMEは標準実装に委ねる。
@@ -63,7 +63,7 @@ ItemSize/ItemAddは重複して呼ばない。カーソル位置を手動変更�
 
 FramePadding.xは `左余白 + アイコン幅 + 間隔`。ImGuiは左右対称のpaddingを使うため、右側にも同じ余白ができる。これは標準テキストクリップと水平スクロールを維持するための意図的な設計。基本サイズで90px程度以上の幅を推奨する。非常に狭い欄では入力表示に十分な幅を確保できない。
 
-枠の角丸は高さの50%。色はテーマを優先するため、参考色#121212/#414141等とは一致しない場合がある。通常版のフォーカス色はエディタでアクセントが設定されるImGuiCol_CheckMark。入力文字色とHint色はText/TextDisabled。
+枠の角丸は共通StyleのFrameRounding（Context版はTheme.controlRounding）。狭すぎるセルでは虫眼鏡を省き入力文字領域を優先する。色はテーマを優先するため、参考色#121212/#414141等とは一致しない場合がある。通常版のフォーカス色はエディタでアクセントが設定されるImGuiCol_CheckMark。入力文字色とHint色はText/TextDisabled。
 
 虫眼鏡は左中央の14px正方形内にAddCircleで円を描き、右下45度のAddLineで持ち手を描く。線幅、円中心、半径、持ち手端点を定数化した。Window/TableのClipRectとWidget矩形を交差させて描画し、入力中もアイコンは常時表示する。
 

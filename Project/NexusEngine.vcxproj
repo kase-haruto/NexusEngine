@@ -520,6 +520,10 @@ xcopy /E /I /Y "$(ProjectDir)EngineContent" "$(OutDir)EngineContent"</Command>
     <ClCompile Include="Foundation\IPC\RuntimeProtocol.cpp" />
     <ClCompile Include="Editor\Gui\Panels\PanelRegistry.cpp" />
     <ClCompile Include="Editor\Gui\Panels\UtilityPanels.cpp" />
+    <ClCompile Include="Editor\Gui\Panels\WidgetGalleryPanel.cpp" />
+    <ClCompile Include="Editor\Services\EditorPluginLoader.cpp" />
+    <ClCompile Include="Editor\Services\EditorPluginService.cpp" />
+    <ClCompile Include="Editor\Services\EditorCommandRegistry.cpp" />
     <ClCompile Include="ThirdParty\libvterm\src\encoding.c"><CompileAs>CompileAsC</CompileAs><LanguageStandard_C>stdc17</LanguageStandard_C><WarningLevel>TurnOffAllWarnings</WarningLevel><TreatWarningAsError>false</TreatWarningAsError><AdditionalIncludeDirectories>ThirdParty\libvterm\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
     <ClCompile Include="ThirdParty\libvterm\src\keyboard.c"><CompileAs>CompileAsC</CompileAs><LanguageStandard_C>stdc17</LanguageStandard_C><WarningLevel>TurnOffAllWarnings</WarningLevel><TreatWarningAsError>false</TreatWarningAsError><AdditionalIncludeDirectories>ThirdParty\libvterm\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
     <ClCompile Include="ThirdParty\libvterm\src\mouse.c"><CompileAs>CompileAsC</CompileAs><LanguageStandard_C>stdc17</LanguageStandard_C><WarningLevel>TurnOffAllWarnings</WarningLevel><TreatWarningAsError>false</TreatWarningAsError><AdditionalIncludeDirectories>ThirdParty\libvterm\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
@@ -660,8 +664,17 @@ xcopy /E /I /Y "$(ProjectDir)EngineContent" "$(OutDir)EngineContent"</Command>
   <ItemGroup>
     <ClCompile Include="Graphics\Model\ModelAssetLibrary.cpp" />
     <ClCompile Include="Graphics\Material\MaterialAsset.cpp" />
+    <ClCompile Include="Graphics\Material\MaterialPreviewGraphState.cpp" />
     <ClCompile Include="Graphics\Model\ModelThumbnail.cpp" />
     <ClCompile Include="Editor\Gui\Widgets\AssetPropertyWidget.cpp" />
+    <ClCompile Include="Editor\Services\SceneViewRestrictions.cpp" />
+    <ClCompile Include="Editor\Gui\Widgets\InspectorPinState.cpp" />
+    <ClCompile Include="Editor\Gui\Widgets\AssetItemWidget.cpp" />
+    <ClCompile Include="Editor\Gui\Widgets\EntityAssetReveal.cpp" />
+    <ClCompile Include="Editor\Services\AssetBatchEditService.cpp" />
+    <ClCompile Include="Editor\Gui\ContentBrowser\AssetBatchEditDialog.cpp" />
+    <ClCompile Include="Editor\Services\ContentHealthCheck.cpp" />
+    <ClCompile Include="Editor\Gui\ContentBrowser\ContentHealthCheckPanel.cpp" />
     <ClInclude Include="Graphics\Model\ModelAssetLibrary.h" />
     <ClInclude Include="Graphics\Model\ModelThumbnail.h" />
     <ClInclude Include="Editor\Gui\Widgets\AssetPropertyWidget.h" />

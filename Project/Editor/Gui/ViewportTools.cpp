@@ -1,5 +1,6 @@
 #include "Editor/Gui/Widgets/EditorIconButton.h"
 #include "ViewportTools.h"
+#include "EditorToolbarRegistry.h"
 #include "ViewportChrome.h"
 #include "ViewportOverlayText.h"
 #include "Foundation/Math/DebugTextColor.h"
@@ -13,6 +14,8 @@
 #include "Runtime/Scene/Components/SkyRendererComponent.h"
 #include "Runtime/Scene/Components/FogComponent.h"
 #include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
+#include "Runtime/Scene/Components/ColliderComponent.h"
+#include "Runtime/Scene/Components/RigidBodyComponent.h"
 #include <algorithm>
 #include <cstring>
 #include <cstdlib>
@@ -153,9 +156,12 @@ ImU32 IconColor(SceneIconKind kind) {
     }
     return IM_COL32_WHITE;
 }
-std::vector<SceneIcon> SceneIcons(Scene& scene, const Matrix4x4& vp) {
+std::vector<SceneIcon> SceneIcons(Scene& scene, const Matrix4x4& vp, EditorSession& session) {
     std::vector<SceneIcon> icons;
     scene.ForEach<TransformComponent>([&](Entity entity, TransformComponent& transform) {
+        if (session.ViewportRestriction(entity.GetId()).hidden) {
+            return;
+        }
         // One representative icon per Entity, including the combined Create Sky setup.
         // Picking the Entity exposes all of its components in Properties.
         SceneIconKind kind;
@@ -329,7 +335,7 @@ bool ViewportTools::Pick(float x, float y, bool toggle, bool additive) {
         return false;
     }
     if (submeshMode_) {
-        const auto hit = QuerySurface(x, y);
+        const auto hit = QuerySurface(x, y, true);
         auto* level = session_.GetLevel();
         if (hit && level && level->GetScene()) {
             auto entity = level->GetScene()->GetEntity(hit->entity);
@@ -377,9 +383,12 @@ PersistentId ViewportTools::HitTest(float x, float y) const {
         !std::isfinite(x) || !std::isfinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return {};
     auto* level = session_.GetLevel();
     if(guidesVisible_ && level && level->GetScene() && viewportWidth_>0 && viewportHeight_>0) {
-        auto icons=SceneIcons(*level->GetScene(),frame_->camera->viewProjectionMatrix);
+        auto icons=SceneIcons(*level->GetScene(),frame_->camera->viewProjectionMatrix,session_);
         // Icons are overlays; the frontmost visible icon wins before mesh picking.
         for(auto it=icons.rbegin();it!=icons.rend();++it) {
+            if (session_.ViewportRestriction(it->entity.GetId()).BlocksPicking()) {
+                continue;
+            }
             const auto p=Screen(it->clip,0,0,viewportWidth_,viewportHeight_);
             const float dx=x*viewportWidth_-p.x, dy=y*viewportHeight_-p.y;
             if(dx*dx+dy*dy>kIconRadius*kIconRadius) continue;
@@ -389,7 +398,7 @@ PersistentId ViewportTools::HitTest(float x, float y) const {
             }
         }
     }
-    const auto hit = QuerySurface(x, y);
+    const auto hit = QuerySurface(x, y, true);
     if (hit && level && level->GetScene()) {
         const auto entity = level->GetScene()->GetEntity(hit->entity);
         if (const auto* persistent = entity.GetComponent<PersistentIdComponent>()) {
@@ -415,7 +424,7 @@ std::optional<std::pair<Vector3, Vector3>> ViewportTools::ViewRay(float x, float
     return std::pair{*near, (*far-*near).Normalized()};
 }
 
-std::optional<ViewportTools::SurfaceHit> ViewportTools::QuerySurface(float x, float y) const {
+std::optional<ViewportTools::SurfaceHit> ViewportTools::QuerySurface(float x, float y, bool selectableOnly) const {
     const auto viewRay = ViewRay(x, y);
     if (!viewRay || !model_ || !pose_) {
         return {};
@@ -425,6 +434,11 @@ std::optional<ViewportTools::SurfaceHit> ViewportTools::QuerySurface(float x, fl
     std::optional<SurfaceHit> surface;
     // 描画用スナップショットの三角形を使い、ColliderやGPU readbackを必要としない。
     for(const auto& object : frame_->primitives) {
+        const EntityId id{static_cast<uint32_t>(object.sourceObject.value), static_cast<uint32_t>(object.sourceObject.value >> 32)};
+        const auto restriction = session_.ViewportRestriction(id);
+        if (restriction.hidden || (selectableOnly && restriction.locked)) {
+            continue;
+        }
         ModelInstance sampled;
         const ModelInstance* objectPose = pose_;
         if(object.animation && sampled.Initialize(*model_) &&
@@ -603,6 +617,9 @@ bool ViewportTools::SelectRectangle(float left, float top, float right, float bo
     }
     std::vector<PersistentId> hits;
     const auto append = [&](Entity entity) {
+        if (session_.ViewportRestriction(entity.GetId()).BlocksPicking()) {
+            return;
+        }
         if (const auto* id = entity.GetComponent<PersistentIdComponent>(); id && std::ranges::find(hits, id->value) == hits.end()) {
             hits.push_back(id->value);
         }
@@ -638,7 +655,7 @@ bool ViewportTools::SelectRectangle(float left, float top, float right, float bo
         }
     }
     if (guidesVisible_) {
-        for (const auto& icon : SceneIcons(*scene, vp)) {
+        for (const auto& icon : SceneIcons(*scene, vp, session_)) {
             const auto screen = Screen(icon.clip, 0, 0, 1, 1);
             if (screen.x >= lowX && screen.x <= highX && screen.y >= lowY && screen.y <= highY) {
                 append(icon.entity);
@@ -682,7 +699,7 @@ bool ViewportTools::AssignDroppedMaterial(float x, float y, const std::string& r
     if (submeshMode_) return Pick(x, y, false) && EditSelectedSubmesh(reference);
 
     auto* level = session_.GetLevel();
-    const auto hit = QuerySurface(x, y);
+    const auto hit = QuerySurface(x, y, true);
     if (!hit || !level || !level->GetScene()) return false;
     auto entity = level->GetScene()->GetEntity(hit->entity);
     const auto* owner = entity.GetComponent<PersistentIdComponent>();
@@ -729,7 +746,7 @@ bool ViewportTools::AssignDroppedMaterial(float x, float y, const std::string& r
 
 // 空参照は元の材質に戻す。全体を一つの履歴項目にして他の範囲の割り当ても復元する。
 bool ViewportTools::EditSelectedSubmesh(const std::string& reference) {
-    if (!selectedPart_ || session_.IsPlaying() || session_.HasAnimationPreview() ||
+    if (!session_.CanManipulateViewportSelection() || !selectedPart_ || session_.IsPlaying() || session_.HasAnimationPreview() ||
         partGeneration_ != session_.Generation() || partOwner_ != session_.GetSelection()) {
         return false;
     }
@@ -763,13 +780,81 @@ bool ViewportTools::EditSelectedSubmesh(const std::string& reference) {
     return true;
 }
 
-void ViewportTools::DrawHeader(const LocalizationService& text) {
-    colliderLimitText_ = text.Text("viewport.colliderLimit");
-    colliderSkippedText_ = text.Text("viewport.colliderSkipped");
+void ViewportTools::RegisterToolbar(EditorToolbarRegistry& toolbar, std::function<bool()> visible) {
+    // Keep toolbar registration declarative; all state and execution stay in this controller.
+    toolbar.RegisterSection({"viewport.tools", 40, 6.5f, [this](const auto& text, const auto&) {
+        DrawToolbarTools(text);
+    }, visible});
+    toolbar.RegisterSection({"viewport.submesh", 50, 2.3f, [this](const auto& text, const auto&) {
+        DrawSubmeshSetting(text);
+    }, visible});
+    const std::array<const char*, 4> ids{"viewport.space", "viewport.snap", "viewport.camera", "viewport.display"};
+    for (size_t index = 0; index < ids.size(); ++index) {
+        const int item = static_cast<int>(index) + 3;
+        toolbar.RegisterSection({ids[index], 60 + static_cast<int>(index) * 8, 2.3f,
+            [this, item](const auto& text, const auto&) {
+                DrawSetting(text, item);
+            }, visible});
+    }
+}
+
+void ViewportTools::DrawToolbarTools(const LocalizationService& text) {
     const auto style = UI::CurrentEditorTheme().viewportTools;
-    const float side = style.button * ImGui::GetFontSize()/18;
-    const float pairWidth = side + style.detailArrowWidth*ImGui::GetFontSize()/18;
+    const float scale = ImGui::GetFontSize() / 18.f;
+    const float side = style.button * scale;
     const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    // Commands may register additional tools. Draw a stable snapshot of the current registry.
+    const auto tools = toolRegistry_.Tools();
+    const auto& commands = toolRegistry_.Commands();
+    std::string group;
+    bool first = true;
+    ImGui::BeginDisabled(session_.IsPlaying() || session_.HasAnimationPreview());
+    for (const auto& tool : tools) {
+        const float gap = !first && group != tool.group ? style.groupSpacing * scale : style.spacing * scale;
+        if (!first && ImGui::GetItemRectMax().x + gap + side <= right) {
+            ImGui::SameLine(0.f, gap);
+        }
+        ImGui::PushID(tool.id.c_str());
+        ImGui::BeginDisabled(!commands.CanExecute(tool.id));
+        if (ViewportGlyphButton(tool.iconKey, "##Tool", {side, side}, tool.glyph, nullptr,
+            commands.IsChecked(tool.id))) {
+            commands.Execute(tool.id);
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::BeginTooltip();
+            ImGui::TextUnformatted(text.Text(tool.labelKey).c_str());
+            if (*commands.Shortcut(tool.id)) {
+                ImGui::TextDisabled("%s", commands.Shortcut(tool.id));
+            }
+            ImGui::EndTooltip();
+        }
+        ImGui::PopID();
+        group = tool.group;
+        first = false;
+    }
+    ImGui::EndDisabled();
+    // A tool click moves focus to the global toolbar rather than the old viewport child.
+    // Reuse the same scoped shortcut dispatch here and in the viewport, never globally.
+    DispatchToolShortcuts();
+}
+
+void ViewportTools::DispatchToolShortcuts() {
+    const auto& io = ImGui::GetIO();
+    if (!session_.IsPlaying() && !session_.HasAnimationPreview() && !io.AppFocusLost &&
+        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
+        ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+        !io.WantTextInput && !navigating_ && !panning_ && !marqueePending_ &&
+        !IsManipulating() && !ImGui::IsAnyItemActive()) {
+        toolRegistry_.Commands().Dispatch(io.KeyCtrl, io.KeyShift, io.KeyAlt, [](int key) {
+            return ImGui::IsKeyPressed(static_cast<ImGuiKey>(key), false);
+        });
+    }
+}
+
+void ViewportTools::DrawSubmeshSetting(const LocalizationService& text) {
+    const auto style = UI::CurrentEditorTheme().viewportTools;
+    const float side = style.button * ImGui::GetFontSize() / 18.f;
     ImGui::BeginDisabled(IsManipulating() || session_.IsPlaying() || session_.HasAnimationPreview());
     if (ViewportGlyphButton("scene.model", "##Submesh", {side, side}, ViewportToolGlyph::Other, nullptr, submeshMode_)) {
         SetSubmeshMode(!submeshMode_);
@@ -777,22 +862,27 @@ void ViewportTools::DrawHeader(const LocalizationService& text) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::SetTooltip("%s", text.Text("viewport.submesh").c_str());
     }
-    if (ImGui::BeginPopupContextItem("SubmeshOptions")) {
+    ImGui::SameLine(0.f, 0.f);
+    ViewportDetailArrow("##SubmeshDetails", "SubmeshOptions", side);
+    if (ImGui::BeginPopup("SubmeshOptions")) {
         if (ImGui::MenuItem(text.Text("viewport.resetSubmesh").c_str(), nullptr, false, selectedPart_.has_value())) {
             EditSelectedSubmesh({});
         }
         ImGui::EndPopup();
     }
     ImGui::EndDisabled();
-    for(int i = 3; i < 7; ++i) {
-        if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + pairWidth <= right) {
-            ImGui::SameLine();
-        }
-        ImGui::PushID(i); ImGui::BeginGroup();
-        DrawSetting(text,i);
-        ImGui::EndGroup(); ImGui::PopID();
+}
+
+void ViewportTools::UpdateDiagnostics(const LocalizationService& text) {
+    colliderLimitText_ = text.Text("viewport.colliderLimit");
+    colliderSkippedText_ = text.Text("viewport.colliderSkipped");
+    if (gizmoRejected_) {
+        session_.Diagnostics().Set("gizmo", text.Text("viewport.gizmoRejected"));
+    } else {
+        session_.Diagnostics().Resolve("gizmo");
     }
 }
+
 void ViewportTools::DrawSetting(const LocalizationService& text, int item) {
     ImGui::BeginDisabled(IsManipulating() || (session_.IsPlaying() && item != 5 && item != 6));
     const float side = UI::CurrentEditorTheme().viewportTools.button * ImGui::GetFontSize()/18;
@@ -923,12 +1013,6 @@ void ViewportTools::DrawSetting(const LocalizationService& text, int item) {
         }
     }
     ImGui::EndDisabled();
-    // 表示先が変わっても、ギズモの診断はViewport内で解消されるまで確認できる。
-    if(gizmoRejected_) {
-        session_.Diagnostics().Set("gizmo", text.Text("viewport.gizmoRejected"));
-    } else {
-        session_.Diagnostics().Resolve("gizmo");
-    }
 }
 std::optional<ViewportTools::Bounds> ViewportTools::GetEntityLocalBounds(Entity entity) const {
     if(frame_ && model_ && pose_ && entity.IsAlive()) {
@@ -967,6 +1051,9 @@ std::optional<ViewportTools::Bounds> ViewportTools::GetEntityLocalBounds(Entity 
     return {};
 }
 std::optional<Matrix4x4> ViewportTools::GetSelectionPivot() const {
+    if (!session_.CanManipulateViewportSelection()) {
+        return {};
+    }
     auto entity = session_.GetSelectedEntity();
     const auto* transform = entity.GetComponent<TransformComponent>();
     if(!transform) return {};
@@ -1031,6 +1118,9 @@ void ViewportTools::PrepareCameraGuides(float aspect) {
     // Capture the scene camera volume before installing the editor camera. These world
     // vertices must never be rebuilt from the observer's matrices or GUI viewport size.
     level->GetScene()->ForEach<TransformComponent,CameraComponent>([&](Entity entity,TransformComponent& transform,CameraComponent& camera) {
+        if (session_.ViewportRestriction(entity.GetId()).hidden) {
+            return;
+        }
         if(!std::isfinite(camera.verticalFieldOfViewRadians) || camera.verticalFieldOfViewRadians<=0 ||
             camera.verticalFieldOfViewRadians>=3.14159265f || !std::isfinite(camera.nearClip) ||
             !std::isfinite(camera.farClip) || camera.nearClip<=0 || camera.farClip<=camera.nearClip) return;
@@ -1069,7 +1159,7 @@ void ViewportTools::DrawSceneGuides(float x, float y, float width, float height)
     for(const auto& guide : cameraGuides_) {
         auto entity=scene.GetEntity(guide.entity);
         const auto* camera=entity.GetComponent<CameraComponent>();
-        if(!camera) continue;
+        if(!camera || session_.ViewportRestriction(guide.entity).hidden) continue;
         const auto color=colorFor(entity,true,camera->enabled);
         const auto& corners=guide.corners;
         for(int i=0;i<4;++i) {
@@ -1109,7 +1199,7 @@ void ViewportTools::DrawSceneGuides(float x, float y, float width, float height)
         }
     }
     scene.ForEach<TransformComponent,DirectionalLightComponent>([&](Entity entity,TransformComponent& transform,DirectionalLightComponent& light) {
-        if(!light.IsValid()) return;
+        if(!light.IsValid() || session_.ViewportRestriction(entity.GetId()).hidden) return;
         // The component stores surface-to-light; arrows show photons travelling in the opposite direction.
         const auto direction=Point({light.light.direction[0],light.light.direction[1],light.light.direction[2]},transform.worldMatrix,0).Normalized()*-1;
         if(direction.LengthSquared()<1e-8f) return;
@@ -1123,7 +1213,7 @@ void ViewportTools::DrawSceneGuides(float x, float y, float width, float height)
             line(start,end,color); line(end,end-direction*.35f+right*.18f,color); line(end,end-direction*.35f-right*.18f,color);
         }
     });
-    auto icons=SceneIcons(scene,vp);
+    auto icons=SceneIcons(scene,vp,session_);
     for(const auto& icon : icons) {
         const auto p=Screen(icon.clip,x,y,width,height);
         const auto color=selected(icon.entity) ? IM_COL32(255,170,55,255) :
@@ -1167,6 +1257,9 @@ void ViewportTools::DrawSceneGuides(float x, float y, float width, float height)
     if(ImGui::IsItemHovered() && !navigating_ && !IsManipulating()) {
         const auto mouse=ImGui::GetIO().MousePos;
         for(auto it=icons.rbegin();it!=icons.rend();++it) {
+            if (session_.ViewportRestriction(it->entity.GetId()).locked) {
+                continue;
+            }
             const auto p=Screen(it->clip,x,y,width,height);
             if((mouse.x-p.x)*(mouse.x-p.x)+(mouse.y-p.y)*(mouse.y-p.y)>kIconRadius*kIconRadius) continue;
             const auto* name=it->entity.GetComponent<NameComponent>();
@@ -1185,7 +1278,7 @@ void ViewportTools::DrawColliderGuides(float x, float y, float width, float heig
     colliderSelection_.clear();
     for(const auto persistent : session_.Selection().All()) {
         const auto entity = level->FindEntity(persistent);
-        if(entity.IsAlive()) {
+        if(entity.IsAlive() && !session_.ViewportRestriction(entity.GetId()).hidden) {
             colliderSelection_.push_back(entity.GetId());
         }
     }
@@ -1195,6 +1288,18 @@ void ViewportTools::DrawColliderGuides(float x, float y, float width, float heig
     PhysicsWorld::WireframeOptions options;
     options.selected = colliderSelection_;
     options.all = colliderDisplay_ == 2;
+    if (options.all && !session_.IsPlaying() && !session_.HasAnimationPreview() && !session_.ViewportRestrictions().Empty()) {
+        // Physics APIには選択順と全件の指定がある。隠したColliderを診断要求の前に除外する。
+        level->GetScene()->ForEachEntity([&](Entity entity) {
+            if ((entity.HasComponent<ColliderComponent>() || entity.HasComponent<RigidBodyComponent>()) &&
+                !session_.ViewportRestriction(entity.GetId()).hidden &&
+                std::ranges::find(colliderSelection_, entity.GetId()) == colliderSelection_.end()) {
+                colliderSelection_.push_back(entity.GetId());
+            }
+        });
+        options.selected = colliderSelection_;
+        options.all = false;
+    }
     options.includeDisabled = disabledColliders_;
     const auto stats = level->CollectColliderWireframe(options, colliderLines_);
     auto& draw = *ImGui::GetWindowDrawList();
@@ -1369,12 +1474,7 @@ void ViewportTools::DrawOverlay(float x, float y, float width, float height, boo
     if (playing) {
         return;
     }
-    if(!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId) && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-       !io.WantTextInput && !navigating_ && !panning_ && !marqueePending_ && !IsManipulating() && !ImGui::IsAnyItemActive()) {
-        toolRegistry_.Commands().Dispatch(io.KeyCtrl,io.KeyShift,io.KeyAlt,[](int key) {
-            return ImGui::IsKeyPressed(static_cast<ImGuiKey>(key),false);
-        });
-    }
+    DispatchToolShortcuts();
     if(IsManipulating() && (!gizmo_.IsCurrent() || ImGui::IsKeyPressed(ImGuiKey_Escape,false))) {
         gizmo_.Cancel(); blockedUntilRelease_ = ImGui::IsMouseDown(0);
         ImGuizmo::PushID("NexusViewport"); ImGuizmo::Enable(false); ImGuizmo::PopID();

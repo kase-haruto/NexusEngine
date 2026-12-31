@@ -23,13 +23,13 @@ bool Decompose(const Matrix4x4& matrix, std::array<float,3>& translation, std::a
 }
 bool TransformGizmoTransaction::IsCurrent() const {
     const auto current=session_.Selection().All();
-    return generation_==session_.Generation() && !session_.IsPlaying() && current.size()==selected_.size() && std::equal(current.begin(),current.end(),selected_.begin());
+    return generation_==session_.Generation() && session_.CanManipulateViewportSelection() && !session_.IsPlaying() && current.size()==selected_.size() && std::equal(current.begin(),current.end(),selected_.begin());
 }
 bool TransformGizmoTransaction::Begin(const Matrix4x4& pivot, bool translationOnly) {
     Commit();
     auto inverse=TryInverse(pivot);
     auto* level=session_.GetLevel();
-    if(!inverse || !level || session_.IsPlaying() || session_.Selection().All().empty()) return false;
+    if(!inverse || !level || !session_.CanManipulateViewportSelection() || session_.IsPlaying() || session_.Selection().All().empty()) return false;
     inversePivot_=*inverse; translationOnly_=translationOnly; generation_=session_.Generation();
     selected_.assign(session_.Selection().All().begin(),session_.Selection().All().end());
     for(auto id:selected_) {

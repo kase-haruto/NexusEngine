@@ -62,7 +62,7 @@ bool AcceptMaterialPin(std::string_view output, std::string_view type, std::stri
     const bool allowBoolean = type == "Reroute" || type == "PreviewValue" || (type == "Branch" && key == "weight");
     // スカラーは暗黙に拡張できる。固定幅ピンでは明示変換が必要な候補を除外する。
     int required = 0;
-    if (type.empty() || type == "MakeAttributes" || type == "TextureSample" ||
+    if (type.empty() || type == "MakeAttributes" || type == "TextureSample" || type == "CustomHlsl" ||
         type == "WorldAlignedTexture" || type == "WorldAlignedNormal") {
         required = MaterialPinWidth(input);
     } else if (type == "Combine" || (key == "weight" && (type == "Branch" || type == "BlendAttributes"))) {
@@ -74,7 +74,7 @@ bool AcceptMaterialPin(std::string_view output, std::string_view type, std::stri
     }
     const int actual = MaterialPinWidth(output);
     return unknown || (resource(output) == resource(input) && (output != "Boolean" || allowBoolean) &&
-        (!required || actual == 1 || required == actual));
+        (!required || actual == 1 || required == actual || (type == "CustomHlsl" && actual > required)));
 }
 std::string MaterialOutputType(const Json& node, const Json& graph) {
     const auto& type = node.at("type").get_ref<const std::string&>();
@@ -94,7 +94,9 @@ std::string MaterialOutputType(const Json& node, const Json& graph) {
             property == "normal" || property == "emissive" ? "Float3" : "Float";
     }
     if (type == "CustomHlsl") {
-        return node.value("outputType", std::string{});
+        // Legacy inline expressions always return float4, regardless of unused metadata.
+        if (!node.contains("customInputs") && !node.contains("body") && !node.contains("source")) return "float4";
+        return CustomHlslString(node, "outputType", "float4");
     }
     if (type == "TextureSample" || type == "WorldAlignedTexture") {
         return "Color";
@@ -152,6 +154,7 @@ void RewriteMaterialNodeLinks(Json& node, const std::function<int(int)>& remap) 
             }
         }
     }
+    RewriteCustomHlslLinks(node, remap);
 }
 
 
@@ -219,6 +222,8 @@ Json MakeMaterialNode(const char* kind, int id, std::array<float, 2> position) {
     if (type == "CustomHlsl") {
         node["expression"] = "a";
         node["fallback"] = 0.f;
+        node["outputType"] = "float4";
+        node["customInputs"] = CustomHlslInputDraft(node);
     } else if (type == "Scalar") {
         node["value"] = 1.f;
     } else if (type.starts_with("Float")) {
@@ -260,10 +265,167 @@ Result<std::string> MaterialTextureDropReference(ContentBrowserServices& service
     return std::unexpected(Error(ErrorCategory::Resource, 130, "Drop one texture from Project Assets or Engine Content."));
 }
 
+// Resolve only visible node references on a short interval, and revalidate on click.
+void DrawMaterialHlslSourceOpen(MaterialInspectorDocument& document, const LocalizationService& locale,
+    const std::filesystem::path& project, const std::filesystem::path& engine, bool engineScope,
+    int nodeId, bool ray, const std::string& reference) {
+    auto& status = document.hlslSources[{nodeId, ray}];
+    const auto check = [&] {
+        status.reference = reference;
+        status.resolved.reset();
+        status.error.clear();
+        if (!reference.empty()) {
+            const auto resolved = ResolveMaterialHlslSource(project, engine, reference, engineScope);
+            if (resolved) {
+                status.resolved = *resolved;
+            } else {
+                status.error = resolved.error().GetMessageText();
+            }
+        }
+        status.nextCheck = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    };
+    if (status.reference != reference || std::chrono::steady_clock::now() >= status.nextCheck) {
+        check();
+    }
+    const auto label = locale.Label(ray ? "material.openRayHlsl" : "material.openHlsl",
+        ray ? "OpenRayHlsl" : "OpenHlsl");
+    ImGui::BeginDisabled(!status.resolved);
+    const bool opened = IconTextButton("code_editor", label.c_str());
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        if (status.resolved) {
+            const auto path = AssetCatalog::Utf8(*status.resolved);
+            ImGui::SetTooltip("%s\n%s", locale.Text("material.openHlslHint").c_str(), path.c_str());
+        } else if (reference.empty()) {
+            ImGui::SetTooltip("%s", locale.Text("material.hlslUnset").c_str());
+        } else {
+            ImGui::SetTooltip("%s\n%s", locale.Text("material.hlslUnavailable").c_str(), status.error.c_str());
+        }
+    }
+    if (opened) {
+        // No document/graph edits. A moved or deleted file must never launch an outdated path.
+        check();
+        if (status.resolved) {
+            const auto result = SourceCodeEditor::OpenFile(*status.resolved);
+            if (!result) {
+                document.graphActionMessage = locale.Text("material.hlslOpenFailed") + ": " +
+                    result.error().GetMessageText();
+            }
+        } else {
+            document.graphActionMessage = locale.Text("material.hlslUnavailable") + ": " + status.error;
+        }
+    }
+}
+
+
+void DrawCustomHlslInputs(MaterialInspectorDocument& document, const LocalizationService& locale, int id,
+    const Json& node, std::map<int, Json>& edits, const std::map<int, std::string>& outputTypes) {
+    auto draft = CustomHlslInputDraft(node);
+    if (!ImGui::TreeNodeEx(locale.Label("material.custom.inputs", "CustomInputs").c_str(),
+            ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_NoTreePushOnOpen)) return;
+    // ImNodes attributes live in the parent canvas window; a default wrapping
+    // width or spanning header would inflate the node to that entire window.
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetFontSize() * 20.f);
+    if (!CustomHlslInputIdsValid(draft)) {
+        ImGui::TextWrapped("%s", locale.Text("material.custom.invalidInputs").c_str());
+        ImGui::PopTextWrapPos();
+        return;
+    }
+    ImGui::TextWrapped("%s", locale.Text("material.custom.numericOnly").c_str());
+    if (!node.contains("customInputs")) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", locale.Text("material.custom.legacy").c_str());
+        ImGui::PopStyleColor();
+    }
+    ImGui::PopTextWrapPos();
+    bool changed = false;
+    std::optional<size_t> remove, moveUp, moveDown;
+    constexpr const char* types[]{"float", "float2", "float3", "float4"};
+    for (size_t i = 0; i < draft.size(); ++i) {
+        auto& entry = draft[i];
+        ImGui::PushID(CustomHlslInputId(entry));
+        auto name = CustomHlslString(entry, "name", "");
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%zu.", i + 1);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.5f);
+        if (ImGui::InputText("##InputName", &name)) {
+            const bool unique = std::ranges::none_of(draft, [&](const auto& other) {
+                return &other != &entry && CustomHlslString(other, "name", "") == name;
+            });
+            if (unique && IsCustomHlslInputName(name)) {
+                entry["name"] = std::move(name);
+                changed = true;
+                document.graphActionMessage.clear();
+            } else {
+                document.graphActionMessage = locale.Text("material.custom.badName");
+            }
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", locale.Text("material.custom.nameHint").c_str());
+        ImGui::SameLine();
+        const auto type = CustomHlslString(entry, "type", "float4");
+        const auto found = std::ranges::find(types, type);
+        int option = found == std::end(types) ? 3 : static_cast<int>(found - std::begin(types));
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.5f);
+        if (ImGui::Combo("##InputType", &option, types, IM_ARRAYSIZE(types))) {
+            entry["type"] = types[option];
+            changed = true;
+        }
+        if (ImGui::IsItemHovered()) {
+            const auto linked = outputTypes.find(ReadMaterialLink(entry, "node"));
+            const auto destination = CustomHlslString(entry, "type", "float4");
+            if (linked != outputTypes.end() && MaterialPinWidth(linked->second) != MaterialPinWidth(destination)) {
+                ImGui::SetTooltip("%s -> %s\n%s", linked->second.c_str(), destination.c_str(),
+                    locale.Text("material.custom.conversion").c_str());
+            } else ImGui::SetTooltip("%s", locale.Text("material.custom.numericOnly").c_str());
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(i == 0);
+        if (ImGui::SmallButton("^##Up")) moveUp = i;
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", locale.Text("material.custom.moveUp").c_str());
+        ImGui::SameLine();
+        ImGui::BeginDisabled(i + 1 == draft.size());
+        if (ImGui::SmallButton("v##Down")) moveDown = i;
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", locale.Text("material.custom.moveDown").c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("X##Remove")) remove = i;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", locale.Text("material.custom.removeHint").c_str());
+        ImGui::PopID();
+    }
+    if (remove) {
+        draft.erase(draft.begin() + *remove);
+        changed = true;
+    } else if (moveUp) {
+        std::swap(draft[*moveUp], draft[*moveUp - 1]);
+        changed = true;
+    } else if (moveDown) {
+        std::swap(draft[*moveDown], draft[*moveDown + 1]);
+        changed = true;
+    }
+    ImGui::BeginDisabled(draft.size() >= MaxCustomHlslInputs);
+    if (ImGui::Button(locale.Label("material.custom.addInput", "AddCustomInput").c_str())) {
+        const int port = NextCustomHlslInputId(draft);
+        if (port) {
+            std::string name = "input" + std::to_string(port);
+            for (int suffix = 2; std::ranges::any_of(draft, [&](const auto& p) {
+                    return CustomHlslString(p, "name", "") == name;
+                }); ++suffix) name = "input" + std::to_string(port) + "_" + std::to_string(suffix);
+            draft.push_back({{"id", port}, {"name", name}, {"type", "float4"}});
+            changed = true;
+        }
+    }
+    ImGui::EndDisabled();
+    if (changed) edits.insert_or_assign(id, std::move(draft));
+}
+
 void DrawMaterialGraph(MaterialInspectorDocument& document,
     const std::filesystem::path& project, const std::filesystem::path& engine,
     const std::filesystem::path& file, AssetCatalog& catalog, ContentBrowserServices& service, AssetPropertyWidget* assets,
-    bool compile, std::string& clipboard) {
+    const LocalizationService& locale, bool engineScope, bool compile, std::string& clipboard) {
     document.compileStatus.clear();
     document.graphMoving = false;
     auto& asset = document.versioned;
@@ -369,8 +531,14 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
     }
     std::erase_if(document.inlinePreviewNodes, [&](int id) { return !index.contains(id); });
     std::erase_if(document.inlinePreviewCache, [&](const auto& entry) { return !index.contains(entry.first); });
+    std::erase_if(document.hlslSources, [&](const auto& entry) {
+        const auto node = index.find(entry.first.first);
+        return node == index.end() || node->second->value("type", std::string{}) != "CustomHlsl";
+    });
     const bool createEditor = !document.graphEditor;
     if (createEditor) {
+        document.customHlslPins = {};
+        document.dragPin = 0;
         document.graphEditor = std::make_unique<NodeEditor>();
         RegisterMaterialTheme(document.graphEditor->Theme());
     }
@@ -415,35 +583,22 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
             add(id * 16 + 1, "a", "Attributes", "Attributes");
         }
     };
-    ImGui::Text("%.0f%%", document.graphZoom * 100);
-    if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x +
-        ImGui::GetFrameHeightWithSpacing() * 2.f <= ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) {
-        ImGui::SameLine();
-    }
+    const auto nav = editor.Navigation(document.graphZoom, !editor.SelectedNodes().empty(), locale);
     int focusNode = 0;
-    const bool fitPressed = EditorIconButton("window.reset", "Fit Graph");
+    const bool fitPressed = nav.frameAll;
     const bool firstFrame = std::exchange(document.frameGraph, false);
     const bool frameGraph = firstFrame || fitPressed;
-    ImGui::SameLine();
-    if (EditorIconButton("search", "Find Node")) {
+    if (EditorIconButton("search", locale.Label("material.custom.findNode", "FindNode").c_str())) {
         ImGui::OpenPopup("Find Material Node");
     }
     if (ImGui::BeginPopup("Find Material Node")) {
-        if (ImGui::IsWindowAppearing()) {
-            ImGui::SetKeyboardFocusHere();
+        std::vector<PaletteEntry> entries;
+        for (const auto& [id, node] : index) {
+            const auto type = node->at("type").get<std::string>();
+            entries.push_back({id, type + " #" + std::to_string(id), MaterialNodeCategory(type), std::to_string(id)});
         }
-        SearchBar("MaterialGraphSearch", document.graphSearch, "Find a node by type or ID", ImGui::GetFontSize() * 15.f);
-        const ImGuiTextFilter filter(document.graphSearch.c_str());
-        if (ImGui::BeginChild("GraphSearchResults", {0, ImGui::GetFontSize() * 12.f})) {
-            for (const auto& [id, node] : index) {
-                const auto label = node->at("type").get<std::string>() + " #" + std::to_string(id);
-                if (filter.PassFilter(label.c_str()) && ImGui::Selectable(label.c_str())) {
-                    focusNode = id;
-                    ImGui::CloseCurrentPopup();
-                }
-            }
-        }
-        ImGui::EndChild();
+        const int choice = editor.Palette(entries, &locale);
+        if (choice > 0 && index.contains(choice)) focusNode = choice;
         ImGui::EndPopup();
     }
     // ノードの出力色と接続状態は、グラフの参照関係から算出する。
@@ -491,8 +646,19 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
     struct InputPin {
         Json* data;
         const char* key;
-        std::string_view type;
+        std::string type;
+        int owner;
     };
+    std::map<int, Json> pendingCustomInputs;
+    std::set<std::pair<int, int>> activeCustomPins;
+    for (const auto& [id, node] : index) {
+        if (node->at("type") != "CustomHlsl" || !node->contains("customInputs")) continue;
+        const auto& ports = node->at("customInputs");
+        if (!CustomHlslInputIdsValid(ports)) continue;
+        for (const auto& port : ports) activeCustomPins.emplace(id, CustomHlslInputId(port));
+    }
+    document.customHlslPins.Prune(activeCustomPins);
+    const auto isOutput = [&](int pin) { return pin > 0 && pin < kCustomHlslFirstCanvasPin && pin % 16 == 0 && index.contains(pin / 16); };
     std::map<int, InputPin> inputs;
     std::optional<Json> constant;
     int constantPin = 0;
@@ -500,8 +666,8 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
         const int source = ReadMaterialLink(data, key);
         const auto display = type.empty() && outputTypesById.contains(source) ? outputTypesById.at(source) : std::string(type);
         def.pins.push_back({pin, label, display, PinDirection::Input, index.contains(source)});
-        inputs.emplace(pin, InputPin{&data, key, type});
-        if (!def.id || source || data.contains(key)) {
+        inputs.emplace(pin, InputPin{&data, key, std::string(type), def.id});
+        if (!def.id || source || data.contains(key) || def.title == "CustomHlsl") {
             return;
         }
         const auto slot = static_cast<unsigned>(def.pins.size() - 1);
@@ -527,7 +693,7 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
             if (ImGui::IsItemDeactivatedAfterEdit() && document.editingPin == pin && !full) {
                 document.editingPin = 0;
                 if (values != initial->values) {
-                    const auto pos = editor.NodePosition(pin / 16);
+                    const auto pos = editor.NodePosition(inputs.at(pin).owner);
                     const auto kind = initial->width == 1 ? "Scalar" : initial->width == 2 ? "Float2" : "Float3";
                     constant = MakeMaterialNode(kind, next, {pos[0] / document.graphZoom - 220.f,
                         pos[1] / document.graphZoom + 110.f * slot});
@@ -580,11 +746,31 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
             def.error = document.diagnosticNode == id;
             def.diagnostic = document.compileError;
             def.bodyId = id * 16 + 3;
-            describeInputs(id, type, [&](int pin, const char* key, std::string_view inputType, const char* label) {
-                // 旧データには接続が成立するまで fields を作らない。
-                auto& data = type == "MakeAttributes" && node->contains("fields") ? node->at("fields") : *node;
-                addInput(def, pin, data, key, inputType, label);
-            });
+            if (type == "CustomHlsl") {
+                if (node->contains("customInputs")) {
+                    auto& ports = node->at("customInputs");
+                    if (CustomHlslInputIdsValid(ports)) {
+                        for (auto& port : ports) {
+                            const int pin = document.customHlslPins.Pin(id, CustomHlslInputId(port));
+                            const auto pinType = CustomHlslString(port, "type", "float4");
+                            const auto label = CustomHlslString(port, "name", "Input");
+                            if (pin) addInput(def, pin, port, "node", pinType, label.c_str());
+                        }
+                    }
+                } else {
+                    const auto legacy = CustomHlslInputDraft(*node);
+                    for (size_t slot = 0; slot < legacy.size(); ++slot) {
+                        const auto pinType = CustomHlslString(legacy[slot], "type", "float4");
+                        const auto label = CustomHlslString(legacy[slot], "name", slot ? "b" : "a");
+                        addInput(def, id * 16 + static_cast<int>(slot + 1), *node, slot ? "b" : "a", pinType, label.c_str());
+                    }
+                }
+            } else {
+                describeInputs(id, type, [&](int pin, const char* key, std::string_view inputType, const char* label) {
+                    auto& data = type == "MakeAttributes" && node->contains("fields") ? node->at("fields") : *node;
+                    addInput(def, pin, data, key, inputType, label);
+                });
+            }
             const bool textureSample = MaterialGraphSampleType(type);
             if (type == "TextureObject" || type == "Sampler" || textureSample) {
                 def.body = [&] {
@@ -673,11 +859,19 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                 if (type == "CustomHlsl") {
                     def.body = [&] {
                         ImGui::PushID(id);
+                        if (zoom < .65f) {
+                            ImGui::TextDisabled("%s", locale.Text("material.custom.zoomToEdit").c_str());
+                            ImGui::PopID();
+                            return;
+                        }
+                        const float em = ImGui::GetFontSize();
+                        const float fieldWidth = 11.f * em;
+                        const float typeWidth = 7.f * em;
                         bool external = node->contains("source");
                         bool bodyMode = node->contains("body") || external;
                         if (ImGui::Checkbox("Function Body", &bodyMode)) {
                             if (bodyMode) {
-                                (*node)["body"] = "return a;";
+                                (*node)["body"] = "return (" + CustomHlslString(*node, "expression", "a") + ");";
                             } else {
                                 node->erase("body");
                                 node->erase("source");
@@ -691,7 +885,7 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                         }
                         const auto text = [&](const char* label, const char* key, std::string defaultValue) {
                             auto value = node->value(key, std::move(defaultValue));
-                            ImGui::SetNextItemWidth(260);
+                            ImGui::SetNextItemWidth(fieldWidth);
                             if (ImGui::InputText(label, &value)) {
                                 (*node)[key] = std::move(value);
                             }
@@ -711,30 +905,30 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                             }
                             if (external) {
                                 text("Content Reference", "source", "");
+                                DrawMaterialHlslSourceOpen(document, locale, project, engine, engineScope, id, false,
+                                    node->value("source", std::string{}));
                             } else {
                                 auto body = node->value("body", std::string("return a;"));
-                                if (ImGui::InputTextMultiline("##Body", &body, ImVec2(260, 80))) {
+                                if (ImGui::InputTextMultiline("##Body", &body, ImVec2(16.f * em, 4.5f * em))) {
                                     (*node)["body"] = std::move(body);
                                 }
                             }
                             text("Function Name", "functionName", "Evaluate");
-                            text("Input A Name", "aName", "a");
-                            text("Input B Name", "bName", "b");
+
                             constexpr const char* types[]{"float", "float2", "float3", "float4"};
                             const auto typeField = [&](const char* label, const char* key) {
                                 const auto value = node->value(key, std::string("float4"));
                                 const auto found = std::ranges::find(types, value);
                                 int option = found == std::end(types) ? 3 : static_cast<int>(found - std::begin(types));
-                                ImGui::SetNextItemWidth(120);
+                                ImGui::SetNextItemWidth(typeWidth);
                                 if (ImGui::Combo(label, &option, types, IM_ARRAYSIZE(types))) {
                                     (*node)[key] = types[option];
                                 }
                             };
-                            typeField("Input A Type", "aType");
-                            typeField("Input B Type", "bType");
+
                             typeField("Output Type", "outputType");
                             auto raySource = node->value("raySource", std::string{});
-                            ImGui::SetNextItemWidth(260);
+                            ImGui::SetNextItemWidth(fieldWidth);
                             if (ImGui::InputText("DXR HLSL Reference", &raySource)) {
                                 if (raySource.empty()) {
                                     node->erase("raySource");
@@ -742,9 +936,11 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                                     (*node)["raySource"] = raySource;
                                 }
                             }
+                            DrawMaterialHlslSourceOpen(document, locale, project, engine, engineScope, id, true,
+                                raySource);
                             if (raySource.empty()) {
                                 auto rayBody = node->value("rayBody", std::string{});
-                                if (ImGui::InputTextMultiline("DXR Body", &rayBody, ImVec2(260, 60))) {
+                                if (ImGui::InputTextMultiline("DXR Body", &rayBody, ImVec2(13.f * em, 3.5f * em))) {
                                     if (rayBody.empty()) {
                                         node->erase("rayBody");
                                     } else {
@@ -753,14 +949,25 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                                 }
                             }
                         }
+                        if (!bodyMode && node->contains("customInputs")) {
+                            constexpr const char* types[]{"float", "float2", "float3", "float4"};
+                            const auto value = CustomHlslString(*node, "outputType", "float4");
+                            const auto found = std::ranges::find(types, value);
+                            int option = found == std::end(types) ? 3 : static_cast<int>(found - std::begin(types));
+                            ImGui::SetNextItemWidth(typeWidth);
+                            if (ImGui::Combo("Output Type", &option, types, IM_ARRAYSIZE(types))) (*node)["outputType"] = types[option];
+                        }
+                        DrawCustomHlslInputs(document, locale, id, *node, pendingCustomInputs, outputTypesById);
                         if (auto fallback = node->find("fallback"); fallback != node->end() && fallback->is_array() && fallback->size() == 4 &&
                             std::ranges::all_of(*fallback, [](const auto& value) { return value.is_number(); })) {
                             auto fallbackColor = fallback->get<std::array<float, 4>>();
+                            ImGui::SetNextItemWidth(14.f * em);
                             if (ImGui::DragFloat4("Fallback", fallbackColor.data(), .01f)) {
                                 (*node)["fallback"] = fallbackColor;
                             }
                         } else {
                             float fallbackValue = node->value("fallback", 0.f);
+                            ImGui::SetNextItemWidth(typeWidth);
                             if (ImGui::DragFloat("Fallback", &fallbackValue, .01f)) {
                                 (*node)["fallback"] = fallbackValue;
                             }
@@ -1050,11 +1257,43 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
         if (!missingPositions.empty()) {
             ArrangeLegacyMaterialNodes(document, editor, layouts, missingPositions, index, zoom);
         }
+        // The output node position is an editor-only default, not saved asset
+        // geometry. Resolve initial overlap with authored nodes without moving
+        // any of those nodes (especially wide Custom HLSL bodies).
+        if (firstFrame && !layouts.empty()) {
+            auto& output = layouts.front();
+            const auto size = editor.NodeDimensions(0);
+            const float x = output.position[0], y = output.position[1];
+            const float right = x + size[0] / zoom, bottom = y + size[1] / zoom;
+            float farRight = x;
+            bool overlap = false;
+            constexpr float gap = 50.f;
+            for (const auto& layout : layouts) {
+                if (layout.id == 0) continue;
+                const auto dimensions = editor.NodeDimensions(layout.id);
+                const float nodeRight = layout.position[0] + dimensions[0] / zoom;
+                const float nodeBottom = layout.position[1] + dimensions[1] / zoom;
+                farRight = (std::max)(farRight, nodeRight);
+                overlap |= x < nodeRight + gap && right + gap > layout.position[0] &&
+                    y < nodeBottom + gap && bottom + gap > layout.position[1];
+            }
+            if (overlap) {
+                output.position[0] = farRight + gap;
+                document.graphOutputPosition = output.position;
+                editor.SetNodePosition(0, {output.position[0] * zoom, output.position[1] * zoom});
+            }
+        }
         if (focusNode) {
             const auto selected = std::ranges::find(layouts, focusNode, &NodeEditor::Layout::id);
-            editor.ClearSelection();
-            editor.SelectNode(focusNode);
-            document.graphZoom = editor.FrameAll({*selected}, {canvasSize.x, canvasSize.y}, document.graphZoom);
+            if (selected != layouts.end()) {
+                editor.ClearSelection();
+                editor.SelectNode(focusNode);
+                document.graphZoom = editor.FrameAll({*selected}, {canvasSize.x, canvasSize.y}, document.graphZoom);
+            }
+        } else if (nav.frameSelection) {
+            std::vector<NodeEditor::Layout> selection;
+            for (const auto& layout : layouts) if (editor.NodeSelected(layout.id)) selection.push_back(layout);
+            if (!selection.empty()) document.graphZoom = editor.FrameAll(selection, {canvasSize.x, canvasSize.y}, zoom);
         } else if (frameGraph) {
             document.graphZoom = editor.FrameAll(layouts, {canvasSize.x, canvasSize.y}, document.graphZoom);
             if (firstFrame && !fitPressed && document.graphZoom > 1.25f) {
@@ -1062,6 +1301,8 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                 document.graphZoom = editor.ZoomAt(document.graphZoom, 1.25f, {canvasSize.x * .5f, canvasSize.y * .5f});
             }
         }
+        if (!focusNode && !frameGraph && !nav.frameSelection && nav.requestedZoom != zoom)
+            document.graphZoom = editor.ZoomAt(zoom, nav.requestedZoom, {canvasSize.x * .5f, canvasSize.y * .5f});
         const auto validate = [&](int targetNode, const InputPin& input, int source) -> const char* {
             // 既知のリソースとAttributeはここで検査する。外部Functionの型解決は既存コンパイラーに委ねる。
             const auto& output = outputTypesById.at(source);
@@ -1092,16 +1333,16 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
             return nullptr;
         };
         editor.ConnectionFeedback([&](int output, int input) {
-            return output % 16 == 0 && inputs.contains(input) && index.contains(output / 16) &&
-                !validate(input / 16, inputs.at(input), output / 16);
+            return isOutput(output) && inputs.contains(input) &&
+                !validate(inputs.at(input).owner, inputs.at(input), output / 16);
         });
         const auto setLink = [&](int pin, int source) {
             const auto target = inputs.find(pin);
             if (target == inputs.end()) {
                 return;
             }
-            const int targetNode = pin / 16;
             const auto& input = target->second;
+            const int targetNode = input.owner;
             Json* data = input.data;
             const bool attribute = targetNode && index.at(targetNode)->at("type") == "MakeAttributes";
             if (!source) {
@@ -1128,7 +1369,7 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
         if (editor.LinkDestroyed(to)) {
             setLink(to, 0);
         }
-        if (editor.LinkCreated(from, to) && from % 16 == 0 && index.contains(from / 16) && from / 16 != to / 16) {
+        if (editor.LinkCreated(from, to) && isOutput(from) && inputs.contains(to) && from / 16 != inputs.at(to).owner) {
             setLink(to, from / 16);
         }
         // 移動だけを永続化する。ズームの丸め誤差は文書の編集履歴へ送らない。
@@ -1230,7 +1471,7 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
             }
         };
         const auto disconnect = [&](int pin) {
-            if (pin % 16 == 0) {
+            if (isOutput(pin)) {
                 for (const auto& [destination, input] : inputs) {
                     if (ReadMaterialLink(*input.data, input.key) == pin / 16) {
                         setLink(destination, 0);
@@ -1261,22 +1502,32 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                     const int drag = document.dragPin;
                     const auto add = [&](const char* name) {
                         auto candidate = MakeMaterialNode(name, next, destination);
-                        if (drag && drag % 16 == 0) {
+                        if (isOutput(drag)) {
                             const auto source = outputTypesById.find(drag / 16);
                             bool matched = false;
-                            describeInputs(next, name, [&](int, const char* key, std::string_view input, const char*) {
-                                if (!matched && source != outputTypesById.end() && AcceptMaterialPin(source->second, name, key, input)) {
-                                    auto& data = candidate.contains("fields") ? candidate.at("fields") : candidate;
-                                    data[key] = drag / 16;
-                                    matched = true;
+                            if (candidate.contains("customInputs")) {
+                                for (auto& port : candidate["customInputs"]) {
+                                    if (source != outputTypesById.end() && AcceptMaterialPin(source->second, name, "node", port.at("type").get<std::string>())) {
+                                        port["node"] = drag / 16;
+                                        matched = true;
+                                        break;
+                                    }
                                 }
-                            });
+                            } else {
+                                describeInputs(next, name, [&](int, const char* key, std::string_view input, const char*) {
+                                    if (!matched && source != outputTypesById.end() && AcceptMaterialPin(source->second, name, key, input)) {
+                                        auto& data = candidate.contains("fields") ? candidate.at("fields") : candidate;
+                                        data[key] = drag / 16;
+                                        matched = true;
+                                    }
+                                });
+                            }
                             if (!matched) {
                                 return;
                             }
                         } else if (drag) {
                             const auto pin = inputs.find(drag);
-                            const auto kind = drag / 16 && index.contains(drag / 16) ? index.at(drag / 16)->value("type", "") : "";
+                            const auto kind = pin != inputs.end() && pin->second.owner && index.contains(pin->second.owner) ? index.at(pin->second.owner)->value("type", "") : "";
                             if (pin == inputs.end() || !AcceptMaterialPin(MaterialOutputType(candidate, graph), kind,
                                 pin->second.key, pin->second.type)) {
                                 return;
@@ -1294,7 +1545,7 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                     for (const auto& op : operations) {
                         add(op.name.data());
                     }
-                    const int choice = editor.Palette(entries);
+                    const int choice = editor.Palette(entries, &locale);
                     if (choice >= 0) {
                         create = std::move(candidates[choice]);
                     }
@@ -1320,7 +1571,7 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                 break;
             case NodeEditor::ContextTarget::Pin: {
                 const auto input = inputs.find(target.id);
-                const bool connected = target.id % 16 == 0 ? connectedOutputs.contains(target.id / 16) :
+                const bool connected = isOutput(target.id) ? connectedOutputs.contains(target.id / 16) :
                     input != inputs.end() && ReadMaterialLink(*input->second.data, input->second.key) != 0;
                 if (ImGui::MenuItem("Break Connections", nullptr, false, connected)) {
                     disconnect(target.id);
@@ -1333,7 +1584,7 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                 }
                 break;
             }
-            editor.GroupMenu(selected);
+            editor.GroupMenu(selected, &locale);
             ImGui::EndPopup();
         }
         if (copy) {
@@ -1356,9 +1607,9 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                 pasteNodes(copyNodes(), std::nullopt, true);
             } else if (create) {
                 // 配列の再確保前に既存の入力を書き換える。追加候補からは循環しない。
-                if (document.dragPin % 16 && inputs.contains(document.dragPin)) {
+                if (inputs.contains(document.dragPin)) {
                     const auto& pin = inputs.at(document.dragPin);
-                    const int owner = document.dragPin / 16;
+                    const int owner = pin.owner;
                     if (owner && index.at(owner)->at("type") == "MakeAttributes") {
                         (*index.at(owner))["fields"][pin.key] = next;
                     } else {
@@ -1412,7 +1663,38 @@ document.compileStatus = document.graphCompile.valid() ? "Compiling" :
                 document.selection.clear();
             }
         }
-        if (!frameGraph && !focusNode && document.graphZoom == zoom) {
+        // Commit after all link events/array mutations; keep live edges by port ID.
+        for (auto& [id, draft] : pendingCustomInputs) {
+            const auto node = std::ranges::find_if(nodes, [id](const auto& value) { return value.value("id", 0) == id; });
+            if (node == nodes.end() || node->value("type", "") != std::string_view("CustomHlsl")) continue;
+            if (!node->contains("customInputs")) {
+                // Legacy A/B could implicitly widen an undersized vector. Do not
+                // silently turn a working linked shader into a broken new graph.
+                const auto legacy = CustomHlslInputDraft(*node);
+                bool compatible = true;
+                for (const auto& port : draft) {
+                    const auto previous = std::ranges::find_if(legacy, [&](const auto& candidate) {
+                        return CustomHlslInputId(candidate) == CustomHlslInputId(port);
+                    });
+                    if (previous == legacy.end()) continue;
+                    const auto linked = outputTypesById.find(ReadMaterialLink(*previous, "node"));
+                    if (linked != outputTypesById.end() && MaterialPinWidth(linked->second) > 1 &&
+                        MaterialPinWidth(linked->second) < MaterialPinWidth(CustomHlslString(port, "type", "float4"))) {
+                        compatible = false;
+                        break;
+                    }
+                }
+                if (!compatible) {
+                    document.graphActionMessage = locale.Text("material.custom.legacyWidth");
+                    continue;
+                }
+            }
+            CommitCustomHlslInputDraft(*node, std::move(draft));
+        }
+        std::vector<int> validComments{0};
+        for (const auto& node : nodes) validComments.push_back(node.value("id", 0));
+        editor.PruneComments(validComments);
+        if (!frameGraph && !focusNode && !nav.frameSelection && nav.requestedZoom == zoom && document.graphZoom == zoom) {
             document.graphZoom = editor.ZoomFromWheel(zoom, {origin.x, origin.y});
         }
         document.graphPanning = editor.Panning();

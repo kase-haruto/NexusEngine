@@ -1,9 +1,29 @@
 #include "AssetCatalog.h"
 #include <algorithm>
 #include <cctype>
+#include <string_view>
 #include "Platform/FileSystem/AssetIdentity.h"
 
 namespace NexusEngine {
+namespace {
+const char* SourceActionName(DirectoryChangeAction action) {
+    switch (action) {
+    case DirectoryChangeAction::Added:
+        return "Added";
+    case DirectoryChangeAction::Removed:
+        return "Removed";
+    case DirectoryChangeAction::Modified:
+        return "Modified";
+    case DirectoryChangeAction::RenamedOld:
+        return "RenamedOld";
+    case DirectoryChangeAction::RenamedNew:
+        return "RenamedNew";
+    default:
+        return "Unknown";
+    }
+}
+}
+
 AssetCatalog::AssetCatalog(std::filesystem::path root, bool readOnly) : readOnly_(readOnly) {
     std::error_code error;
     root_ = std::filesystem::weakly_canonical(root, error);
@@ -36,6 +56,8 @@ Result<void> AssetCatalog::Rename(const std::filesystem::path &source, const std
     if (renamed) {
         cache_.clear();
         ++revision_;
+        MarkSourceChanged("Rename " + Utf8(source.lexically_relative(root_)) + " -> " +
+            Utf8(destination.lexically_relative(root_)));
     }
     return renamed;
 }
@@ -141,6 +163,10 @@ std::shared_ptr<const std::vector<AssetEntry>> AssetCatalog::Snapshot(const std:
         if (slowAutomaticScans_ >= 3) {
             watcher_.Stop();
             automatic_ = false;
+            // The paused watcher could have left unobserved notifications. Preserve
+            // the same conservative source-invalidated policy as overflow/failure.
+            ++revision_;
+            MarkSourceChanged("Watcher paused: slow folder scans");
             watchStatus_ =
                 "Automatic refresh paused: three folder refreshes exceeded the 16 ms UI budget. Use Refresh.";
         }
@@ -152,6 +178,8 @@ void AssetCatalog::Refresh() {
     autoInvalidated_.clear();
     cache_.clear();
     ++revision_;
+    // Explicit Refresh can be used when monitoring is disabled or missed a change.
+    MarkSourceChanged("Explicit catalog refresh");
 }
 size_t AssetCatalog::ScanCount() const noexcept {
     return scanCount_;
@@ -163,10 +191,12 @@ const ContentItemRegistry &AssetCatalog::Types() const {
     return types_;
 }
 void AssetCatalog::SetAutomaticRefresh(bool enabled) {
+    const bool wasAutomatic = automatic_;
     watcher_.Stop();
     automatic_ = false;
     watchStatus_.clear();
     changedFolders_.clear();
+    pendingSourceCause_.clear();
     autoInvalidated_.clear();
     slowAutomaticScans_ = 0;
     overflow_ = false;
@@ -180,9 +210,19 @@ void AssetCatalog::SetAutomaticRefresh(bool enabled) {
             watchWindow_ = std::chrono::steady_clock::now();
             // 停止中の変更も、有効化という明示操作で一度取り込む。
             Refresh();
+            sourceRevisionCause_ = "Watcher enabled or restarted";
         } else {
             watchStatus_ = started.error().GetMessageText();
+            if (wasAutomatic) {
+                ++revision_;
+                MarkSourceChanged("Watcher restart failed");
+            }
         }
+    } else if (wasAutomatic) {
+        // Stopping the watcher may discard pending notifications. A one-time
+        // unknown-source revision makes existing previews require manual Refresh.
+        ++revision_;
+        MarkSourceChanged("Watcher stopped");
     }
 }
 bool AssetCatalog::AutomaticRefresh() const noexcept {
@@ -190,6 +230,41 @@ bool AssetCatalog::AutomaticRefresh() const noexcept {
 }
 size_t AssetCatalog::Revision() const noexcept {
     return revision_;
+}
+
+size_t AssetCatalog::SourceRevision() const noexcept {
+    return sourceRevision_;
+}
+
+const std::string& AssetCatalog::SourceRevisionCause() const noexcept {
+    return sourceRevisionCause_;
+}
+
+void AssetCatalog::MarkSourceChanged(std::string cause) const {
+    ++sourceRevision_;
+    sourceRevisionCause_ = std::move(cause);
+}
+
+bool AssetCatalog::IsInternalAtomicTemporary(const std::filesystem::path& path) {
+    // WriteFileAtomically reserves exactly .nexus-<UUID>.tmp. Ignore the staging
+    // event, but never ignore the final rename target (actual material/texture).
+    const auto name = path.filename().wstring();
+    constexpr std::wstring_view prefix = L".nexus-", suffix = L".tmp";
+    if (name.size() != prefix.size() + 36 + suffix.size() ||
+        !name.starts_with(prefix) || !name.ends_with(suffix)) {
+        return false;
+    }
+    const auto id = std::wstring_view(name).substr(prefix.size(), 36);
+    for (size_t index = 0; index < id.size(); ++index) {
+        const auto ch = id[index];
+        const bool hyphen = index == 8 || index == 13 || index == 18 || index == 23;
+        const bool hex = (ch >= L'0' && ch <= L'9') || (ch >= L'a' && ch <= L'f') ||
+            (ch >= L'A' && ch <= L'F');
+        if (hyphen ? ch != L'-' : !hex) {
+            return false;
+        }
+    }
+    return true;
 }
 const std::string &AssetCatalog::WatchStatus() const noexcept {
     return watchStatus_;
@@ -207,6 +282,10 @@ void AssetCatalog::PollChanges() const {
     if (!changed) {
         watchStatus_ = changed.error().GetMessageText();
         automatic_ = false;
+        // A stopped watcher may have missed source changes. Require a refresh
+        // before reusing a captured material; don't report the old source as current.
+        ++revision_;
+        MarkSourceChanged("Watcher error: " + watchStatus_);
         return;
     }
     if (now - watchWindow_ > std::chrono::seconds(1)) {
@@ -214,7 +293,9 @@ void AssetCatalog::PollChanges() const {
         watchEvents_ = 0;
         watchOverflows_ = 0;
     }
-    for (const auto &path : changed->paths) {
+    for (size_t index = 0; index < changed->paths.size(); ++index) {
+        const auto& path = changed->paths[index];
+        const auto action = index < changed->actions.size() ? changed->actions[index] : DirectoryChangeAction::Unknown;
         const auto relative = path.lexically_relative(root_);
         bool ignored = false;
         for (const auto &part : relative) {
@@ -225,8 +306,21 @@ void AssetCatalog::PollChanges() const {
             }
         }
         if (ignored || (path.extension() == ".nxmeta" || path.extension() == ".nximport") ||
-            path.filename() == ".nexusassets.json") {
+            path.filename() == ".nexusassets.json" || IsInternalAtomicTemporary(path)) {
             continue;
+        }
+        // NTFS emits a Modified event for the containing directory when an
+        // ignored metadata sidecar is created. A directory timestamp alone
+        // is not proof of source changes. All actual file/name/remove/unknown
+        // events and overflow remain conservative.
+        if (action == DirectoryChangeAction::Modified) {
+            std::error_code error;
+            if (std::filesystem::is_directory(path, error) && !error) {
+                continue;
+            }
+        }
+        if (pendingSourceCause_.empty()) {
+            pendingSourceCause_ = std::string(SourceActionName(action)) + " " + Utf8(relative);
         }
         changedFolders_.insert(path.parent_path());
         if (changesAt_ == std::chrono::steady_clock::time_point{}) {
@@ -248,6 +342,9 @@ void AssetCatalog::PollChanges() const {
         watchStatus_ =
             "Automatic refresh paused: event budget exceeded. Use Refresh or re-enable after the external operation.";
         changedFolders_.clear();
+        pendingSourceCause_.clear();
+        ++revision_;
+        MarkSourceChanged("Watcher event budget exceeded");
         return;
     }
     if (changesAt_ == std::chrono::steady_clock::time_point{} || now - changesAt_ < std::chrono::milliseconds(250)) {
@@ -275,6 +372,10 @@ void AssetCatalog::PollChanges() const {
         }
     }
     ++revision_;
+    std::string cause = overflow_ ? "Watcher overflow" :
+        pendingSourceCause_.empty() ? "Unknown source event" : std::move(pendingSourceCause_);
+    MarkSourceChanged(std::move(cause));
+    pendingSourceCause_.clear();
     changedFolders_.clear();
     overflow_ = false;
     changesAt_ = {};

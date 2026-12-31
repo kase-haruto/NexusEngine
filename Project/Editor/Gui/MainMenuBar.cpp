@@ -6,6 +6,9 @@
 #include "ThirdParty/imgui/imgui.h"
 
 namespace NexusEngine {
+void MainMenuBar::UnregisterTool(std::string_view command) noexcept {
+    std::erase_if(tools_, [&](const auto& tool) { return tool.command == command; });
+}
 void MainMenuBar::Draw(const LocalizationService& text, const EditorCommandRegistry& commands, PanelRegistry& panels,
     const std::vector<std::string>& recent, const std::function<void(const std::string&)>& openRecent,
     const std::function<std::vector<std::string>()>& listLevels, const std::string& activeLevel) {
@@ -89,7 +92,11 @@ void MainMenuBar::Draw(const LocalizationService& text, const EditorCommandRegis
         ImGui::EndMenu();
     }
     if(ImGui::BeginMenu(text.Label("menu.help", "Help").c_str())) {
-        item("help.iconGuide", "help.iconGuide"); item("help.about", "help.about"); ImGui::EndMenu();
+        item("help.iconGuide", "help.iconGuide");
+        item("panel.widgetGallery", "help.widgetGallery");
+        item("plugins.title", "help.editorPlugins");
+        item("help.about", "help.about");
+        ImGui::EndMenu();
     }
     };
     if(title) {

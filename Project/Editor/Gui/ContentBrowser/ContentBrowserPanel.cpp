@@ -1,6 +1,7 @@
 #include "ContentBrowserPanel.h"
 #include "Editor/Gui/Icons/EditorIcons.h"
 #include "Editor/Gui/Widgets/AssetPropertyWidget.h"
+#include "Editor/Gui/Widgets/AssetItemWidget.h"
 #include "Editor/Services/EditorSettings.h"
 #include "Editor/Services/LocalizationService.h"
 #include "Editor/Services/SceneEditService.h"
@@ -154,22 +155,39 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
     DrawPendingSource(context);
     const bool grid = state_.view == ContentViewMode::Grid;
     const bool details = state_.view == ContentViewMode::Details;
-    const float tile = state_.thumbnailSize * ImGui::GetFontSize() / 18.f;
-    const int columns = grid ? std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().x / (tile + 28))) : 1;
-    const bool table = grid || details;
+    const auto tile = UI::MeasureAssetTiles(ImGui::GetContentRegionAvail().x,
+        state_.thumbnailSize * ImGui::GetFontSize() / 18.f);
+    const int columns = grid ? tile.columns : 1;
+    const bool table = (grid || details) && !visible_.empty();
     const bool tableOpen =
-        table && ImGui::BeginTable("ContentItems", grid ? columns : 4, ImGuiTableFlags_SizingStretchSame);
+        table && ImGui::BeginTable("ContentItems", grid ? columns : 4,
+            ImGuiTableFlags_SizingStretchSame | (details ? ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable : 0));
     if (details && tableOpen) {
-        ImGui::TableSetupColumn(context.text.Text("cb.name").c_str());
-        ImGui::TableSetupColumn(context.text.Text("cb.type").c_str());
-        ImGui::TableSetupColumn(context.text.Text("cb.size").c_str());
-        ImGui::TableSetupColumn(context.text.Text("cb.modified").c_str());
+        ImGui::TableSetupColumn(context.text.Text("cb.name").c_str(), ImGuiTableColumnFlags_WidthStretch, 2.3f);
+        ImGui::TableSetupColumn(context.text.Text("cb.type").c_str(), ImGuiTableColumnFlags_WidthStretch, 1.25f);
+        ImGui::TableSetupColumn(context.text.Text("cb.size").c_str(), ImGuiTableColumnFlags_WidthStretch, .85f);
+        ImGui::TableSetupColumn(context.text.Text("cb.modified").c_str(), ImGuiTableColumnFlags_WidthStretch, 1.4f);
         ImGui::TableHeadersRow();
     }
+    if (visible_.empty()) {
+        // 空の一覧も従来の右クリック・Prefab受け口を保持する。実データの有無のみ示す。
+        const auto empty = context.text.Text(state_.search.empty() && state_.filters.empty() ?
+            "cb.emptyFolder" : "cb.noMatches");
+        ImGui::TextDisabled("%s", empty.c_str());
+    }
     ImGuiListClipper clipper;
-    const float rowHeight =
-        grid ? tile + ImGui::GetTextLineHeightWithSpacing() * 2 + 12 : ImGui::GetTextLineHeightWithSpacing();
-    clipper.Begin(static_cast<int>((visible_.size() + columns - 1) / columns), rowHeight);
+    const float itemHeight = grid ? tile.itemHeight : ImGui::GetFrameHeight();
+    // 可視行の実際の高さ（Table CellPaddingを含む）をClipperに計測させ、
+    // scroll後もカードのクリック位置と表示を一致させる。
+    clipper.Begin(table && !tableOpen ? 0 : static_cast<int>((visible_.size() + columns - 1) / columns));
+    if (revealScroll_ && (!table || tableOpen)) {
+        const auto target = std::ranges::find(visible_, *revealScroll_, &AssetEntry::path);
+        if (target != visible_.end()) {
+            clipper.IncludeItemByIndex(static_cast<int>((target - visible_.begin()) / columns));
+        } else {
+            revealScroll_.reset();
+        }
+    }
     while (clipper.Step()) {
         for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
             for (int column = 0; column < columns; ++column) {
@@ -190,61 +208,45 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
                     ImGui::TableNextColumn();
                 }
                 const auto start = ImGui::GetCursorScreenPos();
-                const float side = grid ? tile : ImGui::GetFontSize();
-                const std::string label = grid ? "###ContentItem" : "    " + entry.name + "###ContentItem";
-                if (ImGui::Selectable(label.c_str(), state_.Selected(entry.path), ImGuiSelectableFlags_AllowDoubleClick,
-                                      {0, grid ? rowHeight - 4 : 0})) {
+                const float width = ImGui::GetContentRegionAvail().x;
+                const bool selected = state_.Selected(entry.path);
+                bool clicked = false;
+                {
+                    const UI::SelectedItemStyleScope selectionStyle(selected);
+                    clicked = ImGui::Selectable("###ContentItem", selected, ImGuiSelectableFlags_AllowDoubleClick,
+                                                {0, itemHeight});
+                }
+                if (selected) {
+                    UI::DrawSelectionIndicator(grid);
+                }
+                if (clicked) {
                     state_.Select(visible_, index, ImGui::GetIO().KeyCtrl, ImGui::GetIO().KeyShift);
                     services_->Select(state_.selection, context.selection.Revision());
                     if (ImGui::IsMouseDoubleClicked(0)) {
                         if (entry.directory) {
-                            pendingNavigate_ = ContentLocation{rootIndex_, entry.path};
+                            if (ownerRoot) {
+                                pendingNavigate_ = ContentLocation{*ownerRoot, entry.path};
+                            }
                         } else {
                             Open(entry.path);
                         }
                     }
                 }
+                if (revealScroll_ && entry.path == *revealScroll_) {
+                    // Clipperに強制提出した行でも次frameに沿ってscrollerを移動する。
+                    ImGui::SetScrollHereY(.5f);
+                    revealScroll_.reset();
+                }
                 const bool highlight = ImGui::IsItemHovered();
                 const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal);
-                if (!grid) {
-                    UI::DrawEditorIcon(icon, {start.x, start.y + 1}, side, state_.Selected(entry.path));
-                } else {
-                    // ラベルと画像の領域を分離し、selection / DnDの対象を一つのitemに保つ。
-                    ImGui::GetWindowDrawList()->AddRectFilled(start, {start.x + tile, start.y + tile},
-                                                              ImGui::GetColorU32(ImGuiCol_FrameBg), 3);
-                    const auto image =
-                        context.assets && type.preview != ContentPreview::None
-                            ? context.assets->PreviewImage(path, type.preview == ContentPreview::Texture, -1)
-                            : ImTextureRef{};
-                    if (image._TexData || image._TexID != ImTextureID_Invalid) {
-                        ImGui::GetWindowDrawList()->AddImage(image, start, {start.x + side, start.y + side});
-                    } else {
-                        // ファイル種別のアイコンには余白を取り、高DPIでも256px版を拡大しない。
-                        const auto scale = ImGui::GetWindowViewport()->FramebufferScale;
-                        const float density = std::max({1.f, scale.x, scale.y});
-                        const float iconSide = std::floor(std::min(side * .84f * density, 256.f)) / density;
-                        const float inset = std::round((side - iconSide) * .5f * density) / density;
-                        UI::DrawEditorIcon(icon, {start.x + inset, start.y + inset}, iconSide, state_.Selected(entry.path));
-                    }
-                    if (highlight || state_.Selected(entry.path)) {
-                        ImGui::GetWindowDrawList()->AddRect(start, {start.x + side, start.y + side},
-                                                            ImGui::GetColorU32(state_.Selected(entry.path)
-                                                                                   ? ImGuiCol_HeaderActive
-                                                                                   : ImGuiCol_HeaderHovered),
-                                                            3.f, 2.f);
-                    }
-                    ImGui::GetWindowDrawList()->AddText({start.x, start.y + tile + 3},
-                                                        ImGui::GetColorU32(ImGuiCol_Text), entry.name.c_str());
-                    ImGui::GetWindowDrawList()->AddText(
-                        {start.x, start.y + tile + 3 + ImGui::GetTextLineHeightWithSpacing()},
-                        ImGui::GetColorU32(ImGuiCol_TextDisabled), context.text.Text(type.labelKey).c_str());
-                }
-                if (entry.missing || services_->documents.Dirty(entry.path)) {
-                    UI::DrawEditorIcon(entry.missing ? "missing" : "dirty", {start.x + side - 10, start.y}, 10);
-                }
-                if (ownerRoot && services_->roots[*ownerRoot].readOnly) {
-                    UI::DrawEditorIcon("lock", {start.x + side - 10, start.y + side - 10}, 10);
-                }
+                const auto image =
+                    grid && context.assets && type.preview != ContentPreview::None
+                        ? context.assets->PreviewImage(path, type.preview == ContentPreview::Texture, -1)
+                        : ImTextureRef{};
+                UI::DrawAssetItemVisual(start, width, itemHeight, grid ? tile.previewSide : 0.f,
+                    icon, entry.name, context.text.Text(type.labelKey), image, state_.Selected(entry.path), highlight,
+                    entry.missing, services_->documents.Dirty(entry.path),
+                    ownerRoot && services_->roots[*ownerRoot].readOnly);
                 if (entry.directory) {
                     FolderDrop(context, entry.path);
                 }
@@ -273,9 +275,16 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
                     }
                     ImGui::EndDragDropSource();
                 }
-                if (hovered && context.assets && type.preview != ContentPreview::None) {
+                if (hovered && !ImGui::GetDragDropPayload()) {
                     ImGui::BeginTooltip();
-                    context.assets->DrawPreview(path, type.preview == ContentPreview::Texture, -1, 160);
+                    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.f);
+                    ImGui::TextWrapped("%s", entry.name.c_str());
+                    ImGui::TextDisabled("%s", context.text.Text(type.labelKey).c_str());
+                    ImGui::TextWrapped("%s", path.c_str());
+                    ImGui::PopTextWrapPos();
+                    if (context.assets && type.preview != ContentPreview::None) {
+                        context.assets->DrawPreview(path, type.preview == ContentPreview::Texture, -1, 160);
+                    }
                     ImGui::EndTooltip();
                 }
                 if (details && tableOpen) {
@@ -311,6 +320,9 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
         }
         if (UI::IconMenuItem("refresh", context.text.Text("asset.refresh").c_str())) {
             catalog.Refresh();
+            if (context.assets) {
+                context.assets->RefreshPreviews();
+            }
         }
         if (UI::IconMenuItem("view_list", context.text.Text("cb.selectAll").c_str(), false, !visible_.empty())) {
             state_.selection.clear();
@@ -389,7 +401,12 @@ void ContentBrowserPanel::DrawAssetView(const EditorContext &context) {
     }
     UI::EditorIcon("info");
     ImGui::SameLine();
-    ImGui::Text(context.text.Text("cb.status").c_str(), visible_.size(), state_.selection.size());
+    if (visible_.size() != snapshot->size()) {
+        ImGui::Text(context.text.Text("cb.filteredStatus").c_str(), visible_.size(), snapshot->size(),
+                    state_.selection.size());
+    } else {
+        ImGui::Text(context.text.Text("cb.status").c_str(), visible_.size(), state_.selection.size());
+    }
 }
 void ContentBrowserPanel::Draw(const EditorContext &context) {
     SyncRoots();
@@ -397,20 +414,54 @@ void ContentBrowserPanel::Draw(const EditorContext &context) {
         const auto file = std::move(*services_->revealAsset);
         services_->revealAsset.reset();
         const auto root = services_->RootFor(file);
-        if(root && Navigate(*root, file.parent_path(), true)) {
+        std::error_code error;
+        if (root && std::filesystem::is_regular_file(file, error) && !error &&
+            Navigate(*root, file.parent_path(), true)) {
+            // Revealは表示だけの明示要求。主SelectionServiceやAsset GUIDを書き換えず、
+            // 絞込/表示範囲を一時解除して対象行を必ず提出する。
             state_.search.clear();
+            state_.filters.clear();
+            recursive_ = false;
+            const auto& current = roots_[*root];
+            const auto& type = current.catalog->Types().Classify(file, false);
+            state_.hiddenTypes.erase(type.labelKey);
+            if (type.source) {
+                state_.showSourceFiles = true;
+            }
+            if (current.engine) {
+                showEngine_ = true;
+            } else if (current.plugin) {
+                showPlugins_ = true;
+            } else if (current.id == "Editor") {
+                showEditor_ = true;
+            } else if (current.id == "Developer") {
+                showDeveloper_ = true;
+            } else {
+                showProject_ = true;
+            }
+            if (const auto listing = current.catalog->Snapshot(file.parent_path());
+                std::ranges::find(*listing, file, &AssetEntry::path) == listing->end()) {
+                current.catalog->Refresh();
+            }
             state_.selection = {file};
+            revealScroll_ = file;
+        } else {
+            error_ = context.text.Text("cb.revealUnavailable");
         }
     }
     services_->Poll();
     DrawToolbar(context);
+    healthPanel_.Draw(healthRequested_, *services_, context.text, import_.ErrorText());
+    healthRequested_ = false;
     DrawSourceBuild(context);
     if (!ImGui::BeginTable("browser", state_.showSources ? 2 : 1,
                            ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
         return;
     }
     if (state_.showSources) {
-        ImGui::TableSetupColumn("folders", ImGuiTableColumnFlags_WidthFixed, 190);
+        const float initialWidth = std::min(190.f * ImGui::GetStyle().FontScaleMain,
+            ImGui::GetContentRegionAvail().x * .38f);
+        ImGui::TableSetupColumn("folders", ImGuiTableColumnFlags_WidthFixed, initialWidth);
     }
     ImGui::TableSetupColumn("assets", ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableNextRow();
@@ -454,6 +505,9 @@ void ContentBrowserPanel::Draw(const EditorContext &context) {
     DrawDialogs(context);
     DrawLibraryDialogs(context);
     DrawImport(context);
+    batchEdit_.Draw(context, services_, state_.selection, [this](auto moves) {
+        RequestMoves(std::move(moves));
+    });
     DrawMutation(context);
     if (attach_) {
         const auto *type = context.types.Find(*attach_);

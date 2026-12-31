@@ -6,6 +6,7 @@
 #include <vector>
 
 struct ImNodesContext;
+namespace NexusEngine { class LocalizationService; }
 namespace NexusEngine::UI {
 /** ImNodesの所有・操作を共通化する。ノードの意味、接続検証、保存とUndoは各Documentが持つ。 */
 class NodeEditor final {
@@ -28,11 +29,20 @@ public:
     // キャンバス終了後に呼ぶ。接続の成立判定やデータの変更は行わない。
     bool DroppedPin(int& pin) const;
     void ConnectionFeedback(const std::function<bool(int, int)>& accepts) const;
-    int Palette(const std::vector<PaletteEntry>& entries);
+    int Palette(const std::vector<PaletteEntry>& entries, const LocalizationService* text = nullptr);
+    struct NavigationActions {
+        bool frameAll = false, frameSelection = false;
+        float requestedZoom = 1.f;
+    };
+    /** session内・canvas前。操作要求だけ返しDocumentのFrameAll/ZoomAtに適用を委ねる。 */
+    NavigationActions Navigation(float zoom, bool hasSelection, const LocalizationService& text);
     enum class Alignment { Left, Top };
     void Align(const std::vector<int>& nodes, Alignment alignment);
     void AddComment(const std::vector<int>& nodes, std::string_view title);
-    void GroupMenu(const std::vector<int>& nodes);
+    void GroupMenu(const std::vector<int>& nodes, const LocalizationService* text = nullptr);
+    void PruneComments(const std::vector<int>& validNodes);
+    size_t CommentCount() const noexcept;
+    bool MiniMapVisible() const noexcept;
     void ClearGroups();
     // 色とピン形状は呼び出し元のデータ型に従い、描画は両エディターで共有する。
     void BeginNode(int id, bool error = false);

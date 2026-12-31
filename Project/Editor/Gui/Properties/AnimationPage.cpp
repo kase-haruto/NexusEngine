@@ -1,4 +1,6 @@
 #include "AnimationPage.h"
+#include "Editor/Gui/Widgets/InspectorPinState.h"
+#include "Editor/Services/LocalizationService.h"
 #include "Editor/Core/EditorSession.h"
 #include "Editor/Services/PropertyEditService.h"
 #include "Editor/Services/AssetCatalog.h"
@@ -17,8 +19,22 @@
 
 namespace NexusEngine {
 namespace {
+bool SelectionCommandButton(const EditorContext& context, const char* label, const std::string& command,
+    bool compact = false) {
+    const bool matches = InspectorMatchesWorkspaceSelection(context);
+    ImGui::BeginDisabled(!matches);
+    const bool pressed = compact ? ImGui::SmallButton(label) : ImGui::Button(label);
+    if (!matches && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", context.text.Text("details.pinnedCommand").c_str());
+    }
+    ImGui::EndDisabled();
+    if (pressed) {
+        context.commands.Execute(command);
+    }
+    return pressed;
+}
 void Set(const EditorContext& context, const char* type, const char* property, PropertyValue value) {
-    const PropertyHandle handle{context.session.GetSelection(), type, property, {}};
+    const PropertyHandle handle{context.selection.Primary(), type, property, {}};
     context.DetailsProperties().Begin(handle);
     if(!context.DetailsProperties().Preview(handle, value)) {
         context.DetailsProperties().Cancel();
@@ -26,7 +42,7 @@ void Set(const EditorContext& context, const char* type, const char* property, P
     context.DetailsProperties().Commit();
 }
 std::string String(const EditorContext& context, const char* type, const char* property) {
-    const auto value = context.DetailsProperties().Read({context.session.GetSelection(), type, property, {}});
+    const auto value = context.DetailsProperties().Read({context.selection.Primary(), type, property, {}});
     if(value) {
         if(const auto* text = std::get_if<std::string>(&*value)) {
             return *text;
@@ -69,13 +85,9 @@ void Asset(const EditorContext& context, const char* type, const char* property,
 void DrawCurveBinding(const EditorContext& context) {
     const char* type = "CurveBinding";
     Asset(context, type, "curveAsset", "Curve", ".curve");
-    if(ImGui::Button("カーブを開く")) {
-        context.commands.Execute("curve.editSelection.CurveBinding");
-    }
+    SelectionCommandButton(context, "カーブを開く", "curve.editSelection.CurveBinding");
     ImGui::SameLine();
-    if(ImGui::Button("新規カーブ")) {
-        context.commands.Execute("curve.newSelection.CurveBinding");
-    }
+    SelectionCommandButton(context, "新規カーブ", "curve.newSelection.CurveBinding");
     DrawReflectedProperty(context, type, "target");
     auto target = context.DetailsEntity();
     if(context.DetailsLevel()) {
@@ -96,8 +108,8 @@ void DrawCurveBinding(const EditorContext& context) {
                 }
                 const auto label = id + "." + candidate.id;
                 if(ImGui::Selectable(label.c_str(), label == selected)) {
-                    const std::array<PropertyHandle, 3> handles{{{context.session.GetSelection(), type, "targetComponent", {}},
-                        {context.session.GetSelection(), type, "targetProperty", {}}, {context.session.GetSelection(), type, "channel", {}}}};
+                    const std::array<PropertyHandle, 3> handles{{{context.selection.Primary(), type, "targetComponent", {}},
+                        {context.selection.Primary(), type, "targetProperty", {}}, {context.selection.Primary(), type, "channel", {}}}};
                     const std::array<PropertyValue, 3> values{id, candidate.id, 0};
                     context.DetailsProperties().Begin(handles);
                     if(!context.DetailsProperties().PreviewValues(handles, values)) {
@@ -176,9 +188,7 @@ void Draw(const EditorContext& context, const char* type) {
     }
     if(skeletal) {
         ImGui::TextDisabled("Animation Source  %s", controllerReference.empty() ? "Clip" : "Controller");
-        if(ImGui::Button("Open in Animation Studio")) {
-            context.commands.Execute("animation.editSelection.SkeletalAnimation");
-        }
+        SelectionCommandButton(context, "Open in Animation Studio", "animation.editSelection.SkeletalAnimation");
     }
     if(auto* level = context.DetailsLevel(); showClipSettings && level) {
         const auto reference = String(context, type, "clipAsset");
@@ -204,8 +214,8 @@ void Draw(const EditorContext& context, const char* type) {
     }
     ImGui::SameLine();
     if(ImGui::Button("停止")) {
-        const std::array<PropertyHandle, 2> handles{{{context.session.GetSelection(), type, "playing", {}},
-            {context.session.GetSelection(), type, "elapsed", {}}}};
+        const std::array<PropertyHandle, 2> handles{{{context.selection.Primary(), type, "playing", {}},
+            {context.selection.Primary(), type, "elapsed", {}}}};
         const std::array<PropertyValue, 2> values{false, 0.0f};
         context.DetailsProperties().Begin(handles);
         if(!context.DetailsProperties().PreviewValues(handles, values)) {
@@ -219,19 +229,13 @@ void Draw(const EditorContext& context, const char* type) {
         DrawReflectedProperty(context, type, "loop");
     }
     DrawReflectedProperty(context, type, "reverseEvents");
-    if(ImGui::Button("Viewportでプレビュー")) {
-        context.commands.Execute(std::string("animation.previewSelection.") + type);
-    }
+    SelectionCommandButton(context, "Viewportでプレビュー", std::string("animation.previewSelection.") + type);
     ImGui::SeparatorText("Speed Curve");
     Asset(context, type, "speedCurveAsset", "速度カーブ", ".curve");
     DrawReflectedProperty(context, type, "speedCurveDuration");
-    if(ImGui::Button("カーブを開く")) {
-        context.commands.Execute(std::string("curve.editSelection.") + type);
-    }
+    SelectionCommandButton(context, "カーブを開く", std::string("curve.editSelection.") + type);
     ImGui::SameLine();
-    if(ImGui::Button("新規カーブ")) {
-        context.commands.Execute(std::string("curve.newSelection.") + type);
-    }
+    SelectionCommandButton(context, "新規カーブ", std::string("curve.newSelection.") + type);
     std::shared_ptr<const FloatCurve> savedCurve;
     const FloatCurve* previewCurve = nullptr;
     const auto curveReference = String(context, type, "speedCurveAsset");
@@ -271,9 +275,7 @@ void Draw(const EditorContext& context, const char* type) {
     if(skeletal) {
         ImGui::SeparatorText("Layers");
         Asset(context, type, "layerAsset", "Animation Layers", ".nxlayers");
-        if(ImGui::SmallButton("Rig / Layerを編集")) {
-            context.commands.Execute("animation.rig.open");
-        }
+        SelectionCommandButton(context, "Rig / Layerを編集", "animation.rig.open", true);
         if(showClipSettings) {
             ImGui::SeparatorText("ブレンド / Crossfade");
             Asset(context, type, "blendClipAsset", "遷移先クリップ", ".nxanim");
@@ -281,9 +283,7 @@ void Draw(const EditorContext& context, const char* type) {
             DrawReflectedProperty(context, type, "blendLoop");
             DrawReflectedProperty(context, type, "blendWeight");
             DrawReflectedProperty(context, type, "crossfadeDuration");
-            if(ImGui::Button("Crossfadeをプレビュー")) {
-                context.commands.Execute("animation.previewCrossfade.SkeletalAnimation");
-            }
+            SelectionCommandButton(context, "Crossfadeをプレビュー", "animation.previewCrossfade.SkeletalAnimation");
         }
         ImGui::SeparatorText("Root Motion");
         DrawReflectedProperty(context, type, "rootMotion");
@@ -310,7 +310,7 @@ void Draw(const EditorContext& context, const char* type) {
     }
     if(skeletal && (context.session.IsPlaying() || context.session.HasAnimationPreview())) {
         auto* level = context.session.GetPreviewLevel();
-        const auto actor = level->FindEntity(context.session.GetSelection());
+        const auto actor = level->FindEntity(context.selection.Primary());
         if(const auto* animation = actor.GetComponent<SkeletalAnimationComponent>()) {
             ImGui::SeparatorText("Runtime Debug");
             ImGui::Text("Control Mode  %s", animation->runtimeDriven ? "Controller" : "Direct");

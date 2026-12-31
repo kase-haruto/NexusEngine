@@ -84,13 +84,23 @@ bool SceneEditService::AddComponents(std::span<const TypeDescriptor *const> type
     });
 }
 bool SceneEditService::AddScriptInstance(const TypeDescriptor& type) {
+    return AddScriptInstance(type, session_.Selection().All());
+}
+bool SceneEditService::AddScriptInstance(const TypeDescriptor& type, std::span<const PersistentId> targets) {
     if(!type.addInstance) {
         return false;
     }
-    const std::vector<PersistentId> ids(session_.Selection().All().begin(),session_.Selection().All().end());
-    if(ids.empty()) return false;
-    return Execute("edit.addComponent",[&type,&ids](Level& level) {
-        for(auto id:ids) { auto entity=level.FindEntity(id); if(!entity.IsAlive() || !type.addInstance(entity)) return false; }
+    const std::vector<PersistentId> ids(targets.begin(), targets.end());
+    if (ids.empty()) {
+        return false;
+    }
+    return Execute("edit.addComponent", [&type, &ids](Level& level) {
+        for (auto id : ids) {
+            auto entity = level.FindEntity(id);
+            if (!entity.IsAlive() || !type.addInstance(entity)) {
+                return false;
+            }
+        }
         return true;
     });
 }
@@ -131,12 +141,16 @@ bool SceneEditService::RemoveValueComponent(const TypeDescriptor& type) {
     return RemoveComponent(type);
 }
 bool SceneEditService::RemoveComponent(const TypeDescriptor& type, std::optional<size_t> occurrence) {
+    return RemoveComponentFrom(type, session_.Selection().All(), occurrence);
+}
+bool SceneEditService::RemoveComponentFrom(const TypeDescriptor& type, std::span<const PersistentId> selectedTargets,
+    std::optional<size_t> occurrence) {
     // 追加を公開しない必須型は解除しない。具体的なEngine型名には依存しない。
     if(!type.contains || (!type.add && !type.addInstance) ||
         (occurrence ? (!type.instances || !type.removeInstance) : !type.remove)) {
         return false;
     }
-    const std::vector<PersistentId> targets(session_.Selection().All().begin(), session_.Selection().All().end());
+    const std::vector<PersistentId> targets(selectedTargets.begin(), selectedTargets.end());
     if(targets.empty()) {
         return false;
     }
@@ -200,22 +214,28 @@ bool SceneEditService::Execute(std::string label, const std::function<bool(Level
     if(!candidate) return false;
     const std::vector<PersistentId> selected(session_.Selection().All().begin(), session_.Selection().All().end());
     auto original = level->ExchangeScene(std::move(candidate));
+    const auto restoreSelection = [&] {
+        // 明示対象編集で元のWorkspace選択がそのままならRevisionも変更しない。
+        if (!std::ranges::equal(session_.Selection().All(), selected)) {
+            session_.Selection().Replace(selected);
+        }
+    };
     bool assetCommitted = false;
     try {
         if(!apply(*level)) {
             level->ExchangeScene(std::move(original));
-            session_.Selection().Replace(selected); return false;
+            restoreSelection(); return false;
         }
         auto result = level->GetScene()->Clone();
         if(!result) {
             level->ExchangeScene(std::move(original));
-            session_.Selection().Replace(selected); return false;
+            restoreSelection(); return false;
         }
         // immutable snapshotはUndo/Redo closure間だけで共有。GPU資源は含まない。
         auto beforeSnapshot = original->Clone();
         if (!beforeSnapshot) {
             level->ExchangeScene(std::move(original));
-            session_.Selection().Replace(selected);
+            restoreSelection();
             return false;
         }
         std::shared_ptr<const Scene> before(std::move(beforeSnapshot)), after(std::move(result));
@@ -230,7 +250,9 @@ bool SceneEditService::Execute(std::string label, const std::function<bool(Level
                 return false;
             }
             level->ExchangeScene(std::move(copy));
-            session_.Selection().Replace(selection);
+            if (!std::ranges::equal(session_.Selection().All(), selection)) {
+                session_.Selection().Replace(selection);
+            }
             return true;
         };
         EditorHistory::Operation history{std::move(label),
@@ -240,7 +262,7 @@ bool SceneEditService::Execute(std::string label, const std::function<bool(Level
         if (restoreAsset) {
             if (!restoreAsset(false)) {
                 level->ExchangeScene(std::move(original));
-                session_.Selection().Replace(selected);
+                restoreSelection();
                 return false;
             }
             assetCommitted = true;
@@ -252,12 +274,15 @@ bool SceneEditService::Execute(std::string label, const std::function<bool(Level
             restoreAsset(true);
         }
         level->ExchangeScene(std::move(original));
-        session_.Selection().Replace(selected);
+        restoreSelection();
         throw;
     }
 }
 bool SceneEditService::DetachScripts() {
-    const std::vector<PersistentId> targets(session_.Selection().All().begin(), session_.Selection().All().end());
+    return DetachScriptsFrom(session_.Selection().All());
+}
+bool SceneEditService::DetachScriptsFrom(std::span<const PersistentId> selectedTargets) {
+    const std::vector<PersistentId> targets(selectedTargets.begin(), selectedTargets.end());
     if(targets.empty()) return false;
     return Execute("script.detach", [&targets](Level& level) {
         bool changed = false;
@@ -273,12 +298,20 @@ bool SceneEditService::DetachScripts() {
     });
 }
 bool SceneEditService::DetachScript(const TypeDescriptor& type, PersistentId instance) {
+    return DetachScriptFrom(type, session_.Selection().All(), instance);
+}
+bool SceneEditService::DetachScriptFrom(const TypeDescriptor& type, std::span<const PersistentId> selectedTargets,
+    PersistentId instance) {
     if(!type.id.starts_with("ManagedScript:") || !type.remove || !type.contains) return false;
-    const std::vector<PersistentId> targets(session_.Selection().All().begin(), session_.Selection().All().end());
+    const std::vector<PersistentId> targets(selectedTargets.begin(), selectedTargets.end());
     if(targets.empty()) return false;
     if(instance.IsValid()) {
         if(!type.instances || !type.removeInstance || !session_.GetLevel()) return false;
-        const auto primary=type.instances(session_.GetSelectedEntity());
+        const auto primaryEntity = session_.GetLevel()->FindEntity(targets.back());
+        if (!primaryEntity.IsAlive()) {
+            return false;
+        }
+        const auto primary=type.instances(primaryEntity);
         const auto found=std::ranges::find(primary,instance); if(found==primary.end()) return false;
         const auto occurrence=static_cast<size_t>(found-primary.begin());
         return Execute("script.detach",[&type,&targets,occurrence](Level& level) {
@@ -781,24 +814,24 @@ std::span<const SceneEditService::Placeable> SceneEditService::Placeables() {
         {"Model", "basic", "scene.model"},
         {"Camera", "basic", "scene.camera"},
         {"DirectionalLight", "lights", "scene.light"},
-        {"SkyLight", "lights", "scene.light"},
+        {"SkyLight", "lights", "details.SkyLight"},
         {"Sky", "environment", "scene.sky"},
-        {"HeightFog", "environment", "scene.sky"},
+        {"HeightFog", "environment", "details.ExponentialHeightFog"},
         {"Cube", "shapes", "scene.model", PrimitiveShape::Cube},
-        {"Sphere", "shapes", "scene.model", PrimitiveShape::Sphere},
-        {"Plane", "shapes", "scene.model", PrimitiveShape::Plane},
+        {"Sphere", "shapes", "place.sphere", PrimitiveShape::Sphere},
+        {"Plane", "shapes", "place.plane", PrimitiveShape::Plane},
         {"Cylinder", "shapes", "place.cylinder", PrimitiveShape::Cylinder},
-        {"Cone", "shapes", "scene.model", PrimitiveShape::Cone},
-        {"Floor", "blockout", "scene.model", PrimitiveShape::Cube, {4.f, .2f, 4.f}, true},
-        {"Wall", "blockout", "scene.model", PrimitiveShape::Cube, {4.f, 3.f, .2f}, true},
+        {"Cone", "shapes", "place.cone", PrimitiveShape::Cone},
+        {"Floor", "blockout", "place.plane", PrimitiveShape::Cube, {4.f, .2f, 4.f}, true},
+        {"Wall", "blockout", "place.plane", PrimitiveShape::Cube, {4.f, 3.f, .2f}, true},
         {"Stairs", "blockout", "place.stairs", PrimitiveShape::Stairs, {2.f, 1.4f, 2.4f}, true},
         {"Ramp", "blockout", "place.ramp", PrimitiveShape::Ramp, {2.f, 1.f, 3.f}, true},
         {"DoorFrame", "blockout", "place.door", PrimitiveShape::DoorFrame, {1.2f, 2.3f, .25f}, true},
         {"WindowFrame", "blockout", "place.window", PrimitiveShape::WindowFrame, {1.5f, 1.2f, .2f}, true},
         {"BlockoutCylinder", "blockout", "place.cylinder", PrimitiveShape::Cylinder, {1.f, 2.f, 1.f}, true},
         {"Tube", "blockout", "place.tube", PrimitiveShape::Tube, {1.5f, 2.f, 1.5f}, true},
-        {"Ceiling", "blockout", "scene.model", PrimitiveShape::Cube, {4.f, .2f, 4.f}, true},
-        {"Platform", "blockout", "scene.model", PrimitiveShape::Cube, {2.f, .5f, 2.f}, true},
+        {"Ceiling", "blockout", "place.plane", PrimitiveShape::Cube, {4.f, .2f, 4.f}, true},
+        {"Platform", "blockout", "place.plane", PrimitiveShape::Cube, {2.f, .5f, 2.f}, true},
         {"Pillar", "blockout", "scene.model", PrimitiveShape::Cube, {.5f, 3.f, .5f}, true}
     };
     return entries;

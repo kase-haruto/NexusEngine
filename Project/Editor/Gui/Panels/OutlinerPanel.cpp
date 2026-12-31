@@ -10,6 +10,12 @@
 #include "Foundation/Logging/Logger.h"
 #include "Runtime/Scene/Components/HierarchyComponent.h"
 #include "Runtime/Scene/Components/PrefabInstanceComponent.h"
+#include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
+#include "Runtime/Scene/Components/CameraComponent.h"
+#include "Runtime/Scene/Components/DirectionalLightComponent.h"
+#include "Runtime/Scene/Components/SkyLightComponent.h"
+#include "Runtime/Scene/Components/ColliderComponent.h"
+#include "Runtime/Scene/Components/RigidBodyComponent.h"
 #include "Editor/Services/AssetCatalog.h"
 #include "Editor/Services/ContentBrowserServices.h"
 #include "Editor/Services/ContentDragPayload.h"
@@ -21,6 +27,32 @@
 #include <set>
 
 namespace NexusEngine {
+    namespace {
+        constexpr std::pair<uint32_t, const char*> FilterTypes[] = {{OutlinerModel,"outliner.filterModel"},{OutlinerLight,"outliner.filterLight"},
+            {OutlinerCamera,"outliner.filterCamera"},{OutlinerPhysics,"outliner.filterPhysics"},{OutlinerPrefab,"asset.prefab"},{OutlinerOther,"outliner.filterOther"}};
+    }
+    uint32_t ClassifyOutlinerEntity(Entity entity) {
+        uint32_t mask = 0;
+        if (entity.HasComponent<PrimitiveRenderComponent>()) {
+            mask |= OutlinerModel;
+        }
+        if (entity.HasComponent<DirectionalLightComponent>() || entity.HasComponent<SkyLightComponent>()) {
+            mask |= OutlinerLight;
+        }
+        if (entity.HasComponent<CameraComponent>()) {
+            mask |= OutlinerCamera;
+        }
+        if (entity.HasComponent<ColliderComponent>() || entity.HasComponent<RigidBodyComponent>()) {
+            mask |= OutlinerPhysics;
+        }
+        if (entity.HasComponent<PrefabInstanceComponent>()) {
+            mask |= OutlinerPrefab;
+        }
+        return mask ? mask : static_cast<uint32_t>(OutlinerOther);
+    }
+    bool MatchesOutlinerFilter(uint32_t types, uint32_t filter, std::string_view name, std::string_view search) {
+        return (!filter || (types & filter)) && name.find(search) != std::string_view::npos;
+    }
 	void OutlinerPanel::Rebuild(Level& level, const TypeRegistry& types) {
 		++builds_;
 		std::set<std::string> expanded;
@@ -34,6 +66,7 @@ namespace NexusEngine {
 			const bool open		 = expanded.contains(key);
 			rows_.push_back({persistent.value, entity.GetId(), hierarchy ? hierarchy->parent : EntityId{}, name.name, std::move(key), {}, open, {},
                 entity.HasComponent<PrefabInstanceComponent>()});
+            rows_.back().typeMask = ClassifyOutlinerEntity(entity);
 			// 必須のName/Transformより、そのObjectの役割を示す追加可能な型を並べる。
 			// FactoryやDescriptorをcacheせず、Reload後も値だけで表示できるようにする。
 			for (const auto& [id, type] : types.Types()) {
@@ -59,12 +92,16 @@ namespace NexusEngine {
 	}
 	void OutlinerPanel::RebuildVisible() {
 		visible_.clear();
+        treeLineRows_.clear();
 		visibleDirty_ = false;
-		if(!searchText_.empty()) {
-			for(size_t i = 0; i < rows_.size(); ++i)
-				if(rows_[i].name.find(searchText_) != std::string::npos) visible_.push_back({i, 0});
-			return;
-		}
+        if (!searchText_.empty() || typeFilter_) {
+            for (size_t i = 0; i < rows_.size(); ++i) {
+                if (MatchesOutlinerFilter(rows_[i].typeMask, typeFilter_, rows_[i].name, searchText_)) {
+                    visible_.push_back({i, 0});
+                }
+            }
+            return;
+        }
 		std::vector<Visible> stack;
 		std::vector<bool> visited(rows_.size());
         const auto append = [&](size_t root, size_t depth) {
@@ -96,6 +133,12 @@ namespace NexusEngine {
                     for (auto root : it->second) append(root, 1);
         }
         for (auto root : ungrouped) append(root, 0);
+        // 検索はflat表示として早期returnするため、偽の親子線を生成しない。
+        treeLineRows_.reserve(visible_.size());
+        for (const auto& item : visible_) {
+            treeLineRows_.push_back({item.depth});
+        }
+        UI::PrepareFlatTreeLines(treeLineRows_);
     }
 	void OutlinerPanel::Draw(const EditorContext& context) {
 		auto* level = context.DetailsLevel();
@@ -141,7 +184,50 @@ namespace NexusEngine {
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !editFolders)
             ImGui::SetTooltip("%s", context.text.Text(folderReadable_ ? "outliner.folderSaveLevel" : "outliner.folderSaveFailed").c_str());
-		if(UI::SearchBar("OutlinerSearch", searchText_, context.text.Text("search").c_str())) visibleDirty_ = true;
+        const bool editView = !context.session.IsPlaying() && !context.session.HasAnimationPreview();
+        auto& restrictions = context.session.ViewportRestrictions();
+        ImGui::SameLine();
+        if (UI::IconButton("filter", context.text.Label("outliner.filters", "OutlinerFilters").c_str(), true, typeFilter_ != 0)) {
+            ImGui::OpenPopup("TypeFilters");
+        }
+        if (ImGui::BeginPopup("TypeFilters")) {
+            for (const auto& [bit, label] : FilterTypes) {
+                bool checked = (typeFilter_ & bit) != 0;
+                if (ImGui::Checkbox(context.text.Text(label).c_str(), &checked)) {
+                    typeFilter_ = checked ? typeFilter_ | bit : typeFilter_ & ~bit;
+                    visibleDirty_ = true;
+                }
+            }
+            ImGui::Separator();
+            if (ImGui::Button(context.text.Text("outliner.resetFilters").c_str())) {
+                typeFilter_ = 0;
+                visibleDirty_ = true;
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::SameLine();
+        if (UI::IconButton("folder_up", context.text.Label("outliner.jumpSelection", "JumpSelection").c_str(),
+                context.selection.Primary().IsValid())) {
+            jumpTarget_ = context.selection.Primary();
+            searchText_.clear();
+            typeFilter_ = 0;
+            visibleDirty_ = true;
+        }
+        ImGui::SameLine();
+        if (UI::IconButton("refresh", context.text.Label("outliner.clearRestrictions", "ClearViewRestrictions").c_str(),
+                editView && !restrictions.Empty())) {
+            ImGui::OpenPopup("ClearViewRestrictions");
+        }
+        if (ImGui::BeginPopup("ClearViewRestrictions")) {
+            if (ImGui::MenuItem(context.text.Text("outliner.showAll").c_str(), nullptr, false, editView)) {
+                restrictions.Clear(SceneViewRestriction::Hidden);
+            }
+            if (ImGui::MenuItem(context.text.Text("outliner.unlockAll").c_str(), nullptr, false, editView)) {
+                restrictions.Clear(SceneViewRestriction::Locked);
+            }
+            ImGui::EndPopup();
+        }
+        if(UI::SearchBar("OutlinerSearch", searchText_, context.text.Text("search").c_str())) visibleDirty_ = true;
 		const auto count = level->GetScene()->GetEntityCount();
 		if(scene_ != level->GetScene() || revision_ != context.properties.Revision() || generation_ != context.session.Generation() || count_ != count || typeGeneration_ != context.types.Generation()) {
 			if(generation_ != context.session.Generation()) {
@@ -157,7 +243,32 @@ namespace NexusEngine {
 		}
 		// Nameの入力中にも検索結果を更新する。確定後はRevisionで通常の無効化へ戻る。
 		if(context.properties.HasPendingChanges()) Rebuild(*level, context.types);
-		if(visibleDirty_) RebuildVisible();
+        if (jumpTarget_.IsValid()) {
+            auto found = std::ranges::find(rows_, jumpTarget_, &Row::id);
+            size_t remaining = rows_.size();
+            while (found != rows_.end() && remaining--) {
+                found->open = true;
+                if (const auto member = folders_.membership.find(found->key); member != folders_.membership.end()) {
+                    closedFolders_.erase(member->second);
+                }
+                found = std::ranges::find(rows_, found->parent, &Row::local);
+            }
+            visibleDirty_ = true;
+        }
+        if(visibleDirty_) RebuildVisible();
+        std::optional<int> jumpIndex;
+        if (jumpTarget_.IsValid()) {
+            for (size_t index = 0; index < visible_.size(); ++index) {
+                if (!visible_[index].folder && rows_[visible_[index].row].id == jumpTarget_) {
+                    jumpIndex = static_cast<int>(index);
+                    break;
+                }
+            }
+            jumpTarget_ = {};
+        }
+        if (!searchText_.empty() || typeFilter_) {
+            ImGui::TextDisabled("%s: %zu / %zu", context.text.Text("outliner.matches").c_str(), visible_.size(), rows_.size());
+        }
 		std::optional<std::pair<PersistentId, PersistentId>> reparent;
 		std::string											 createCommand;
         std::string pendingCommand;
@@ -383,6 +494,32 @@ namespace NexusEngine {
                     ImGui::Separator();
                     commandItem("delete", "edit.delete", "edit.delete");
                 };
+                // フォルダは現在の所属rootを一括操作し、Entityの子は共通の継承判定を使う。
+                // 明示制限はフォルダ名ではなく世代付きEntityに属する。
+                const auto controlRow = [&](std::span<const EntityId> targets, bool folder) {
+                    for (const auto kind : {SceneViewRestriction::Hidden, SceneViewRestriction::Locked}) {
+                        const bool visibility = kind == SceneViewRestriction::Hidden;
+                        size_t restricted = 0;
+                        bool inherited = false;
+                        for (auto id : targets) {
+                            const auto own = restrictions.Direct(id);
+                            const auto state = context.session.ViewportRestriction(id);
+                            restricted += visibility ? state.hidden : state.locked;
+                            inherited |= !folder && (visibility ? state.hidden && !own.hidden : state.locked && !own.locked);
+                        }
+                        const int state = restricted == 0 ? 0 : restricted == targets.size() ? 1 : 2;
+                        const auto tooltip = context.text.Text(inherited ? "outliner.inheritedRestriction" :
+                            visibility ? "outliner.temporaryVisibility" : "outliner.selectionLock");
+                        ImGui::TableSetColumnIndex(visibility ? 2 : 3);
+                        if (UI::RestrictionButton(visibility ? "Eye" : "Lock", tooltip.c_str(),
+                                visibility, state, editView && !targets.empty() && !inherited)) {
+                            context.properties.Commit();
+                            for (auto id : targets) {
+                                restrictions.Set(id, kind, state != 1);
+                            }
+                        }
+                    }
+                };
                 ImGui::BeginChild("rows", {0, -ImGui::GetFrameHeightWithSpacing()});
                 const auto openRowMenu = [&](const Row& row) {
                     if (!context.session.IsPlaying() && ImGui::IsMouseReleased(ImGuiMouseButton_Right) &&
@@ -395,15 +532,29 @@ namespace NexusEngine {
                 };
                 bool openEntityMenu = false;
                 ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, {ImGui::GetStyle().CellPadding.x, 0});
-                ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt, IM_COL32(45, 45, 45, 255));
-                if (ImGui::BeginTable("Entities", 2,
+
+                if (ImGui::BeginTable("Entities", 4,
                                       ImGuiTableFlags_RowBg | ImGuiTableFlags_NoSavedSettings |
                                           ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp)) {
                     ImGui::TableSetupColumn(context.text.Text("outliner.itemLabel").c_str(), ImGuiTableColumnFlags_WidthStretch, 2.f);
                     ImGui::TableSetupColumn(context.text.Text("outliner.type").c_str(), ImGuiTableColumnFlags_WidthStretch, 1.f);
+                    const float controlWidth = ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.x * 2;
+                    ImGui::TableSetupColumn(context.text.Text("outliner.eye").c_str(), ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize, controlWidth);
+                    ImGui::TableSetupColumn(context.text.Text("outliner.lock").c_str(), ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize, controlWidth);
                     ImGui::TableHeadersRow();
+                    // 列の余白・種類列までhover表示を揃えるための視覚判定。
+                    // マウス入力やDrag/Dropの対象は従来のTreeNode/Textのまま。
+                    const auto rowHovered = [](float top, float bottom) {
+                        const auto column = ImGui::TableGetHoveredColumn();
+                        const auto mouseY = ImGui::GetMousePos().y;
+                        return column >= 0 && column < 4 && ImGui::IsWindowHovered() &&
+                               mouseY >= top && mouseY < bottom;
+                    };
                     ImGuiListClipper clipper;
                     clipper.Begin(static_cast<int>(visible_.size()));
+                    if (jumpIndex) {
+                        clipper.IncludeItemByIndex(*jumpIndex);
+                    }
 
                     while (clipper.Step()) {
                         for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; ++index) {
@@ -414,10 +565,18 @@ namespace NexusEngine {
                                 ImGui::PushID("OutlinerFolder");
                                 ImGui::PushID(static_cast<int>(visible_[index].row));
                                 const bool open = !closedFolders_.contains(name);
+                                const float columnStartX = ImGui::GetCursorScreenPos().x;
                                 ImGui::SetNextItemOpen(open, ImGuiCond_Always);
-                                const bool expanded = ImGui::TreeNodeEx("Folder", ImGuiTreeNodeFlags_SpanAvailWidth |
-                                    ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_FramePadding, " ");
+                                bool expanded = false;
+                                {
+                                    const UI::TableTreeRowStyleScope styleScope;
+                                    expanded = ImGui::TreeNodeEx("Folder", ImGuiTreeNodeFlags_SpanAvailWidth |
+                                        ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_DrawLinesNone, " ");
+                                }
+                                UI::DrawFlatTreeNodeLines(treeLineRows_, static_cast<size_t>(index), columnStartX);
                                 const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+                                UI::HighlightTableTreeRow(false, rowHovered(min.y, max.y) || ImGui::IsItemHovered(),
+                                                          ImGui::IsItemFocused());
                                 const auto side = ImGui::GetFontSize();
                                 ImVec2 label{min.x + ImGui::GetTreeNodeToLabelSpacing(), min.y + (max.y - min.y - side) * .5f};
                                 auto* draw = ImGui::GetWindowDrawList();
@@ -456,11 +615,20 @@ namespace NexusEngine {
                                 ImGui::TableSetColumnIndex(1);
                                 ImGui::AlignTextToFramePadding();
                                 ImGui::TextUnformatted(context.text.Text("outliner.folder").c_str());
+                                std::vector<EntityId> members;
+                                for (auto root : roots_) {
+                                    const auto member = folders_.membership.find(rows_[root].key);
+                                    if (member != folders_.membership.end() && member->second == name) {
+                                        members.push_back(rows_[root].local);
+                                    }
+                                }
+                                controlRow(members, true);
                                 ImGui::PopID();
                                 ImGui::PopID();
                                 continue;
                             }
                             auto &row = rows_[visible_[index].row];
+                            const float columnStartX = ImGui::GetCursorScreenPos().x;
                             const float indent =
                                 static_cast<float>(visible_[index].depth) * ImGui::GetStyle().IndentSpacing;
                             if (indent > 0) {
@@ -468,19 +636,34 @@ namespace NexusEngine {
                             }
                             ImGui::PushID(row.key.c_str());
                             auto flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth |
-                                         ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_FramePadding;
-                            if (!searchText_.empty() || row.children.empty()) {
+                                         ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_DrawLinesNone;
+                            if (!searchText_.empty() || typeFilter_ || row.children.empty()) {
                                 flags |= ImGuiTreeNodeFlags_Leaf;
                             }
-                            if (context.selection.Contains(row.id)) {
+                            const bool selected = context.selection.Contains(row.id);
+                            if (selected) {
                                 flags |= ImGuiTreeNodeFlags_Selected;
                             }
                             ImGui::SetNextItemOpen(row.open, ImGuiCond_Always);
-                            const bool expanded = ImGui::TreeNodeEx("entity", flags, " ");
+                            bool expanded = false;
+                            {
+                                const UI::TableTreeRowStyleScope selectionStyle;
+                                expanded = ImGui::TreeNodeEx("entity", flags, " ");
+                            }
+                            if (jumpIndex && index == *jumpIndex) {
+                                ImGui::SetScrollHereY(.5f);
+                            }
+                            UI::DrawFlatTreeNodeLines(treeLineRows_, static_cast<size_t>(index), columnStartX);
+                            if (selected) {
+                                UI::DrawTableTreeRowSelectionIndicator(columnStartX);
+                            }
                             // 装飾はDrawListだけへ描く。LastItemをTreeNodeのまま保ち、
                             // 選択・右クリック・Drag/Dropの対象領域を分割しない。
                             const auto minimum = ImGui::GetItemRectMin();
                             const auto maximum = ImGui::GetItemRectMax();
+                            const bool hovered = rowHovered(minimum.y, maximum.y) || ImGui::IsItemHovered();
+                            const bool focused = ImGui::IsItemFocused();
+                            UI::HighlightTableTreeRow(selected, hovered, focused);
                             const float side = ImGui::GetFontSize();
                             const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
                             ImVec2 position{minimum.x + ImGui::GetTreeNodeToLabelSpacing(),
@@ -573,23 +756,29 @@ namespace NexusEngine {
                                 }
                                 typeLabel += context.text.Text(component.label);
                             }
-                            if(row.prefab) {
+                            if (row.prefab) {
                                 typeLabel = typeLabel.empty() ? context.text.Text("asset.prefab") :
                                     context.text.Text("asset.prefab") + ", " + typeLabel;
-                                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.40f, 0.72f, 1.0f, 1.0f});
+                            }
+                            // 青い選択/hover面では通常文字色でPrefab表記の可読性を守る。
+                            // 識別名とComponentアイコンは変えない。
+                            const bool tintPrefab = row.prefab && !selected && !hovered && !focused;
+                            if (tintPrefab) {
+                                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_CheckMark));
                             }
                             ImGui::AlignTextToFramePadding();
                             ImGui::TextUnformatted(typeLabel.empty() ? context.text.Text("outliner.entity").c_str() : typeLabel.c_str());
-                            if(row.prefab) {
+                            if (tintPrefab) {
                                 ImGui::PopStyleColor();
                             }
                             openEntityMenu |= openRowMenu(row);
+                            const std::array controlTargets{row.local};
+                            controlRow(controlTargets, false);
                             ImGui::PopID();
                         }
                     }
                     ImGui::EndTable();
                 }
-                ImGui::PopStyleColor();
                 ImGui::PopStyleVar();
                 if (openEntityMenu) {
                     ImGui::OpenPopup("EntityContext");

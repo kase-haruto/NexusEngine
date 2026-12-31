@@ -137,6 +137,10 @@ void ValidateGraphConnections(const Json& graph) {
                 }
                 return property == "emissive" ? 3u : 4u;
             }
+            if (type == "CustomHlsl" && node.contains("customInputs")) {
+                return static_cast<unsigned>(CustomHlslTypeIndex(node.value("outputType", std::string("float4"))) + 1);
+            }
+
             if (type == "CustomHlsl" && (node.contains("body") || node.contains("source"))) {
                 const auto output = node.value("outputType", std::string("float4"));
                 if (output == "float") {
@@ -244,6 +248,28 @@ void ValidateGraphConnections(const Json& graph) {
                 }
                 throw std::runtime_error(std::format("Invalid Material Graph connection at node {}, pin {}", id, pin));
             };
+            if (node.contains("customInputs")) {
+                if (type != "CustomHlsl") {
+                    throw std::runtime_error("customInputs only belongs to Custom HLSL");
+                }
+                const auto inputs = ParseStructuredCustomInputs(node);
+                static_cast<void>(CustomHlslTypeIndex(node.value("outputType", std::string("float4"))));
+                for (const auto& input : inputs) {
+                    if (!input.node) {
+                        continue;
+                    }
+                    check(Json(input.node), GraphPinKind::Value, input.name);
+                    const auto actual = width(*index.at(input.node));
+                    const auto expected = static_cast<unsigned>(input.type + 1);
+                    // 従来のA/Bと同じ先頭成分のswizzleで狭めることと、scalar broadcastは安全。
+                    // 存在しないvector成分を暗黙に足す場合だけSwizzle/Combine等の明示変換を要求する。
+                    if (actual > 1 && actual < expected) {
+                        throw std::runtime_error(std::format(
+                            "Custom HLSL node {}, input {} requires an explicit vector conversion", id, input.name));
+                    }
+                }
+            }
+
             const bool samples = type == "TextureSample" || type == "WorldAlignedTexture" || type == "WorldAlignedNormal";
             unsigned operandWidth = 0;
             for (const char* name : {"a", "b", "weight", "d"}) {

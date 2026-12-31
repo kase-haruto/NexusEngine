@@ -1,13 +1,17 @@
 #pragma once
 #include "Foundation/Error/Result.h"
 #include <filesystem>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
 namespace NexusEngine {
+enum class DirectoryChangeAction : uint8_t { Unknown, Added, Removed, Modified, RenamedOld, RenamedNew };
 struct DirectoryChanges {
     std::vector<std::filesystem::path> paths;
     bool overflow = false;
+    // Parallel to paths. Preserve the existing paths/overflow API for icon watchers.
+    std::vector<DirectoryChangeAction> actions;
 };
 /*-----------------------------------------------------------------------------------------
  * DirectoryChangeWatcher

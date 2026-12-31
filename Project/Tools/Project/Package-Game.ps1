@@ -121,7 +121,18 @@ $staging=Join-Path $parent ('.nexus-game-'+[guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($staging) | Out-Null
 $copied=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
 $copiedCount=0; $copiedBytes=0L
+# Editor-only DLL/SDK handling cannot be smuggled through configurable game data or runtime dependency paths.
+function Assert-NotEditorPlugin([string]$Source,[string]$Relative) {
+ $pluginRoot=[IO.Path]::GetFullPath((Join-Path $root 'EditorPlugins'))
+ $sourcePath=[IO.Path]::GetFullPath($Source)
+ if($sourcePath -ieq $pluginRoot -or $sourcePath.StartsWith($pluginRoot+'\',[StringComparison]::OrdinalIgnoreCase) -or
+    $Relative -match '(^|[\\/])EditorPlugins([\\/]|$)' -or
+    [IO.Path]::GetFileName($sourcePath) -in @('EditorPlugin.h','Nexus.EditorPlugin.props','Build-EditorPlugin.ps1')) {
+  throw 'Editor Plugin content is excluded from game packages.'
+ }
+}
 function Copy-File([string]$Source,[string]$Relative) {
+ Assert-NotEditorPlugin $Source $Relative
  if((Get-Item -Force -LiteralPath $Source).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Package cannot include reparse points.' }
  $target=Resolve-In $staging $Relative; $digest=Hash $Source
  if($pinned.ContainsKey([IO.Path]::GetFullPath($Source)) -and $pinned[[IO.Path]::GetFullPath($Source)] -cne $digest) { throw "Package input changed after validation: $Source" }
@@ -141,6 +152,8 @@ function Copy-Tree([string]$Source,[string]$Relative,[bool]$ManagedContent=$fals
   if(-not $item.PSIsContainer -and ($item.Name -like '*.graph*.ps.dxil.sha256' -or $item.Name.EndsWith('.graph.ps.dxil',[StringComparison]::OrdinalIgnoreCase) -or
    $item.Name.EndsWith('.graph.dynamic.ps.dxil',[StringComparison]::OrdinalIgnoreCase) -or
    $item.Extension -ieq '.nxmattemplate' -or $item.Name.EndsWith('.nxmattemplate.nxmeta',[StringComparison]::OrdinalIgnoreCase))) { continue }
+  # The EditorPlugins directory must never enter recursive package data.
+  if($item.PSIsContainer -and $item.Name -ieq 'EditorPlugins') { continue }
   if($item.PSIsContainer) { Copy-Tree $item.FullName ($Relative+'/'+$item.Name) $ManagedContent }
   elseif(((-not $ManagedContent) -or $item.Extension -notin @('.cs','.cpp','.vcxproj','.csproj','.pdb','.lib','.obj')) -and $item.Name -ne '.gitkeep') {
    # Managed依存libraryもBuild stampで検証したものだけを配布し、Build後の混入を受け入れない。
@@ -393,10 +406,14 @@ try {
  Copy-File $projectFilePath ([IO.Path]::GetFileName($projectFilePath))
  foreach($directory in @($project.paths.assets,$project.paths.levels,$project.paths.config)) {
   $path=Resolve-In $root $directory
+  Assert-NotEditorPlugin $path $directory
+  $pluginRoot=[IO.Path]::GetFullPath((Join-Path $root 'EditorPlugins'))
+  if($pluginRoot.StartsWith($path.TrimEnd('\','/')+'\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Game data overlaps EditorPlugins.' }
   foreach($code in @($project.paths.source)+@($project.modules | ForEach-Object { $_.path })) { $codePath=Resolve-In $root $code; if($path -ieq $codePath -or $path.StartsWith($codePath+'\',[StringComparison]::OrdinalIgnoreCase) -or $codePath.StartsWith($path+'\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Game data overlaps Source.' } }
   Copy-Tree $path $directory
  }
  [IO.Directory]::CreateDirectory((Resolve-In $staging $project.paths.source)) | Out-Null
+ foreach($module in $project.modules) { Assert-NotEditorPlugin (Resolve-In $root $module.path) $module.path }
  foreach($module in $roster.native) { Copy-File (Resolve-In $bin $module.path) ('Bin/'+$module.path) }
  foreach($dependency in @($engine.runtimeFiles)) {
   $source=Resolve-In $engineRoot $dependency; $deployed=Join-Path $bin ([IO.Path]::GetFileName($source))

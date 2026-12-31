@@ -1,5 +1,7 @@
 #include "Editor/Services/EditorDebugCommands.h"
+#include "Editor/Services/EditorPluginService.h"
 #include "Editor/Gui/Panels/InputConfigurationPanel.h"
+#include "Editor/Gui/Panels/WidgetGalleryPanel.h"
 #include "EditorWorkspace.h"
 #include "Editor/Services/ContentBrowserServices.h"
 #include "Editor/Gui/ContentBrowser/ContentAssetInspector.h"
@@ -7,6 +9,7 @@
 #include "Editor/ImGui/ImGuiStyle.h"
 #include "Editor/Gui/EditorChrome.h"
 #include "Editor/Gui/Widgets/EditorIconButton.h"
+#include "Editor/Gui/Icons/EditorIcons.h"
 #include "Editor/Gui/Panels/OutlinerPanel.h"
 #include "Editor/Gui/Panels/DetailsPanel.h"
 #include "Editor/Gui/Panels/UtilityPanels.h"
@@ -64,6 +67,10 @@ AnimationStudioDocument& EditorWorkspace::AnimationStudio() noexcept {
 }
 EditorWorkspace::~EditorWorkspace() noexcept {
     animationStudio_.StopPreview(session_);
+    if (editorPlugins_) {
+        editorPlugins_->Shutdown();
+        editorPlugins_.reset();
+    }
     // 部分初期化時も、Panel/Factoryが借用するAsset・Viewport・編集サービスより先に破棄する。
     reloadPoller_ = {}; framePollers_.clear(); toolbar_.Clear(); commands_.Clear(); panels_.Clear(); properties_.Reset(nullptr);
     sourceCreation_.reset();
@@ -316,6 +323,9 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
     panels_.RegisterFactory("EditorIconGuide", "help.iconGuide", [iconGuide] {
         return std::make_unique<EditorIconGuidePanel>(iconGuide);
     }, false);
+    panels_.RegisterFactory("WidgetGallery", "panel.widgetGallery", [] {
+        return std::make_unique<WidgetGalleryPanel>();
+    }, false);
     InitializeContentServices(root, engineRoot, project);
     panels_.RegisterFactory("MaterialEditor", "panel.materialEditor", [] {
         return std::make_unique<UI::MaterialEditorPanel>();
@@ -373,6 +383,10 @@ void EditorWorkspace::Initialize(const std::filesystem::path& root, const std::v
     RegisterToolbar();
     // 新規Panel/Commandは外部の機能登録から追加でき、中央の具象型一覧を変更しない。
     for(const auto& extension : extensions) extension(*this);
+    // Discovery is deferred to the manager. No project code is loaded at startup.
+    editorPlugins_ = std::make_unique<EditorPluginService>(std::filesystem::absolute(root), session_, properties_,
+        panels_, commands_, menu_, toolbar_, [this] { return activeEditor_.empty() && !WorldSwitchBlocked(); });
+    editorPlugins_->RegisterManager();
 
     // 拡張機能のセクションを登録した後、同じ安定IDへ保存済みの位置調整を適用する。
     toolbar_.SetOffsets(settings_.user.toolbarOffsets);
@@ -636,9 +650,36 @@ void EditorWorkspace::RegisterToolbar() {
         }
     }});
     toolbar_.RegisterButton("play.stop", "play.stop", "play.stop", 120);
-    toolbar_.RegisterButton("project.reloadCpp", "Reload C++", "project.reloadCpp", 125);
-
-    // ギズモ・視点・表示の操作はViewport内のオプションへ配置する。
+    // Both language reload actions display the shared construction glyph;
+    // the visible language label is the distinguishing information.
+    toolbar_.RegisterSection({"project.reloadCpp", 125, 5.2f, [](const auto& text, const auto& commands) {
+        constexpr auto command = "project.reloadCpp";
+        ImGui::BeginDisabled(!commands.CanExecute(command));
+        if(UI::IconTextButton(command, text.Label("project.reloadCppShort", "button").c_str())) {
+            commands.Execute(command);
+        }
+        ImGui::EndDisabled();
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::BeginTooltip();
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28);
+            ImGui::TextUnformatted(text.Text("project.reloadCpp.hint").c_str());
+            if(*commands.Shortcut(command)) ImGui::TextDisabled("%s", commands.Shortcut(command));
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        }
+    }});
+    viewportTools_.RegisterToolbar(toolbar_, [this] {
+        if (!viewport_.IsLocalPreview()) {
+            return false;
+        }
+        if (activeEditor_ == "InputConfiguration" && session_.IsPlaying()) {
+            return true;
+        }
+        return (activeEditor_.empty() || activeEditor_ == "Prefab") &&
+            std::ranges::any_of(panels_.Entries(), [](const auto& entry) {
+                return entry.id == "Viewport" && entry.isOpen;
+            });
+    });
 }
 
 void EditorWorkspace::RequestPlayStop() {
@@ -762,7 +803,7 @@ void EditorWorkspace::RegisterCommands() {
     // Compile要求からpatch完了までを公開し、Managed Compileや通常Buildとの競合を防ぐ。
     nativeReload.isChecked = [] { const auto state = LiveCodingAgent::State(); return state == NativeReloadState::Queued || state == NativeReloadState::Reloading; };
     commands_.Register("project.reloadCpp", std::move(nativeReload));
-    menu_.RegisterTool({"Reload C++", "project.reloadCpp"});
+    menu_.RegisterTool({"project.reloadCpp", "project.reloadCpp"});
     const auto editing = [this] { return !session_.IsPlaying() && !documents_.ConfirmationRequired() && !documents_.NeedsSaveAs(); };
     const auto sceneResult = [this](bool result) { if(!result) notifications_.Push(text_.Text("edit.rejected"), true); };
     commands_.Register("file.new", {[this] {
@@ -870,6 +911,9 @@ void EditorWorkspace::RegisterCommands() {
     commands_.Register("viewport.focus", {[this] { viewportTools_.FocusSelection(); }, [this, editing] { return editing() && session_.GetSelectedEntity().IsAlive(); }});
     commands_.Register("help.about", {[this] { showAbout_ = true; }, {}});
     commands_.Register("help.iconGuide", {[this] { panels_.Open("EditorIconGuide"); }, {}});
+    commands_.Register("help.widgetGallery", {[this] {
+        panels_.Open("WidgetGallery");
+    }, {}});
     commands_.Bind("file.new", ImGuiKey_N, true, false, false, "Ctrl+N");
     commands_.Bind("file.open", ImGuiKey_O, true, false, false, "Ctrl+O");
     commands_.Bind("file.save", ImGuiKey_S, true, false, false, "Ctrl+S");
@@ -944,6 +988,9 @@ void EditorWorkspace::PrepareFrame() {
 void EditorWorkspace::Draw(const InputFrame* editorInput) {
     if(!initialized_) return;
     SynchronizeDocument();
+    if (editorPlugins_) {
+        editorPlugins_->ProcessPending();
+    }
     std::string activeLevel;
     auto* document = session_.GetLevelDocument();
     if(document && document->GetFilePath()) {
@@ -1215,6 +1262,10 @@ void EditorWorkspace::Shutdown() {
     settings_.user.toolbarPlacements = toolbar_.GetPlacements();
     if(!settings_.SaveUser()) NEXUS_LOG_WARNING("Editor", "Failed to save user settings.");
     layout_.Save(settings_.user.autoSaveLayout);
+    if (editorPlugins_) {
+        editorPlugins_->Shutdown();
+        editorPlugins_.reset();
+    }
 
     // 借用先のサービスを切断する前に、ツールバーの描画コールバックを解除する。
     reloadPoller_ = {}; framePollers_.clear(); toolbar_.Clear(); commands_.Clear();

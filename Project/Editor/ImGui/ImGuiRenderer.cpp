@@ -266,18 +266,62 @@ void ImGuiRenderer::LoadIconTheme() {
         }
         std::memcpy(texture->Pixels, image.rgbaPixels.data(), image.rgbaPixels.size());
     }
-    ImTextureRef ImGuiRenderer::FindPreview(const std::string& key) const {
+    ImTextureRef ImGuiRenderer::FindPreview(const std::string& key) {
         auto found = previews_.find(key);
-        return found == previews_.end() ? ImTextureRef{} : found->second->GetTexRef();
+        if (found == previews_.end()) {
+            return {};
+        }
+        found->second.lastUse = std::chrono::steady_clock::now();
+        return found->second.texture->GetTexRef();
     }
+
+    bool ImGuiRenderer::CanCreatePreview() const {
+        if (previews_.size() < 256) {
+            return true;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        return std::ranges::any_of(previews_, [&](const auto& entry) {
+            return now - entry.second.lastUse > std::chrono::seconds(2);
+        });
+    }
+
     ImTextureRef ImGuiRenderer::CreatePreview(const std::string& key, const DecodedImage& image) {
-        if(auto found = previews_.find(key); found != previews_.end()) return found->second->GetTexRef();
-        if(!initialized_ || previews_.size() >= 256 || image.width != 160 || image.height != 160 || image.rgbaPixels.size() != 160*160*4) return {};
+        if (auto existing = FindPreview(key); existing._TexData) {
+            return existing;
+        }
+        if (!initialized_ || image.width != 160 || image.height != 160 || image.rgbaPixels.size() != 160*160*4) {
+            return {};
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (previews_.size() >= 256) {
+            const auto oldest = std::ranges::min_element(previews_, {}, [](const auto& entry) {
+                return entry.second.lastUse;
+            });
+            if (oldest == previews_.end() || now - oldest->second.lastUse <= std::chrono::seconds(2)) {
+                return {};
+            }
+            // Reuse stable registered textures with the same queued DX12 update path
+            // as material thumbnails. Do not destroy descriptors or wait for GPU idle.
+            auto slot = previews_.extract(oldest);
+            slot.key() = key;
+            slot.mapped().lastUse = now;
+            auto& texture = slot.mapped().texture;
+            std::memcpy(texture->Pixels, image.rgbaPixels.data(), image.rgbaPixels.size());
+            if (texture->Status == ImTextureStatus_OK) {
+                texture->UpdateRect = {0, 0, 160, 160};
+                texture->SetStatus(ImTextureStatus_WantUpdates);
+            }
+            auto reference = texture->GetTexRef();
+            previews_.insert(std::move(slot));
+            return reference;
+        }
         auto texture = std::make_unique<ImTextureData>();
         texture->Create(ImTextureFormat_RGBA32, 160, 160);
         std::memcpy(texture->Pixels, image.rgbaPixels.data(), image.rgbaPixels.size());
         ImGui::RegisterUserTexture(texture.get());
-        auto reference = texture->GetTexRef(); previews_.emplace(key, std::move(texture)); return reference;
+        auto reference = texture->GetTexRef();
+        previews_.emplace(key, PreviewEntry{std::move(texture), now});
+        return reference;
     }
 	namespace {
 		constexpr int32_t kInvalidContext = 1;
@@ -591,10 +635,10 @@ void ImGuiRenderer::LoadIconTheme() {
                     if (texture && !ImGui::GetPlatformIO().Textures.contains(texture.get()))
                         ImGui::GetPlatformIO().Textures.push_back(texture.get());
                 }
-                for (auto &[key, texture] : previews_) {
+                for (auto &[key, entry] : previews_) {
                     static_cast<void>(key);
-                    if (!ImGui::GetPlatformIO().Textures.contains(texture.get())) {
-                        ImGui::GetPlatformIO().Textures.push_back(texture.get());
+                    if (!ImGui::GetPlatformIO().Textures.contains(entry.texture.get())) {
+                        ImGui::GetPlatformIO().Textures.push_back(entry.texture.get());
                     }
                 }
                 ImGui_ImplDX12_Shutdown();
@@ -613,9 +657,9 @@ void ImGuiRenderer::LoadIconTheme() {
                     ImGui::UnregisterUserTexture(texture.get());
                 }
                 retiredIcons_.clear();
-                for (auto &[key, texture] : previews_) {
+                for (auto &[key, entry] : previews_) {
                     static_cast<void>(key);
-                    ImGui::UnregisterUserTexture(texture.get());
+                    ImGui::UnregisterUserTexture(entry.texture.get());
                 }
                 previews_.clear();
                 for (auto& texture : materialPreviews_) {

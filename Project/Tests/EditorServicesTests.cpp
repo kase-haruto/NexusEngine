@@ -37,6 +37,7 @@
 #include "Editor/Core/EditorWorkspace.h"
 #include "Editor/Gui/Panels/OutlinerPanel.h"
 #include "Editor/Gui/Panels/DetailsPanel.h"
+#include "Editor/Gui/Widgets/InspectorPinState.h"
 #include "Editor/Gui/Panels/UtilityPanels.h"
 #include "Editor/Gui/Properties/MaterialPage.h"
 #include "Editor/Gui/Properties/MaterialSlots.h"
@@ -363,8 +364,9 @@ void PrefabThumbnailComposition() {
     bool red = false, green = false;
     for (size_t offset = 0; offset < preview->rgbaPixels.size(); offset += 4) {
         const auto* pixel = preview->rgbaPixels.data() + offset;
-        red = red || (pixel[0] > 43 && pixel[1] == 0 && pixel[2] == 0);
-        green = green || (pixel[1] > 43 && pixel[0] == 0 && pixel[2] == 0);
+        // PBR近似の無彩色Fresnelを許し、複数部材が実際に識別できることを維持する。
+        red = red || (pixel[0] > 43 && pixel[0] > pixel[1] * 2 && pixel[0] > pixel[2] * 2);
+        green = green || (pixel[1] > 43 && pixel[1] > pixel[0] * 2 && pixel[1] > pixel[2] * 2);
     }
     assert(red && green);
 }
@@ -1086,6 +1088,82 @@ std::string DeliverViewportMaterial(Fixture& fixture, ViewportTools& tools, bool
     return *reference;
 }
 
+void TemporaryViewportRestrictions() {
+    Fixture f;
+    auto* level = f.session.GetLevel();
+    auto parent = level->CreateEntity("Parent");
+    auto child = level->CreateEntity("Child camera");
+    auto other = level->CreateEntity("Other");
+    assert(child.AddComponent<CameraComponent>());
+    assert(child.AddComponent<PrimitiveRenderComponent>());
+    child.GetComponent<PrimitiveRenderComponent>()->meshAsset = kStartupModelAssetReference;
+    assert(other.AddComponent<PrimitiveRenderComponent>());
+    other.GetComponent<PrimitiveRenderComponent>()->meshAsset = kStartupModelAssetReference;
+    const auto parentId = Id(parent), childId = Id(child), otherId = Id(other);
+    assert(f.edits.Reparent(childId, parentId));
+    parent = level->FindEntity(parentId);
+    child = level->FindEntity(childId);
+    other = level->FindEntity(otherId);
+    assert(level->Update(0));
+    assert(ClassifyOutlinerEntity(child) == (OutlinerCamera | OutlinerModel));
+    assert(ClassifyOutlinerEntity(parent) == OutlinerOther);
+    assert(MatchesOutlinerFilter(ClassifyOutlinerEntity(child), OutlinerCamera | OutlinerLight, "Child camera", "Child"));
+    assert(!MatchesOutlinerFilter(ClassifyOutlinerEntity(child), OutlinerLight, "Child camera", "Child"));
+    assert(!MatchesOutlinerFilter(ClassifyOutlinerEntity(child), OutlinerCamera, "Child camera", "missing"));
+
+    // 同じLevelを保存した結果とPlay cloneの抽出物を比較し、表示制限が保存・ゲームに漏れないことを確認。
+    std::stringstream before, after;
+    assert(LevelSerializer::Save(before, *level));
+    const bool dirtyBefore = f.session.IsDirty();
+    auto& restrictions = f.session.ViewportRestrictions();
+    restrictions.Set(parent.GetId(), SceneViewRestriction::Hidden, true);
+    restrictions.Set(child.GetId(), SceneViewRestriction::Locked, true);
+    assert(restrictions.Effective(child.GetId()).hidden && restrictions.Effective(child.GetId()).locked);
+    assert(!restrictions.Effective(other.GetId()).BlocksPicking());
+    RenderScene frame;
+    std::vector<uint8_t> sources;
+    assert(RenderSceneExtractor{}.ExtractInto(*level->GetScene(), 1.f, frame, false, &sources));
+    const size_t count = frame.primitives.size();
+    assert(count == 2 && sources.size() == count);
+    const auto retained = std::ranges::find_if(frame.primitives, [&](const auto& item) {
+        return static_cast<uint32_t>(item.sourceObject.value) == other.GetId().index;
+    });
+    assert(retained != frame.primitives.end());
+    const auto source = sources[static_cast<size_t>(retained - frame.primitives.begin())];
+    f.session.FilterEditorViewport(frame, &sources);
+    assert(frame.primitives.size() == 1 && sources == std::vector<uint8_t>{source});
+    f.session.Select(childId);
+    assert(!f.session.CanManipulateViewportSelection());
+    TransformGizmoTransaction gizmo(f.session, f.properties);
+    assert(!gizmo.Begin(child.GetComponent<TransformComponent>()->worldMatrix, true));
+    f.session.Selection().Replace(std::vector<PersistentId>{otherId, childId});
+    assert(!f.session.CanManipulateViewportSelection());
+    assert(LevelSerializer::Save(after, *level) && before.str() == after.str());
+    assert(f.session.IsDirty() == dirtyBefore);
+    assert(f.session.StartPlay());
+    assert(RenderSceneExtractor{}.ExtractInto(*f.session.GetPreviewLevel()->GetScene(), 1.f, frame, false));
+    f.session.FilterEditorViewport(frame);
+    assert(frame.primitives.size() == count);
+    f.session.StopPlay();
+    assert(f.session.ViewportRestriction(child.GetId()).hidden);
+    restrictions.Clear(SceneViewRestriction::Hidden);
+    assert(!restrictions.Effective(child.GetId()).hidden && restrictions.Effective(child.GetId()).locked);
+    restrictions.Clear(SceneViewRestriction::Locked);
+    assert(f.session.CanManipulateViewportSelection());
+    // Retained抽出でも2件と対応するprovenanceへ戻る。
+    assert(RenderSceneExtractor{}.ExtractInto(*level->GetScene(), 1.f, frame, false, &sources, true, true));
+    f.session.FilterEditorViewport(frame, &sources);
+    assert(frame.primitives.size() == count && sources.size() == count);
+    restrictions.Set(other.GetId(), SceneViewRestriction::Hidden, true);
+    const auto old = other.GetId();
+    assert(level->DestroyEntity(other));
+    auto replacement = level->CreateEntity("Replacement");
+    assert(replacement.GetId() != old && !restrictions.Effective(replacement.GetId()).hidden);
+    restrictions.Set(parent.GetId(), SceneViewRestriction::Hidden, true);
+    assert(f.session.Create());
+    assert(f.session.ViewportRestrictions().Empty());
+    std::cout << "PASS: temporary viewport restrictions, hierarchy, snapshot provenance, persistence, Play, generation and type filters.\n";
+}
 void ViewportPickingAndValidation() {
     Fixture f;
     assert(f.edits.Create("Model")); const auto selected = f.session.GetSelection();
@@ -1107,6 +1185,18 @@ void ViewportPickingAndValidation() {
     assert(RenderSceneExtractor{}.ExtractInto(*f.session.GetLevel()->GetScene(),1,frame));
     tools.Prepare(frame,1);
     f.session.Selection().Clear(); assert(tools.Pick(0.5f,0.5f,false)); assert(f.session.GetSelection() == selected);
+    auto& temporary = f.session.ViewportRestrictions();
+    temporary.Set(entity.GetId(), SceneViewRestriction::Locked, true);
+    assert(!tools.Pick(.5f, .5f, false) && f.session.Selection().All().empty());
+    assert(tools.SelectRectangle(0.f, 0.f, 1.f, 1.f) && f.session.Selection().All().empty());
+    assert(tools.QuerySurface(.5f, .5f)); // locked surfaces remain valid for placement snapping
+    temporary.Set(entity.GetId(), SceneViewRestriction::Hidden, true);
+    assert(!tools.QuerySurface(.5f, .5f));
+    f.session.Select(selected);
+    assert(!tools.GetSelectionPivot()); // Outliner can inspect the locked entity, never manipulate it.
+    temporary.Clear(SceneViewRestriction::Hidden);
+    temporary.Clear(SceneViewRestriction::Locked);
+    assert(tools.Pick(.5f, .5f, false) && f.session.GetSelection() == selected);
     // 先頭範囲を空にし、同じSlotを使う二番目の範囲だけに適用されることを確認する。
     mesh.submeshes.insert(mesh.submeshes.begin(), SubmeshRange{0, 0, 0, 0});
     tools.SetSubmeshMode(true);
@@ -1323,7 +1413,11 @@ void MaterialEditorLayoutAndDraftTests() {
     assert(reference);
     const auto instance = browser.CreateMaterial(root, "Instance", {}, reference->reference);
     assert(instance);
-    const std::string graph = R"({"version":1,"template":"StandardPBR","graph":{"nodes":[{"id":1,"type":"Scalar","value":0.25}],"outputs":{"roughness":1}}})";
+    const auto rasterHlsl = root / "GraphRaster.hlsl";
+    const auto rayHlsl = root / "GraphRay.hlsl";
+    assert(WriteFileAtomically(rasterHlsl, "return a;"));
+    assert(WriteFileAtomically(rayHlsl, "return a;"));
+    const std::string graph = R"({"version":1,"template":"StandardPBR","graph":{"nodes":[{"id":1,"type":"Scalar","value":0.25},{"id":2,"type":"CustomHlsl","a":1,"source":"GraphRaster.hlsl","raySource":"GraphRay.hlsl","aType":"float","outputType":"float","fallback":0.25}],"outputs":{"roughness":2}}})";
     std::ifstream initial(*base, std::ios::binary);
     const std::string original(std::istreambuf_iterator<char>(initial), {});
     initial.close();
@@ -1374,7 +1468,13 @@ void MaterialEditorLayoutAndDraftTests() {
     browser.materialEditorFile = *base;
     frame(false, 1100);
     frame(false, 400);
+    text.SetLanguage("ja");
+    assert(text.Text("material.openHlsl") != "material.openHlsl");
     frame(false, 1100);
+    text.SetLanguage("en");
+    assert(text.Text("material.openRayHlsl") == "Open DXR HLSL");
+    frame(false, 1100);
+    assert(!browser.MaterialDirty(*base));
     assert(browser.materialPreviewDraft && browser.materialPreviewDraft->surface.roughness == .25f);
     browser.materialEditorFile = *instance;
     frame(true, 1100);
@@ -1994,6 +2094,11 @@ void ColliderViewportTests() {
 }
 
 #include "DetailsCategoryTests.inl"
+#include "DetailsPinTests.inl"
+#include "EntityAssetRevealTests.inl"
+#include "ContentAssetBatchTests.inl"
+#include "ContentHealthCheckTests.inl"
+#include "ModelThumbnailTests.inl"
 #include "InputConfigurationPanelTests.inl"
 #include "OutputLogTests.inl"
 #include "ContentSourceCreationTests.inl"
@@ -2026,6 +2131,7 @@ void AxisWidgetInteraction() {
             ImGui::Begin("Axis test", nullptr, ImGuiWindowFlags_NoSavedSettings);
             origin = ImGui::GetCursorScreenPos(); options.enabled = enabled;
             auto result = UI::PropertyVector(options, values, 0.1f);
+            assert(ImGui::GetItemRectSize().x <= fieldWidth + 1.0f);
             // 以前は縦になった中間幅でも1行を保ち、極端に狭い幅だけ縦へ切り替える。
             const bool horizontal = fieldWidth >= ImGui::GetFontSize() * 3.f * 3.6f;
             if (horizontal) {
@@ -2101,6 +2207,9 @@ void RunPhysicsSystemTests();
 void RunReflectedComponentTests();
 namespace NexusEngine::Tests { void RunAnimationStudioTests(); void RunNodeEditorTests(); void RunCurveDocumentTests(); }
 #include "ContentBrowserTests.inl"
+#include "WidgetGalleryTests.inl"
+#include "EditorPluginLoaderTests.inl"
+#include "EditorPluginServiceTests.inl"
 #include "InspectorClipboardTests.inl"
 #include "PropertyWidgetTests.inl"
 #include "ViewportInteractionTests.inl"
@@ -2163,6 +2272,22 @@ int main(int argc, char** argv) {
         EditableModelNodes();
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--editor-plugin-loader") {
+        EditorPluginLoaderIntegration();
+        return 0;
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--editor-plugin-fixture") {
+        EditorPluginFixtureIntegration(std::filesystem::absolute(argv[2]));
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--widget-gallery") {
+        WidgetGalleryIntegration();
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--animation-studio") {
+        NexusEngine::Tests::RunAnimationStudioTests();
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--node-editor") {
         NexusEngine::Tests::RunNodeEditorTests();
         PostProcessGraphTests();
@@ -2170,6 +2295,15 @@ int main(int argc, char** argv) {
     }
     if (argc == 2 && std::string_view(argv[1]) == "--enhanced-input") {
         InputConfigurationPanelIntegration();
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--material-custom-inputs-ui") {
+        ContentBrowserIconTests();
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--content-browser-ui") {
+        ContentBrowserViewIntegration();
+        ContentBrowserResponsiveIntegration();
         return 0;
     }
     if (argc == 2 && std::string_view(argv[1]) == "--content-browser-extended") {
@@ -2218,12 +2352,51 @@ int main(int argc, char** argv) {
         std::cout << "PASS: Outliner folder persistence and debug console commands.\n";
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--viewport-toolbar") {
+        ViewportPreviewTests();
+        ViewportPreviewOverlayTests();
+        EditorToolbarTests();
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--viewport-interactions") {
         Logger::Get().InitializeDefaultSinks();
+        TemporaryViewportRestrictions();
         ViewportPickingAndValidation();
         ViewportInteractionTests();
         ViewportSceneGuidesTests();
         OutlinerRowScopeTests();
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--model-thumbnail-material") {
+        ModelThumbnailMaterialTests();
+        PrefabThumbnailComposition();
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--content-asset-batch") {
+        ContentAssetBatchTests();
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--content-health") {
+        ContentHealthCheckIntegration();
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--entity-asset-reveal") {
+        Logger::Get().InitializeDefaultSinks();
+        EntityAssetRevealIntegration();
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--details-pin") {
+        Logger::Get().InitializeDefaultSinks();
+        DetailsPinIntegration();
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--details-ui") {
+        DetailsCategoryIntegration();
+        ComponentBrowserIntegration();
+        AxisWidgetInteraction();
+        BoolWidgetInteraction();
+        PropertyWidgetPreview();
+        std::cout << "PASS: Details categories, Add/Remove, narrow layout and property interactions.\n";
         return 0;
     }
     if (argc == 2 && std::string_view(argv[1]) == "--details-widgets") {
@@ -2242,6 +2415,7 @@ int main(int argc, char** argv) {
     try {
         std::cerr << "Running RunCurveDocumentTests\n" << std::flush;
         NexusEngine::Tests::RunCurveDocumentTests();
+        WidgetGalleryIntegration();
         std::cerr << "Running RunNodeEditorTests\n" << std::flush;
         NexusEngine::Tests::RunNodeEditorTests();
         std::cerr << "Running RunAnimationStudioTests\n" << std::flush;
@@ -2254,6 +2428,12 @@ int main(int argc, char** argv) {
     ContentBrowserServiceTests();
     ContentBrowserIconTests();
     ContentBrowserViewIntegration();
+    ContentBrowserResponsiveIntegration();
+    EntityAssetRevealIntegration();
+    ContentAssetBatchTests();
+    ContentHealthCheckIntegration();
+    ModelThumbnailMaterialTests();
+    PrefabThumbnailComposition();
     PostProcessGraphTests();
     RunReinstancingTests();
     RunGameRuntimeTests();
@@ -2285,6 +2465,7 @@ int main(int argc, char** argv) {
     OffsetMeshGizmoInteraction();
     PropertyTransactions(); StructuralHistory();
     DeleteHierarchyHistory(); DocumentsAndPlay(); HistoryBoundsAndCommands(); LazyPanelLifecycle();
+    TemporaryViewportRestrictions();
     ViewportPickingAndValidation();
     ColliderViewportTests();
     CollisionSettingsEditingTests();

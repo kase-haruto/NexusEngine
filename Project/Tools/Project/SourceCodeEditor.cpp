@@ -146,8 +146,9 @@ Result<void> SourceCodeEditor::OpenFile(const std::filesystem::path& file, const
     auto extension = resolved.extension().wstring();
     for(auto& value : extension) value = static_cast<wchar_t>(std::towlower(value));
     if(extension != L".cs" && extension != L".cpp" && extension != L".cc" && extension != L".cxx" &&
-       extension != L".h" && extension != L".hpp" && extension != L".hxx")
-        return std::unexpected(Failed("Select a C# or C++ source file."));
+       extension != L".h" && extension != L".hpp" && extension != L".hxx" && extension != L".hlsl") {
+        return std::unexpected(Failed("Select a C#, C++ or HLSL source file."));
+    }
     if(extension == L".cs" && project) {
         auto script = ResolveProjectPath(project->Root(), resolved);
         if(!script) {

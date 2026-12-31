@@ -171,7 +171,6 @@ private:
     bool placementCancelled_ = false;
     AddComponentWindow componentBrowser_;
     ViewportTools& tools_; //< host所有。GPUへ直接アクセスしない
-    ViewportToolShelf toolShelf_; //< Viewport内部の小領域だけを使うTool選択UI
     std::shared_ptr<BufferedLogBuffer> logs_;
     uint64_t logRevision_ = 0;
     std::vector<OwnedLogRecord> records_;

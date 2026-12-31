@@ -1,4 +1,6 @@
 #include "MaterialAsset.h"
+#include "MaterialCustomHlslInputs.h"
+#include "MaterialHlslSource.h"
 #include "MaterialGraphDefaults.h"
 #include "Platform/FileSystem/AssetIdentity.h"
 #include "Platform/FileSystem/AtomicFile.h"
@@ -12,6 +14,37 @@
 #include <tuple>
 
 namespace NexusEngine {
+Result<std::filesystem::path> ResolveMaterialHlslSource(const std::filesystem::path& project,
+    const std::filesystem::path& engine, const std::string& reference, bool engineScope) {
+    const auto fail = [](const std::string& message) {
+        return std::unexpected(Error(ErrorCategory::Resource, 397, message));
+    };
+    // The compiler and editor must resolve exactly the same authored reference.
+    if (reference.empty() || reference.starts_with("editor://") ||
+        (engineScope && reference.starts_with("project://")) ||
+        ((engineScope || reference.starts_with("engine://")) ? engine.empty() : project.empty())) {
+        return fail("Invalid Custom HLSL content reference.");
+    }
+    try {
+        const auto path = engineScope ?
+            ResolveAssetReference(engine, reference.starts_with("engine://") ? reference.substr(9) : reference) :
+            ResolveRuntimeAssetReference(project, engine, reference);
+        if (!path) {
+            return std::unexpected(path.error());
+        }
+        std::error_code error;
+        if (path->extension() != ".hlsl") {
+            return fail("Custom HLSL source must have the .hlsl extension.");
+        }
+        if (!std::filesystem::is_regular_file(*path, error) || error) {
+            return fail("Custom HLSL source is not an existing regular file.");
+        }
+        return *path;
+    } catch (const std::exception& exception) {
+        return fail(exception.what());
+    }
+}
+
 bool IsGraphSamplerPreset(std::string_view preset) {
     return preset == "LinearRepeat" || preset == "LinearClamp" ||
         preset == "PointRepeat" || preset == "PointClamp";
@@ -362,20 +395,13 @@ void ResolveCustomHlslSources(Json& graph, const std::filesystem::path& project,
                     return;
                 }
                 const auto reference = node.at(sourceKey).get<std::string>();
-                if (reference.empty() || reference.starts_with("editor://") ||
-                    (engineScope && reference.starts_with("project://")) ||
-                    (project.empty() && engine.empty())) {
-                    throw std::runtime_error("invalid Custom HLSL content reference");
-                }
-                const auto path = engineScope ?
-                    ResolveAssetReference(engine, reference.starts_with("engine://") ? reference.substr(9) : reference) :
-                    ResolveRuntimeAssetReference(project, engine, reference);
+                const auto path = ResolveMaterialHlslSource(project, engine, reference, engineScope);
                 if (!path) {
                     throw std::runtime_error(path.error().GetMessageText());
                 }
                 const auto timestamp = std::filesystem::last_write_time(*path);
                 const auto size = std::filesystem::file_size(*path);
-                if (path->extension() != ".hlsl" || size == 0 || size > 16384) {
+                if (size == 0 || size > 16384) {
                     throw std::runtime_error("Custom HLSL requires a .hlsl body of at most 16 KiB");
                 }
                 std::string body(static_cast<size_t>(size), '\0');
@@ -481,6 +507,59 @@ unsigned GraphNumericConstantWidth(std::string_view type) {
 }
 
 // 値グラフはアセット解決時に一度だけ評価し、描画側は通常の材質パラメータを受け取る。
+// 新形式だけで共有する型・名前・永続IDの検証。旧A/B式と本体の意味は変更しない。
+constexpr std::array<std::string_view, 4> kCustomHlslTypes{"float", "float2", "float3", "float4"};
+constexpr std::array<std::string_view, 4> kCustomHlslSwizzles{".x", ".xy", ".xyz", ""};
+
+size_t CustomHlslTypeIndex(std::string_view name) {
+    const auto type = std::ranges::find(kCustomHlslTypes, name);
+    if (type == kCustomHlslTypes.end()) {
+        throw std::runtime_error("Custom HLSL type must be float, float2, float3 or float4");
+    }
+    return static_cast<size_t>(type - kCustomHlslTypes.begin());
+}
+
+struct StructuredCustomHlslInput {
+    int id;
+    std::string name;
+    size_t type;
+    int node;
+};
+
+std::vector<StructuredCustomHlslInput> ParseStructuredCustomInputs(const Json& node) {
+    const auto& inputs = node.at("customInputs");
+    if (!inputs.is_array() || inputs.size() > MaxCustomHlslInputs) {
+        throw std::runtime_error("Custom HLSL customInputs must contain at most 32 inputs");
+    }
+    for (const char* key : {"a", "b", "aName", "bName", "aType", "bType", "weight", "d", "arguments", "fields"}) {
+        if (node.contains(key)) {
+            throw std::runtime_error("Custom HLSL customInputs cannot be mixed with legacy operand fields");
+        }
+    }
+    std::set<int> ids;
+    std::set<std::string> names;
+    std::vector<StructuredCustomHlslInput> result;
+    for (const auto& item : inputs) {
+        const auto readId = [&](const char* key) {
+            const auto& value = item.at(key);
+            if (!value.is_number_integer() || value.get<int64_t>() < 1 || value.get<int64_t>() > MaxCustomHlslInputId) {
+                throw std::runtime_error("Custom HLSL input or linked node ID is invalid");
+            }
+            return static_cast<int>(value.get<int64_t>());
+        };
+        const int id = readId("id");
+        const auto name = item.at("name").get<std::string>();
+        if (!ids.insert(id).second || !IsCustomHlslInputName(name) || !names.insert(name).second) {
+            throw std::runtime_error("Custom HLSL input ID or name is duplicate, reserved or invalid");
+        }
+        const auto type = CustomHlslTypeIndex(item.at("type").get<std::string>());
+        const int linked = item.contains("node") ? readId("node") : 0;
+        result.push_back({id, name, type, linked});
+    }
+    return result;
+}
+
+
 class MaterialGraphEvaluator final {
 public:
     MaterialGraphEvaluator(const Json& graph, const MaterialOverride& parameters, std::string* source = nullptr,
@@ -973,7 +1052,7 @@ private:
             const bool block = node.contains("body");
             const auto code = externalFallback ? std::string{} : node.at(block ? "body" : "expression").get<std::string>();
             const auto ray = node.value("rayBody", std::string{});
-            if (!ray.empty() && ((!block && !externalFallback) || ray.size() > 16384 || ray.find_first_of("#\0", 0, 2) != std::string::npos ||
+            if (!ray.empty() && ((!block && !externalFallback && !node.contains("customInputs")) || ray.size() > 16384 || ray.find_first_of("#\0", 0, 2) != std::string::npos ||
                 ray.find("register") != std::string::npos)) {
                 throw std::runtime_error("invalid Custom HLSL ray body");
             }
@@ -983,56 +1062,95 @@ private:
                     code.find("//") != std::string::npos || code.find("/*") != std::string::npos)))) {
                 throw std::runtime_error("invalid Custom HLSL body or expression");
             }
-            constexpr std::array pins{"a", "b"};
-            std::array<std::string, 2> operands{"(0.0f).xxxx", "(0.0f).xxxx"};
-            for (size_t index = 0; index < pins.size(); ++index) {
-                if (const auto pin = node.find(pins[index]); pin != node.end()) {
-                    const int linked = pin->get<int>();
-                    Evaluate(linked);
-                    operands[index] = prefix_ + std::to_string(linked);
+            if (node.contains("customInputs")) {
+                // 入力順序・型・接続はRaster/DXR/CPU fallbackで同じ配列を使用する。
+                const auto inputs = ParseStructuredCustomInputs(node);
+                const auto output = CustomHlslTypeIndex(node.value("outputType", std::string("float4")));
+                std::string parameters, operands;
+                for (const auto& input : inputs) {
+                    std::string operand = "(0.0f).xxxx";
+                    if (input.node) {
+                        Evaluate(input.node);
+                        operand = prefix_ + std::to_string(input.node);
+                    }
+                    parameters += std::format("{} {}, ", kCustomHlslTypes[input.type], input.name);
+                    operands += operand + std::string(kCustomHlslSwizzles[input.type]) + ", ";
                 }
-            }
-            if (source_) {
-                const auto variable = prefix_ + std::to_string(id);
-                if (block) {
-                    constexpr std::array<std::string_view, 4> types{"float", "float2", "float3", "float4"};
-                    constexpr std::array swizzles{".x", ".xy", ".xyz", ""};
-                    const auto typeIndex = [&](std::string_view key) {
-                        const auto typeName = node.value(key, std::string("float4"));
-                        for (size_t index = 0; index < types.size(); ++index) {
-                            if (types[index] == typeName) {
-                                return index;
-                            }
-                        }
-                        throw std::runtime_error("invalid Custom HLSL type");
-                    };
-                    const auto identifier = [&](std::string_view key, const char* initial) {
-                        auto name = node.value(key, std::string(initial));
-                        constexpr auto letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
-                        constexpr auto valid = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789";
-                        if (name.empty() || name.size() > 64 || name.find_first_of(letters) != 0 ||
-                            name.find_first_not_of(valid) != std::string::npos) {
-                            throw std::runtime_error("invalid Custom HLSL identifier");
-                        }
-                        return name;
-                    };
-                    const auto first = typeIndex("aType"), second = typeIndex("bType"), output = typeIndex("outputType");
-                    const auto nameA = identifier("aName", "a"), nameB = identifier("bName", "b");
-                    const auto function = variable + "_" + identifier("functionName", "Evaluate");
-                    // 画面微分を使う Pixel 処理には、交差シェーダー向けの代替本体を指定できる。
-                    const auto body = ray.empty() ? code : "#ifdef NEXUS_GRAPH_RAY\n" + ray + "\n#else\n" + code + "\n#endif";
+                if (source_) {
+                    const auto variable = prefix_ + std::to_string(id);
+                    auto functionName = node.value("functionName", std::string("Evaluate"));
+                    constexpr auto letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+                    constexpr auto characters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789";
+                    if (functionName.empty() || functionName.size() > 64 || functionName.find_first_of(letters) != 0 ||
+                        functionName.find_first_not_of(characters) != std::string::npos) {
+                        throw std::runtime_error("invalid Custom HLSL function identifier");
+                    }
+                    const auto function = variable + "_" + functionName;
+                    const auto rasterBody = block ? code : "return (" + code + ");";
+                    const auto body = ray.empty() ? rasterBody : "#ifdef NEXUS_GRAPH_RAY\n" + ray +
+                        "\n#else\n" + rasterBody + "\n#endif";
                     const auto definition = std::format(
-                        "{} {}({} {}, {} {}, float2 uv, float3 normal, float3 view, float time) {{\n{}\n}}\n",
-                        types[output], function, types[first], nameA, types[second], nameB, body);
+                        "{} {}({}float2 uv, float3 normal, float3 view, float time) {{\n{}\n}}\n",
+                        kCustomHlslTypes[output], function, parameters, body);
                     source_->insert(0, definition);
-                    const auto call = std::format("{}({}{}, {}{}, uv, normal, view, time)",
-                        function, operands[0], swizzles[first], operands[1], swizzles[second]);
+                    const auto call = std::format("{}({}uv, normal, view, time)", function, operands);
                     constexpr std::array outputPadding{"", ", 0, 0", ", 0", ""};
                     *source_ += std::format("    const float4 {} = float4({}{}{});\n", variable, call,
                         output == 0 ? ".xxxx" : "", outputPadding[output]);
-                } else {
-                    *source_ += std::format("    float4 {}; {{ const float4 a = {}; const float4 b = {}; {} = ({}); }}\n",
-                        variable, operands[0], operands[1], variable, code);
+                }
+            } else {
+
+                constexpr std::array pins{"a", "b"};
+                std::array<std::string, 2> operands{"(0.0f).xxxx", "(0.0f).xxxx"};
+                for (size_t index = 0; index < pins.size(); ++index) {
+                    if (const auto pin = node.find(pins[index]); pin != node.end()) {
+                        const int linked = pin->get<int>();
+                        Evaluate(linked);
+                        operands[index] = prefix_ + std::to_string(linked);
+                    }
+                }
+                if (source_) {
+                    const auto variable = prefix_ + std::to_string(id);
+                    if (block) {
+                        constexpr std::array<std::string_view, 4> types{"float", "float2", "float3", "float4"};
+                        constexpr std::array swizzles{".x", ".xy", ".xyz", ""};
+                        const auto typeIndex = [&](std::string_view key) {
+                            const auto typeName = node.value(key, std::string("float4"));
+                            for (size_t index = 0; index < types.size(); ++index) {
+                                if (types[index] == typeName) {
+                                    return index;
+                                }
+                            }
+                            throw std::runtime_error("invalid Custom HLSL type");
+                        };
+                        const auto identifier = [&](std::string_view key, const char* initial) {
+                            auto name = node.value(key, std::string(initial));
+                            constexpr auto letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+                            constexpr auto valid = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789";
+                            if (name.empty() || name.size() > 64 || name.find_first_of(letters) != 0 ||
+                                name.find_first_not_of(valid) != std::string::npos) {
+                                throw std::runtime_error("invalid Custom HLSL identifier");
+                            }
+                            return name;
+                        };
+                        const auto first = typeIndex("aType"), second = typeIndex("bType"), output = typeIndex("outputType");
+                        const auto nameA = identifier("aName", "a"), nameB = identifier("bName", "b");
+                        const auto function = variable + "_" + identifier("functionName", "Evaluate");
+                        // 画面微分を使う Pixel 処理には、交差シェーダー向けの代替本体を指定できる。
+                        const auto body = ray.empty() ? code : "#ifdef NEXUS_GRAPH_RAY\n" + ray + "\n#else\n" + code + "\n#endif";
+                        const auto definition = std::format(
+                            "{} {}({} {}, {} {}, float2 uv, float3 normal, float3 view, float time) {{\n{}\n}}\n",
+                            types[output], function, types[first], nameA, types[second], nameB, body);
+                        source_->insert(0, definition);
+                        const auto call = std::format("{}({}{}, {}{}, uv, normal, view, time)",
+                            function, operands[0], swizzles[first], operands[1], swizzles[second]);
+                        constexpr std::array outputPadding{"", ", 0, 0", ", 0", ""};
+                        *source_ += std::format("    const float4 {} = float4({}{}{});\n", variable, call,
+                            output == 0 ? ".xxxx" : "", outputPadding[output]);
+                    } else {
+                        *source_ += std::format("    float4 {}; {{ const float4 a = {}; const float4 b = {}; {} = ({}); }}\n",
+                            variable, operands[0], operands[1], variable, code);
+                    }
                 }
             }
         } else if (const auto input = std::ranges::find_if(kGraphInputs, [&](const auto& entry) {
@@ -1560,6 +1678,59 @@ Result<ResolvedMaterialAsset> ResolveMaterial(const std::filesystem::path& proje
         return std::unexpected(InvalidMaterial(reference, exception.what()));
     }
 }
+}
+
+bool IsCustomHlslInputName(std::string_view name) {
+    constexpr auto letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+    constexpr auto characters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789";
+    if (name.empty() || name.size() > 64 || name.find_first_of(letters) != 0 ||
+        name.find_first_not_of(characters) != std::string_view::npos || name.starts_with("__") ||
+        name.starts_with("NEXUS_GRAPH_")) {
+        return false;
+    }
+    // HLSLの予約語、型、生成helperの組み込みパラメータを引数名として許可しない。
+    // 未知のシェーダー言語文法も最終的には従来のDXCで検査する。
+    constexpr std::string_view reserved[] {
+        "uv", "normal", "view", "time", "asm", "asm_fragment", "bool", "break", "Buffer", "ByteAddressBuffer",
+        "case", "cbuffer", "centroid", "class", "column_major", "compile", "compile_fragment", "CompileShader",
+        "const", "continue", "default", "discard", "do", "double", "dword", "else", "export", "extern",
+        "false", "float", "for", "fxgroup", "groupshared", "half", "if", "in", "inline", "inout", "InputPatch",
+        "int", "interface", "line", "lineadj", "linear", "LineStream", "matrix", "namespace", "nointerpolation",
+        "noperspective", "NULL", "out", "OutputPatch", "packoffset", "pass", "pixelfragment", "point", "PointStream",
+        "precise", "RasterizerOrderedBuffer", "RasterizerOrderedByteAddressBuffer", "RasterizerOrderedStructuredBuffer",
+        "register", "return", "row_major", "RWBuffer", "RWByteAddressBuffer", "RWStructuredBuffer", "sample",
+        "sampler", "SamplerState", "SamplerComparisonState", "shared", "snorm", "stateblock", "stateblock_state",
+        "static", "string", "struct", "StructuredBuffer", "switch", "tbuffer", "technique", "technique10",
+        "technique11", "texture", "Texture1D", "Texture1DArray", "Texture2D", "Texture2DArray", "Texture2DMS",
+        "Texture2DMSArray", "Texture3D", "TextureCube", "TextureCubeArray", "RWTexture1D", "RWTexture1DArray",
+        "RWTexture2D", "RWTexture2DArray", "RWTexture3D", "this", "triangle", "triangleadj", "TriangleStream",
+        "true", "typedef", "uint", "uniform", "unorm", "unsigned", "vector", "void", "volatile", "while",
+        "auto", "catch", "char", "const_cast", "delete", "dynamic_cast", "enum", "explicit", "friend", "goto",
+        "long", "new", "operator", "private", "protected", "public", "reinterpret_cast", "short", "signed",
+        "sizeof", "static_cast", "template", "throw", "try", "typename", "union", "using", "virtual",
+        "min16float", "min10float", "min16int", "min12int", "min16uint", "int16_t", "uint16_t", "int32_t",
+        "uint32_t", "int64_t", "uint64_t", "float16_t", "float32_t", "float64_t"
+    };
+    if (std::ranges::find(reserved, name) != std::end(reserved)) {
+        return false;
+    }
+    // 数値ベクトル・行列型（float4、int3x3等）もHLSLの組み込み型。
+    constexpr std::string_view typePrefixes[]{"bool", "int", "uint", "float", "half", "double", "min16float",
+        "min10float", "min16int", "min12int", "min16uint", "int16_t", "uint16_t", "int64_t", "uint64_t"};
+    for (const auto prefix : typePrefixes) {
+        if (!name.starts_with(prefix)) {
+            continue;
+        }
+        const auto suffix = name.substr(prefix.size());
+        const auto digit = [](char ch) {
+            return ch >= '1' && ch <= '4';
+        };
+        if ((suffix.size() == 1 && digit(suffix[0])) ||
+            (suffix.size() == 3 && digit(suffix[0]) && suffix[1] == 'x' && digit(suffix[2]))) {
+            return false;
+        }
+    }
+    return true;
 }
 
 std::optional<MaterialOperandDefault> MaterialGraphDefault(std::string_view type, unsigned slot) {

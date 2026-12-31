@@ -18,6 +18,7 @@ namespace NexusEngine {
 			// セクション内の細かい配置と折り返しは、その機能の描画処理が担当する。
 			float		 minimumWidthEm = 0;
 			DrawFunction draw;
+			std::function<bool()> visible = {}; // Optional workspace visibility; no layout state is discarded.
 		};
 		/** 同じIDの重複登録と描画中の登録は拒否する。orderが同じ場合は登録順に並べる。 */
 		bool RegisterSection(Section section);

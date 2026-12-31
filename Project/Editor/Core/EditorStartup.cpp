@@ -1,6 +1,7 @@
 #include "EditorApplicationParts.h"
 #include "Editor/Services/ContentBrowserServices.h"
 #include "Foundation/Utility/String/ConvertString.h"
+#include "Foundation/Logging/Logger.h"
 #include "Graphics/Renderer/GraphicsSystem.h"
 #include "Runtime/Application/ProjectSettings.h"
 #include "Runtime/Scene/Components/PrimitiveRenderComponent.h"
@@ -15,7 +16,16 @@ namespace NexusEngine {
         app.imguiRenderer_.SetFontDirectory(app.paths_.engineRoot / "Resources/Assets/Fonts");
         app.imguiRenderer_.SetIconDirectory(app.paths_.engineRoot / "Resources/Editor/Icons");
         app.editPose_.reset();
-        app.previewLibrary_.reset();
+        ++app.thumbnailGeneration_;
+        ++app.materialThumbnailGeneration_;
+        app.selectedModelPreviewFreshness_.Reset();
+        app.materialThumbnailNeedsRefresh_ = false;
+        app.previewGraphTexturesNeedRetire_ = true;
+        app.failedThumbnails_.clear();
+        for (auto& slot : app.materialThumbnailSlots_) {
+            slot = {};
+        }
+        app.retainedThumbnailRequest_.reset();
         app.reportedAssetErrors_.clear();
         // Sceneが使用するモデルとClipを選択する。GPU初期化前にもCPUだけで構築できる。
         app.modelPose_.Shutdown();
@@ -143,7 +153,27 @@ namespace NexusEngine {
         app.workspace_->ViewportEditor().SetModel(*app.modelAsset_, app.modelPose_);
         // 表示中はpath解決も再走査しない。失敗もcacheし、明示Refreshでだけ更新する。
         auto previewPaths = std::make_shared<std::map<std::string, std::string>>();
-        auto previewGeneration = std::make_shared<size_t>(0);
+        const auto contentCatalog = [&app]() -> AssetCatalog* {
+            if (const auto service = app.workspace_->ContentServices()) {
+                for (const auto& root : service->roots) {
+                    if (root.id == "Content" && root.catalog) {
+                        return root.catalog;
+                    }
+                }
+            }
+            return nullptr;
+        };
+        const auto contentRevision = [contentCatalog]() -> std::optional<size_t> {
+            if (const auto* catalog = contentCatalog()) {
+                return catalog->SourceRevision();
+            }
+            return {};
+        };
+        // Restoring automatic watch at workspace initialization increments the catalog
+        // revision even with no file modifications. This first notification is our baseline.
+        if (!app.materialThumbnailNeedsRefresh_) {
+            app.selectedModelPreviewFreshness_.ManualRefresh(contentRevision());
+        }
         app.workspace_->AssetEditor().Configure(
             app.modelLibrary_->Root(),
             [&app](const std::filesystem::path &path, bool texture) -> Result<std::string> {
@@ -166,16 +196,16 @@ namespace NexusEngine {
             [&app](const std::string &reference) -> const ModelAssetData * {
                 return app.modelLibrary_->FindModel(reference);
             },
-            [&app, previewPaths, previewGeneration](const std::string &path, bool texture,
+            [&app, previewPaths](const std::string &path, bool texture,
                                                     int node) -> ImTextureRef {
                 const std::filesystem::path file(reinterpret_cast<const char8_t*>(path.c_str()));
                 if (!texture && file.extension() == ".nxprefab") {
-                    const auto key = "prefab:" + path + ":generation:" + std::to_string(*previewGeneration);
+                    const auto key = "prefab:pbr2:" + path + ":generation:" + std::to_string(app.thumbnailGeneration_);
                     return app.RequestAssetPreview(key, {}, false, -1, file);
                 }
                 const auto extension = file.extension();
                 if (!texture && (extension == ".nxmat" || extension == ".nxmatinstance" || extension == ".nxmattemplate")) {
-                    const auto key = "material-sphere:" + path + ":generation:" + std::to_string(*previewGeneration);
+                    const auto key = "material-sphere:" + path + ":generation:" + std::to_string(app.materialThumbnailGeneration_);
                     auto found = previewPaths->find(key);
                     if (found == previewPaths->end()) {
                         std::string reference;
@@ -210,20 +240,24 @@ namespace NexusEngine {
                 if (found->second.empty()) {
                     return {};
                 }
-                const auto key = std::string(texture ? "texture:" : "mesh:") + found->second + ":" +
-                                 std::to_string(node) + ":generation:" + std::to_string(*previewGeneration);
+                const auto key = std::string(texture ? "texture:" : "mesh:pbr2:") + found->second + ":" +
+                                 std::to_string(node) + ":generation:" + std::to_string(app.thumbnailGeneration_);
                 return app.RequestAssetPreview(key, found->second, texture, node);
             },
-            [&app, previewPaths, previewGeneration] {
+            [&app, previewPaths, contentRevision] {
                 previewPaths->clear();
-                ++*previewGeneration;
+                ++app.thumbnailGeneration_;
                 ++app.materialThumbnailGeneration_;
+                app.selectedModelPreviewFreshness_.ManualRefresh(contentRevision());
+                app.materialThumbnailNeedsRefresh_ = false;
+                app.previewGraphTexturesNeedRetire_ = true;
                 for (auto& slot : app.materialThumbnailSlots_) slot = {};
                 app.retainedThumbnailRequest_.reset();
                 app.failedThumbnails_.clear();
-                app.previewLibrary_.reset();
                 if (app.modelLibrary_) {
                     app.modelLibrary_->InvalidateContent();
+                    // A manual refresh already handles changed external shader sources.
+                    static_cast<void>(app.modelLibrary_->PollMaterialSources());
                 }
                 app.assetBuildCancellation_.request_stop();
                 ++app.assetRequestRevision_;
@@ -231,16 +265,92 @@ namespace NexusEngine {
                 app.failedAssetRequestRevision_ = 0;
             }, app.paths_.engineRoot / "EngineContent");
 
-        app.workspace_->AssetEditor().ConfigureExternalRefresh([&app, previewPaths, previewGeneration] {
-            previewPaths->clear();
-            ++*previewGeneration;
-            app.failedThumbnails_.clear();
-            // 通知だけではSceneのGPU資源を作り直さない。表示されたthumbnailを一つずつ準備する。
-            if (app.modelLibrary_) {
-                app.previewLibrary_ = std::make_unique<ModelAssetLibrary>(std::make_shared<ModelAssetData>(),
-                    app.modelLibrary_->Root(), ModelAssetLibrary::ReloadStartup{}, app.paths_.engineRoot / "EngineContent");
+        app.workspace_->AssetEditor().ConfigureExternalRefresh([&app, previewPaths, contentRevision, contentCatalog] {
+            if (!app.selectedModelPreviewFreshness_.ExternalChange(contentRevision())) {
+                // Type metadata changes and delayed manual Refresh notifications can
+                // update the list without a new source generation. Preserve preview caches.
+                return;
             }
+            previewPaths->clear();
+            ++app.thumbnailGeneration_;
+            ++app.materialThumbnailGeneration_;
+            // Unknown directory events may affect shared parent/material/texture-set
+            // or graph textures. Do not label recaptured cached dependencies as current.
+            app.materialThumbnailNeedsRefresh_ = true;
+            const auto* catalog = contentCatalog();
+            const auto cause = catalog ? AssetCatalog::Utf8(catalog->Root()) + " (source " +
+                std::to_string(catalog->SourceRevision()) + "): " + catalog->SourceRevisionCause() :
+                std::string("unknown content catalog");
+            NEXUS_LOG_INFO("ContentThumbnail", "Content source changed; material previews require Refresh. " + cause);
+            app.failedThumbnails_.clear();
+            for (auto& slot : app.materialThumbnailSlots_) {
+                slot = {};
+            }
+            // CPU thumbnails use independent fresh worker libraries, so an external file
+            // notification invalidates their key without building the main scene's assets.
         });
+
+        if (const auto service = app.workspace_->ContentServices()) {
+            service->renderSelectedModelPreview = [&app, previewPaths](const std::filesystem::path& file) -> ImTextureRef {
+                const auto content = app.workspace_->ContentServices();
+                using Status = ContentBrowserServices::SelectedModelPreviewStatus;
+                if (!content || content->selectedModelPreviewTarget != file) {
+                    return {};
+                }
+                if (app.session_.IsPlaying() || !content->materialPreviewRequest.empty() ||
+                    app.workspace_->AnimationStudio().previewImageVisible ||
+                    (app.session_.GetCameraPreview().IsValid() && app.workspace_->Viewport().IsCameraPreviewVisible())) {
+                    content->selectedModelPreviewStatus = Status::Busy;
+                    return {};
+                }
+                auto extension = AssetCatalog::Utf8(file.extension());
+                std::ranges::transform(extension, extension.begin(), [](unsigned char c) {
+                    return static_cast<char>(std::tolower(c));
+                });
+                if (extension != ".gltf" && extension != ".glb" && extension != ".obj") {
+                    content->selectedModelPreviewStatus = Status::Failed;
+                    return {};
+                }
+                const auto path = AssetCatalog::Utf8(file);
+                auto found = previewPaths->find(path);
+                if (found == previewPaths->end()) {
+                    const auto resolved = app.modelLibrary_->Reference(file);
+                    found = previewPaths->emplace(path, resolved ? *resolved : std::string{}).first;
+                }
+                const auto key = "selected-rendered-model:" + found->second + ":generation:" +
+                    std::to_string(app.materialThumbnailGeneration_);
+                // Watcher activation, folder refresh and actual edits can all notify the
+                // same callback. Never block a new model load simply because that happened.
+                // A possibly stale cached model, in contrast, needs an explicit Refresh.
+                const bool cached = !found->second.empty() && app.modelLibrary_->FindModel(found->second) != nullptr;
+                const bool stale = app.selectedModelPreviewFreshness_.RequiresRefresh(found->second, cached);
+                if (found->second.empty() || stale) {
+                    if (app.failedThumbnails_.size() >= 128) {
+                        app.failedThumbnails_.clear();
+                    }
+                    if (app.failedThumbnails_.insert(key).second) {
+                        NEXUS_LOG_WARNING("ContentThumbnail", stale ?
+                            "Selected model source may be stale; Refresh content and retry: " + path :
+                            "Selected model reference could not be resolved: " + path);
+                    }
+                    content->selectedModelPreviewStatus = Status::Failed;
+                    return {};
+                }
+                if (app.failedThumbnails_.contains(key)) {
+                    content->selectedModelPreviewStatus = Status::Failed;
+                    return {};
+                }
+                auto image = app.RequestMaterialThumbnail(key, found->second, file);
+                // Mark only an actual selected capture reservation (not a pending UI
+                // request blocked by scene loading). Its worker starts in this generation.
+                if (!cached && app.materialThumbnailJob_ && app.materialThumbnailJob_->key == key &&
+                    app.materialThumbnailJob_->generation == app.materialThumbnailGeneration_) {
+                    app.selectedModelPreviewFreshness_.MarkQueuedFresh(found->second);
+                }
+                content->selectedModelPreviewStatus = image._TexData ? Status::Ready : Status::Pending;
+                return image;
+            };
+        }
 
         if (!app.workspace_->Viewport().AttachLocalPreview(
                 app.imguiRenderer_, ImGuiRenderer::SceneViewportTexture,

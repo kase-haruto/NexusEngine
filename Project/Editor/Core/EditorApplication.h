@@ -2,6 +2,7 @@
 
 #include "EditorWorkspace.h"
 #include "Editor/Services/ProjectThumbnailService.h"
+#include "Editor/Services/SelectedModelPreviewFreshness.h"
 #include "Core/Framework/FrameworkUpdateClient.h"
 #include "Editor/Gui/Core/GuiContext.h"
 #include "Editor/ImGui/ImGuiRenderer.h"
@@ -150,6 +151,11 @@ namespace NexusEngine {
             size_t slot;
             size_t generation;
             bool capturePending = false;
+            std::filesystem::path selectedModel; //< Non-empty only for an explicit selected-model capture.
+            uint64_t token = 0;
+            bool graphCapture = false;
+            bool captureTimedOut = false;
+            std::chrono::steady_clock::time_point nextGraphWarmup;
         };
         struct MaterialThumbnailSlot {
             std::string key;
@@ -157,12 +163,19 @@ namespace NexusEngine {
         };
         std::array<MaterialThumbnailSlot, 64> materialThumbnailSlots_;
         size_t materialThumbnailGeneration_ = 0;
+        uint64_t nextMaterialThumbnailToken_ = 0;
+        bool materialThumbnailNeedsRefresh_ = false;
+        bool previewGraphTexturesNeedRetire_ = false;
+        SelectedModelPreviewFreshness selectedModelPreviewFreshness_;
         std::optional<ModelAssetLibrary::Request> retainedThumbnailRequest_;
-        ImTextureRef RequestMaterialThumbnail(const std::string& key, const std::string& reference);
+        ImTextureRef RequestMaterialThumbnail(const std::string& key, const std::string& reference,
+            const std::filesystem::path& selectedModel = {});
         std::optional<MaterialThumbnailJob> materialThumbnailJob_;
         std::chrono::steady_clock::time_point nextMaterialThumbnail_;
 		std::future<Result<DecodedImage>> thumbnailBuild_; //< サムネイルの生成もUIスレッドを使わない
 		std::string thumbnailBuildKey_;
+        size_t thumbnailGeneration_ = 0, thumbnailBuildGeneration_ = 0;
+        std::chrono::steady_clock::time_point nextAssetThumbnail_;
 		std::set<std::string> failedThumbnails_;
 		/** \brief 起動と再構成で共通のWorkspaceを組み立てる。
 		 * \param dpiScale 初期のDPI倍率。
@@ -173,7 +186,6 @@ namespace NexusEngine {
 		void ReleaseReinstancing() noexcept;
 		void RestoreReinstancing(const ReflectionValue& snapshot);
 		size_t sceneGeneration_ = 0;
-                std::unique_ptr<ModelAssetLibrary> previewLibrary_; //< 外部変更後の遅延thumbnail専用CPU cache
                 std::unique_ptr<ModelAssetLibrary> modelLibrary_;   //< CPU Sourceと材質Variantの所有者
                 std::unique_ptr<PrimitiveRenderer>
                     cameraPreviewRenderer_; //< プレビュー専用GPU資源。GraphicsSystem停止まで保持する

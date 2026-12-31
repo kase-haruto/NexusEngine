@@ -9,6 +9,7 @@
 // c++ standard
 #include <cmath>
 #include "Editor/Services/SelectionService.h"
+#include "Editor/Services/SceneViewRestrictions.h"
 #include "Editor/Services/ViewportDiagnostics.h"
 #include "Graphics/Renderer/RenderScene.h"
 
@@ -53,6 +54,10 @@ namespace NexusEngine {
 
 		[[nodiscard]] PersistentId GetSelection() const noexcept { return selection_.Primary(); }
 		SelectionService& Selection() noexcept { return selection_; }
+        SceneViewRestrictions& ViewportRestrictions();
+        SceneViewRestrictionState ViewportRestriction(EntityId id);
+        bool CanManipulateViewportSelection();
+        void FilterEditorViewport(RenderScene& frame, std::vector<uint8_t>* sources = nullptr);
 		// エディタ専用の表示状態。プレビュー指定でLevelや選択を変更しない。
 		bool SetCameraPreview(PersistentId id);
 		void ClearCameraPreview() noexcept { previewCamera_ = {}; }
@@ -141,6 +146,7 @@ namespace NexusEngine {
 		std::optional<Error> playError_; //< Play開始失敗をEditor UIへ伝える
 
 		SelectionService selection_; //< 全Panel共通の永続ID集合
+		SceneViewRestrictions viewportRestrictions_; //< 保存やPlayへ渡さない現在の編集Worldの表示制限
 		PersistentId previewCamera_;
 		ViewportDiagnostics diagnostics_;
 		size_t generation_ = 0; //< documentの再生成を履歴サービスへ通知する

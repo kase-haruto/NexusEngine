@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Plugin専用。Game/Runtime/Editorの静的libや描画backendはリンクしない。 -->
+  <PropertyGroup>
+    <NexusEngineRoot Condition="'$(NexusEngineRoot)'==''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</NexusEngineRoot>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard>stdcpp23</LanguageStandard><WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError><ConformanceMode>true</ConformanceMode>
+      <ExceptionHandling>Sync</ExceptionHandling><AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalIncludeDirectories>$(NexusEngineRoot)\Public;$(NexusEngineRoot)\ThirdParty\imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="'$(Configuration)'=='Debug'">_DEBUG;NOMINMAX;WIN32_LEAN_AND_MEAN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="'$(Configuration)'=='Release'">NDEBUG;NOMINMAX;WIN32_LEAN_AND_MEAN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebug</RuntimeLibrary>
+      <RuntimeLibrary Condition="'$(Configuration)'=='Release'">MultiThreaded</RuntimeLibrary>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <Link><GenerateDebugInformation>true</GenerateDebugInformation></Link>
+  </ItemDefinitionGroup>
+  <!-- 配布SDKと開発Engineで同じ4 translation unitsのみ使用。 -->
+  <ItemGroup>
+    <ClCompile Include="$(NexusEngineRoot)\ThirdParty\imgui\imgui.cpp;$(NexusEngineRoot)\ThirdParty\imgui\imgui_draw.cpp;$(NexusEngineRoot)\ThirdParty\imgui\imgui_tables.cpp;$(NexusEngineRoot)\ThirdParty\imgui\imgui_widgets.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel><TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+  </ItemGroup>
+  <Target Name="ValidateNexusEditorPlugin" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(Platform)'!='x64' Or '$(PlatformToolset)'!='v145' Or '$(ConfigurationType)'!='DynamicLibrary'" Text="Editor Plugin requires an x64 v145 DLL project." />
+    <Error Condition="'$(Configuration)'!='Debug' And '$(Configuration)'!='Release'" Text="Editor Plugin v1 supports Debug or Release." />
+    <Error Condition="!Exists('$(NexusEngineRoot)\Public\Nexus\EditorPlugin.h') Or !Exists('$(NexusEngineRoot)\ThirdParty\imgui\imgui.cpp')" Text="Selected Engine lacks the Editor Plugin SDK v1." />
+  </Target>
+</Project>

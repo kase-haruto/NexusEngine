@@ -6,6 +6,7 @@
 #include <memory>
 #include <filesystem>
 #include <future>
+#include <chrono>
 #include <set>
 #include "Platform/FileSystem/DirectoryChangeWatcher.h"
 #include "ThirdParty/imgui/imgui.h"
@@ -36,10 +37,10 @@ namespace NexusEngine {
 		std::optional<UI::ResolvedTexture> Resolve(UI::TextureHandle texture) const noexcept override;
         /** \brief Backend管理の動的TextureとしてPreview画像を登録する。GPU idle後のShutdownで解放 */
         ImTextureRef CreatePreview(const std::string& key, const DecodedImage& image);
-        ImTextureRef FindPreview(const std::string& key) const;
+        ImTextureRef FindPreview(const std::string& key);
         ImTextureRef FindMaterialPreview(size_t slot) const;
         void StoreMaterialPreview(size_t slot, const DecodedImage& image);
-        bool CanCreatePreview() const { return previews_.size() < 256; }
+        bool CanCreatePreview() const;
 		/**
 		 * \brief ImGui ContextとWin32/DX12 backendを初期化する
 		 */
@@ -89,7 +90,11 @@ namespace NexusEngine {
                 std::filesystem::path iconDirectory_;
                 std::vector<std::vector<char>> fontData_;  //< 動的Glyph生成が参照するためContext終了まで保持する
                 GraphicsSystem *graphicsSystem_ = nullptr; //< 画像解決先。資源を所有しない
-                std::map<std::string, std::unique_ptr<ImTextureData>> previews_; //< Backend停止まで安定した参照を保持
+                struct PreviewEntry {
+                    std::unique_ptr<ImTextureData> texture;
+                    std::chrono::steady_clock::time_point lastUse;
+                };
+                std::map<std::string, PreviewEntry> previews_; //< Stable slots; recycle the pixels, not the ImTextureData.
 		DescriptorAllocator*		  descriptors_ = nullptr; //< GraphicsSystem所有の共有Resource allocator
 		std::vector<DescriptorHandle> allocations_;			  //< Backendへ貸し出したDescriptor
 		bool						  initialized_ = false;	  //< Contextと両Backendの初期化完了状態

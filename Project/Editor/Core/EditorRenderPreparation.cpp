@@ -45,15 +45,17 @@ DecodedImage MaterialSphereTile(const DecodedImage& image) {
 struct PreviewBounds {
     Vector3 center{};
     float diameter = 1.f;
+    bool valid = false;
 };
 
-PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::string& reference) {
+PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::string& reference, bool bounded = false) {
     // 形状の走査は読み込み済みスナップショットの交代時だけ実行する。
     static thread_local std::weak_ptr<const ModelAssetData> previous;
     static thread_local std::string previousReference;
+    static thread_local bool previousBounded = false;
     static thread_local PreviewBounds bounds;
     const auto snapshot = library.SharedSnapshot();
-    if (previous.lock() == snapshot && previousReference == reference) {
+    if (previous.lock() == snapshot && previousReference == reference && previousBounded == bounded) {
         return bounds;
     }
     const auto* model = library.FindModel(reference);
@@ -62,6 +64,7 @@ PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::s
     }
     previous = snapshot;
     previousReference = reference;
+    previousBounded = bounded;
     bounds = {};
     ModelInstance pose;
     if (!pose.Initialize(*model)) {
@@ -69,14 +72,24 @@ PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::s
     }
     constexpr float limit = (std::numeric_limits<float>::max)();
     Vector3 low{limit, limit, limit}, high{-limit, -limit, -limit};
+    size_t measured = 0;
     for (size_t index = 0; index < model->nodes.size(); ++index) {
         const auto& matrix = pose.GetNodeWorldTransforms()[index];
         for (const auto meshIndex : model->nodes[index].meshIndices) {
+            if (meshIndex >= model->meshes.size()) {
+                continue;
+            }
             const auto& mesh = model->meshes[meshIndex];
             if (mesh.vertexStride < sizeof(ModelVertex)) {
                 continue;
             }
             const size_t count = mesh.vertexData.size() / mesh.vertexStride;
+            // Do not let a one-shot selected preview scan arbitrary vertex counts on
+            // the draw preparation thread. Its CPU card is still an available fallback.
+            if (bounded && count > 1000000 - measured) {
+                return bounds;
+            }
+            measured += count;
             for (size_t vertex = 0; vertex < count; ++vertex) {
                 std::array<float, 3> position{};
                 std::memcpy(position.data(), mesh.vertexData.data() + vertex * mesh.vertexStride, sizeof(position));
@@ -94,7 +107,7 @@ PreviewBounds MeasurePreviewModel(const ModelAssetLibrary& library, const std::s
         const auto extent = high - low;
         const float diameter = std::sqrt(extent.x * extent.x + extent.y * extent.y + extent.z * extent.z);
         if (std::isfinite(diameter)) {
-            bounds = {low + extent * .5f, std::max(.001f, diameter)};
+            bounds = {low + extent * .5f, std::max(.001f, diameter), true};
         }
     }
     return bounds;
@@ -338,25 +351,78 @@ void EditorRetainedDrawCache::MarkHit(const HitToken hit) noexcept {
         const bool materialPreview = content && !content->materialPreviewRequest.empty() && !app.session_.IsPlaying();
         const auto thumbnailNow = std::chrono::steady_clock::now();
         if (app.materialThumbnailJob_ && app.materialThumbnailJob_->capturePending && app.graphicsSystem_) {
+            auto& pending = *app.materialThumbnailJob_;
+            if (!pending.captureTimedOut && thumbnailNow - pending.started > std::chrono::seconds(12)) {
+                pending.captureTimedOut = true;
+                if (pending.generation == app.materialThumbnailGeneration_) {
+                    app.failedThumbnails_.insert(pending.key);
+                    NEXUS_LOG_WARNING("ContentThumbnail", "Thumbnail readback timed out: " + pending.reference);
+                }
+                // Keep ownership of the in-flight readback until the existing fence
+                // allows collection. A later job must never consume this image.
+            }
             if (auto capture = app.graphicsSystem_->CollectCameraPreviewCapture()) {
                 auto tile = MaterialSphereTile(*capture);
                 const auto& job = *app.materialThumbnailJob_;
-                if (job.generation == app.materialThumbnailGeneration_) {
-                    if (tile.width) {
+                const bool currentModel = job.selectedModel.empty() ||
+                    (content && content->selectedModelPreviewTarget == job.selectedModel);
+                const bool graphValid = !job.graphCapture || (app.cameraPreviewRenderer_ &&
+                    app.cameraPreviewRenderer_->ThumbnailGraphCaptured(job.token) == MaterialPreviewGraphResult::Ready);
+                const bool savedMaterial = !job.selectedModel.empty() ||
+                    (!app.materialThumbnailNeedsRefresh_ && (!content || !content->appliedMaterialDrafts));
+                if (job.generation == app.materialThumbnailGeneration_ && currentModel &&
+                    !job.captureTimedOut && savedMaterial) {
+                    if (tile.width && graphValid) {
                         app.imguiRenderer_.StoreMaterialPreview(job.slot, tile);
                         app.materialThumbnailSlots_[job.slot] = {job.key, thumbnailNow};
-                        NEXUS_LOG_DEBUG("ContentThumbnail", "Captured material sphere: " + job.reference);
+                        if (job.selectedModel.empty()) {
+                            if (job.graphCapture) {
+                                NEXUS_LOG_INFO("ContentThumbnail", "Captured exact material graph: " + job.reference);
+                            } else {
+                                NEXUS_LOG_DEBUG("ContentThumbnail", "Captured material sphere: " + job.reference);
+                            }
+                        } else {
+                            NEXUS_LOG_INFO("ContentThumbnail", "Captured selected model: " + job.reference);
+                        }
                     } else {
                         app.failedThumbnails_.insert(job.key);
+                        NEXUS_LOG_WARNING("ContentThumbnail", graphValid ?
+                            "Thumbnail readback failed: " + job.reference :
+                            "Material thumbnail capture did not draw the exact graph: " + job.reference);
                     }
+                }
+                if (app.cameraPreviewRenderer_) {
+                    app.cameraPreviewRenderer_->ClearThumbnailGraphValidation();
                 }
                 app.materialThumbnailJob_.reset();
                 app.nextMaterialThumbnail_ = thumbnailNow + std::chrono::milliseconds(400);
             }
         }
+        const bool previewPriority = materialPreview || studioLevel || app.session_.IsPlaying() ||
+            (app.workspace_ && app.session_.GetCameraPreview().IsValid() &&
+                app.workspace_->Viewport().IsCameraPreviewVisible());
+        if (app.materialThumbnailJob_ && !app.materialThumbnailJob_->capturePending && previewPriority) {
+            // Other previews have priority. Time spent waiting for them is not an
+            // attempted material capture or shader compile timeout.
+            app.materialThumbnailJob_->started = thumbnailNow;
+        }
+        const bool materialDraftBlocked = app.materialThumbnailJob_ && app.materialThumbnailJob_->selectedModel.empty() &&
+            content && content->appliedMaterialDrafts;
         if (app.materialThumbnailJob_ && !app.materialThumbnailJob_->capturePending &&
-            (app.materialThumbnailJob_->generation != app.materialThumbnailGeneration_ ||
+            (materialDraftBlocked || app.materialThumbnailJob_->generation != app.materialThumbnailGeneration_ ||
+                (!app.materialThumbnailJob_->selectedModel.empty() &&
+                    (!content || content->selectedModelPreviewTarget != app.materialThumbnailJob_->selectedModel)) ||
                 thumbnailNow - app.materialThumbnailJob_->started > std::chrono::seconds(12))) {
+            const auto& job = *app.materialThumbnailJob_;
+            const bool current = job.generation == app.materialThumbnailGeneration_ &&
+                (job.selectedModel.empty() || (content && content->selectedModelPreviewTarget == job.selectedModel));
+            if (current && !materialDraftBlocked && thumbnailNow - job.started > std::chrono::seconds(12)) {
+                app.failedThumbnails_.insert(job.key);
+                NEXUS_LOG_WARNING("ContentThumbnail", "Thumbnail preparation or Graph warmup timed out: " + job.reference);
+            }
+            if (app.cameraPreviewRenderer_) {
+                app.cameraPreviewRenderer_->ClearThumbnailGraphValidation();
+            }
             app.materialThumbnailJob_.reset();
             app.nextMaterialThumbnail_ = thumbnailNow + std::chrono::seconds(1);
         }
@@ -364,25 +430,50 @@ void EditorRetainedDrawCache::MarkHit(const HitToken hit) noexcept {
             !materialPreview && !studioLevel && !app.session_.IsPlaying() && app.graphicsSystem_ &&
             !(app.workspace_ && app.session_.GetCameraPreview().IsValid() &&
                 app.workspace_->Viewport().IsCameraPreviewVisible());
+        if (!thumbnail && (!app.materialThumbnailJob_ || !app.materialThumbnailJob_->capturePending) &&
+            app.cameraPreviewRenderer_) {
+            app.cameraPreviewRenderer_->ClearThumbnailGraphValidation();
+        }
         bool studioExtracted = false;
+        bool selectedModelBoundsReady = false;
+        bool selectedModelSourceReady = false;
         if (thumbnail) {
             auto& scene = app.cameraPreviewScene_;
             scene = RenderScene{};
             auto& camera = scene.camera.emplace();
-            camera.viewMatrix = *TryInverse(MakeAffineMatrix(Vector3::One(), Quaternion{}, Vector3{0, 0, -1.7f}));
-            camera.projectionMatrix = MakePerspectiveFovMatrix(.75f, 16.f / 9.f, .05f, 10.f);
-            camera.viewProjectionMatrix = Multiply(camera.viewMatrix, camera.projectionMatrix);
+            const auto& job = *app.materialThumbnailJob_;
             scene.environment.intensity = .65f;
             scene.materialTime = 0.f;
             scene.directionalLight.direction = {-.4f, .65f, -.8f};
             scene.directionalLight.intensity = 2.5f;
-            auto& sphere = scene.primitives.emplace_back();
-            sphere.sourceObject = {1};
-            sphere.worldMatrix = MakeAffineMatrix(Vector3::One(), Quaternion{}, Vector3{});
-            sphere.shape = PrimitiveShape::Sphere;
-            sphere.staticLighting = false;
-            sphere.materialAsset = app.materialThumbnailJob_->reference;
-            app.retainedThumbnailRequest_ = ModelAssetLibrary::Request::FromItem(sphere);
+            auto& item = scene.primitives.emplace_back();
+            item.sourceObject = {1};
+            item.staticLighting = false;
+            if (job.selectedModel.empty()) {
+                camera.viewMatrix = *TryInverse(MakeAffineMatrix(Vector3::One(), Quaternion{}, Vector3{0, 0, -1.7f}));
+                camera.projectionMatrix = MakePerspectiveFovMatrix(.75f, 16.f / 9.f, .05f, 10.f);
+                item.worldMatrix = MakeAffineMatrix(Vector3::One(), Quaternion{}, Vector3{});
+                item.shape = PrimitiveShape::Sphere;
+                item.materialAsset = job.reference;
+            } else {
+                // Explicit inspection only. No material override: the actual imported
+                // per-submesh PBR/alpha material path is used for the selected model.
+                selectedModelSourceReady = app.modelLibrary_->FindModel(job.reference) != nullptr;
+                const auto bounds = MeasurePreviewModel(*app.modelLibrary_, job.reference, true);
+                selectedModelBoundsReady = bounds.valid;
+                constexpr float yaw = -.70f, pitch = .33f;
+                const auto forward = UI::PreviewOrbitForward(yaw, pitch);
+                const auto rotation = Quaternion::FromEulerRadians(Vector3{pitch, yaw, 0});
+                const auto position = forward * (-2.0f * bounds.diameter);
+                camera.viewMatrix = *TryInverse(MakeAffineMatrix(Vector3::One(), rotation, position));
+                camera.projectionMatrix = MakePerspectiveFovMatrix(.75f, 16.f / 9.f,
+                    .02f * bounds.diameter, 10.f * bounds.diameter);
+                item.shape = PrimitiveShape::Asset;
+                item.meshAsset = job.reference;
+                item.worldMatrix = MakeAffineMatrix(Vector3::One(), Quaternion{}, Vector3{} - bounds.center);
+            }
+            camera.viewProjectionMatrix = Multiply(camera.viewMatrix, camera.projectionMatrix);
+            app.retainedThumbnailRequest_ = ModelAssetLibrary::Request::FromItem(item);
         } else if (materialPreview) {
             // 共通カメラターゲットを使い、シーンに試作用のEntityを作成しない。
             auto& scene = app.cameraPreviewScene_;
@@ -653,6 +744,11 @@ void EditorRetainedDrawCache::MarkHit(const HitToken hit) noexcept {
             if(effect.shaderPath.is_relative() && !app.paths_.projectRoot.empty()) effect.shaderPath = app.paths_.projectRoot / effect.shaderPath;
         app.renderScene_.grid.enabled = app.workspace_ && app.workspace_->EditorPreferences().grid &&
             (!app.session_.IsPlaying() || app.workspace_->ViewportEditor().IsObservingPlay());
+        // 一時的な表示制限はAsset・材質・Retained cacheの要求集合を変えず、描画する値だけ除外する。
+        // 影、反射、選択マスク、CPU pickingはこの同じ描画snapshotを使う。
+        if (extracted) {
+            app.session_.FilterEditorViewport(app.renderScene_, retainedMain ? &app.retainedRuntimeSources_ : nullptr);
+        }
 		if(app.workspace_) app.workspace_->ViewportEditor().Prepare(app.renderScene_, aspect);
         if(app.graphicsSystem_ && app.workspace_) {
             const bool ready = extracted && !app.session_.IsPlaying() && !app.assetBuild_.valid() &&
@@ -675,19 +771,63 @@ void EditorRetainedDrawCache::MarkHit(const HitToken hit) noexcept {
             const bool ready = app.resolvedAssetRequestRevision_ == app.assetRequestRevision_;
             const bool failed = app.failedAssetRequestRevision_ == app.assetRequestRevision_ ||
                 app.previewState_.previewInitializationFailed_ ||
-                (ready && app.cameraPreviewScene_.primitives.front().nodeEnd == 0);
+                (ready && app.cameraPreviewScene_.primitives.front().nodeEnd == 0) ||
+                (!app.materialThumbnailJob_->selectedModel.empty() && selectedModelSourceReady && !selectedModelBoundsReady);
             if (failed) {
                 app.retainedThumbnailRequest_.reset();
                 app.failedThumbnails_.insert(app.materialThumbnailJob_->key);
+                NEXUS_LOG_WARNING("ContentThumbnail", "Thumbnail renderer or drawable bounds unavailable: " +
+                    app.materialThumbnailJob_->reference);
+                if (app.cameraPreviewRenderer_) {
+                    app.cameraPreviewRenderer_->ClearThumbnailGraphValidation();
+                }
                 app.materialThumbnailJob_.reset();
                 app.nextMaterialThumbnail_ = thumbnailNow + std::chrono::milliseconds(400);
             } else if (ready && app.cameraPreviewRenderer_ &&
+                app.materialThumbnailJob_->generation == app.materialThumbnailGeneration_ &&
+                (app.materialThumbnailJob_->selectedModel.empty() || selectedModelBoundsReady) &&
                 app.previewState_.previewAssetRevision_ == app.uploadedAssetRevision_) {
-                app.cameraPreviewRenderer_->SetSkeletonPreview(false);
+                auto& job = *app.materialThumbnailJob_;
+                auto& renderer = *app.cameraPreviewRenderer_;
+                const auto& program = app.cameraPreviewScene_.primitives.front().graphProgram;
+                renderer.SetSkeletonPreview(false);
                 app.graphicsSystem_->SetCameraPreviewExposure(0.f);
-                app.graphicsSystem_->SetCameraPreviewActive(true);
-                app.materialThumbnailJob_->capturePending = app.graphicsSystem_->RequestCameraPreviewCapture();
-                if (!app.materialThumbnailJob_->capturePending) app.graphicsSystem_->SetCameraPreviewActive(false);
+                if (program && job.selectedModel.empty()) {
+                    // Readiness proof tracks one material sphere/submesh, not a
+                    // composite scene in which one good draw could hide another fallback.
+                    renderer.ValidateThumbnailGraph(job.token, program);
+                    const auto status = renderer.ThumbnailGraphWarmup(job.token);
+                    if (status == MaterialPreviewGraphResult::Failed || app.previewGraphTexturesNeedRetire_) {
+                        NEXUS_LOG_WARNING("ContentThumbnail", "Material Graph thumbnail could not render current resources: " + job.reference);
+                        app.failedThumbnails_.insert(job.key);
+                        renderer.ClearThumbnailGraphValidation();
+                        app.materialThumbnailJob_.reset();
+                        app.nextMaterialThumbnail_ = thumbnailNow + std::chrono::milliseconds(400);
+                    } else if (status == MaterialPreviewGraphResult::Ready) {
+                        // Warmup proved the exact shader, but the capture frame must
+                        // independently draw it and latch its own validation result.
+                        app.graphicsSystem_->SetCameraPreviewActive(true);
+                        job.capturePending = app.graphicsSystem_->RequestCameraPreviewCapture();
+                        if (job.capturePending) {
+                            job.graphCapture = true;
+                            static_cast<void>(renderer.ArmThumbnailGraphCapture(job.token));
+                        } else {
+                            app.graphicsSystem_->SetCameraPreviewActive(false);
+                        }
+                    } else if (thumbnailNow >= job.nextGraphWarmup) {
+                        // Trigger/poll existing async shader compilation by rendering
+                        // without a readback. Throttle warmup GPU work, not readiness.
+                        job.nextGraphWarmup = thumbnailNow + std::chrono::milliseconds(100);
+                        app.graphicsSystem_->SetCameraPreviewActive(true);
+                    }
+                } else {
+                    renderer.ClearThumbnailGraphValidation();
+                    app.graphicsSystem_->SetCameraPreviewActive(true);
+                    job.capturePending = app.graphicsSystem_->RequestCameraPreviewCapture();
+                    if (!job.capturePending) {
+                        app.graphicsSystem_->SetCameraPreviewActive(false);
+                    }
+                }
             }
         } else {
             auto prepared = EditorPreviewExtraction::PrepareCamera(app, extracted.has_value(), studioExtracted);

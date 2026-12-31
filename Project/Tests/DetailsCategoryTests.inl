@@ -35,9 +35,10 @@ void DetailsCategoryIntegration() {
     auto& io = ImGui::GetIO(); io.DisplaySize = {1000,800}; io.DeltaTime = 1.0f/60; io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     unsigned char* pixels; int width,height; io.Fonts->GetTexDataAsRGBA32(&pixels,&width,&height); io.Fonts->SetTexID(1);
+    float panelWidth = 520.f;
     const auto frame = [&] {
         ImGui::NewFrame();
-        ImGui::SetNextWindowPos({0,0}); ImGui::SetNextWindowSize({520,750});
+        ImGui::SetNextWindowPos({0,0}); ImGui::SetNextWindowSize({panelWidth,750});
         ImGui::Begin("Details Test"); panel.Draw(context); ImGui::End();
         ImGui::Render();
     };
@@ -55,6 +56,43 @@ void DetailsCategoryIntegration() {
         assert(panel.ActiveCategory() == category);
     };
     frame(); frame(); assert(panel.ActiveCategory() == "Object");
+    // 本物のDetailsパネルを狭くしてもTransformページが到達でき、横スクロールを要求しない。
+    for (const float scale : {1.f, 1.5f}) {
+        UI::ApplyEditorStyle({false, 18.f, scale});
+        for (const float testWidth : {280.f, 500.f}) {
+            panelWidth = testWidth;
+            frame(); frame();
+            const auto* page = child("PropertyPage");
+            assert(page->WorkRect.Max.x > page->WorkRect.Min.x && page->ScrollMax.x < 2.f);
+        }
+    }
+    UI::ApplyEditorStyle();
+    panelWidth = 520.f;
+    frame(); frame();
+    // Script折り畳み状態はEntity IDで分離し、既存Source dropは見出しの外に残る。
+    auto* summaryWindow = ImGui::FindWindowByName("Details Test");
+    const auto entityKey = std::to_string(id.high) + ":" + std::to_string(id.low);
+    const auto scriptHeader = ImHashStr("###DetailsScripts", 0, ImHashStr(entityKey.c_str(), 0, summaryWindow->ID));
+    assert(summaryWindow->StateStorage.GetInt(scriptHeader, 0) == 0);
+    ImGui::FocusWindow(summaryWindow);
+    ImGui::ActivateItemByID(scriptHeader);
+    frame(); frame();
+    assert(summaryWindow->StateStorage.GetInt(scriptHeader, 0) == 1);
+    auto other = f.session.GetLevel()->CreateEntity("Other entity");
+    const auto otherId = Id(other);
+    f.session.Select(otherId);
+    frame(); frame();
+    const auto otherKey = std::to_string(otherId.high) + ":" + std::to_string(otherId.low);
+    const auto otherHeader = ImHashStr("###DetailsScripts", 0, ImHashStr(otherKey.c_str(), 0, summaryWindow->ID));
+    assert(otherHeader != scriptHeader && summaryWindow->StateStorage.GetInt(otherHeader, 0) == 0);
+    f.session.Select(id);
+    frame(); frame();
+    assert(summaryWindow->StateStorage.GetInt(scriptHeader, 0) == 1);
+    assert(f.session.GetLevel()->DestroyEntity(other));
+    ImGui::FocusWindow(summaryWindow);
+    ImGui::ActivateItemByID(scriptHeader);
+    frame(); frame();
+    assert(summaryWindow->StateStorage.GetInt(scriptHeader, 1) == 0);
     // 一部のタブだけに画像を割り当てても、既存の操作IDと他のタブを維持する。
     UI::SetEditorIcon("details.Object", ImTextureRef(static_cast<ImTextureID>(71)));
     frame();

@@ -112,6 +112,27 @@ Result<DirectoryChanges> DirectoryChangeWatcher::Poll() {
         const std::filesystem::path relative(std::wstring(item->FileName, item->FileNameLength / sizeof(wchar_t)));
         if (!relative.empty() && !relative.is_absolute() && *relative.begin() != L"..") {
             result.paths.push_back(state_->root / relative);
+            DirectoryChangeAction action = DirectoryChangeAction::Unknown;
+            switch (item->Action) {
+            case FILE_ACTION_ADDED:
+                action = DirectoryChangeAction::Added;
+                break;
+            case FILE_ACTION_REMOVED:
+                action = DirectoryChangeAction::Removed;
+                break;
+            case FILE_ACTION_MODIFIED:
+                action = DirectoryChangeAction::Modified;
+                break;
+            case FILE_ACTION_RENAMED_OLD_NAME:
+                action = DirectoryChangeAction::RenamedOld;
+                break;
+            case FILE_ACTION_RENAMED_NEW_NAME:
+                action = DirectoryChangeAction::RenamedNew;
+                break;
+            default:
+                break;
+            }
+            result.actions.push_back(action);
         }
         if (!item->NextEntryOffset) {
             break;

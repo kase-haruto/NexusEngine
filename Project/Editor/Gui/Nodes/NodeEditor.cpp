@@ -4,6 +4,11 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <set>
+#include "Editor/Gui/Widgets/SearchBar.h"
+#include "Editor/Gui/Widgets/AssetItemWidget.h"
+#include "Editor/Gui/Icons/EditorIcons.h"
+#include "Editor/Services/LocalizationService.h"
 
 namespace NexusEngine::UI {
 struct NodeEditor::Impl {
@@ -11,8 +16,12 @@ struct NodeEditor::Impl {
     ImNodesContext* previous = nullptr;
     NodeTheme theme;
     float zoom = 1;
-    ImGuiTextFilter search;
+    std::string search;
+    bool paletteSearchActive = false, miniMap = true;
+    float baseFont = 18.f;
+    uint32_t nextGroupId = 1;
     struct Group {
+        uint32_t id = 0;
         std::vector<int> members;
         std::array<char, 96> title = {"Comment"};
     };
@@ -63,6 +72,8 @@ void NodeEditor::BeginCanvas(float zoom, bool detachLinksWithPinDrag) {
     if(!impl_->session || impl_->canvas || !std::isfinite(zoom) || zoom <= 0) {
         throw std::logic_error("A node canvas requires an active session and positive zoom.");
     }
+    impl_->theme.ApplyEditorTheme();
+    impl_->baseFont = ImGui::GetFontSize();
     impl_->gui = ImGui::GetStyle();
     impl_->nodes = ImNodes::GetStyle();
     ImGui::GetStyle().ScaleAllSizes(zoom);
@@ -81,6 +92,21 @@ void NodeEditor::BeginCanvas(float zoom, bool detachLinksWithPinDrag) {
     style.Colors[ImNodesCol_GridLine] = theme.minor;
     style.Colors[ImNodesCol_GridLinePrimary] = theme.major;
     style.Colors[ImNodesCol_NodeOutline] = theme.outline;
+    style.Colors[ImNodesCol_TitleBar] = theme.TitleBackground(theme.slate);
+    style.Colors[ImNodesCol_TitleBarHovered] = theme.TitleBackground(theme.blue);
+    style.Colors[ImNodesCol_TitleBarSelected] = theme.TitleBackground(theme.blue);
+    style.Colors[ImNodesCol_MiniMapBackground] = theme.surface;
+    style.Colors[ImNodesCol_MiniMapBackgroundHovered] = theme.surface;
+    style.Colors[ImNodesCol_MiniMapOutline] = theme.outline;
+    style.Colors[ImNodesCol_MiniMapOutlineHovered] = theme.selection;
+    style.Colors[ImNodesCol_MiniMapNodeBackground] = theme.minor;
+    style.Colors[ImNodesCol_MiniMapNodeBackgroundHovered] = theme.major;
+    style.Colors[ImNodesCol_MiniMapNodeBackgroundSelected] = theme.selection;
+    style.Colors[ImNodesCol_MiniMapNodeOutline] = theme.outline;
+    style.Colors[ImNodesCol_MiniMapLink] = theme.major;
+    style.Colors[ImNodesCol_MiniMapLinkSelected] = theme.selection;
+    style.Colors[ImNodesCol_MiniMapCanvas] = ImGui::GetColorU32(ImGuiCol_TextSelectedBg);
+    style.Colors[ImNodesCol_MiniMapCanvasOutline] = theme.selection;
     for (auto index : {ImNodesCol_NodeBackground, ImNodesCol_NodeBackgroundHovered, ImNodesCol_NodeBackgroundSelected}) {
         style.Colors[index] = theme.surface;
     }
@@ -220,7 +246,7 @@ NodeTheme& NodeEditor::Theme() {
 void NodeEditor::DrawNode(const NodeDef& def) {
     auto& context = *impl_->context;
     const auto& theme = impl_->theme;
-    const auto header = def.error ? theme.error : theme.Header(def.category);
+    const auto header = theme.TitleBackground(def.error ? theme.error : theme.Header(def.category));
     // 本体とタイトルを同じ背景チャンネルに描く。前景のテキストや選択順は ImNodes に任せる。
     for (auto index : {ImNodesCol_NodeBackground, ImNodesCol_NodeBackgroundHovered, ImNodesCol_NodeBackgroundSelected}) {
         ImNodes::PushColorStyle(index, 0);
@@ -232,7 +258,7 @@ void NodeEditor::DrawNode(const NodeDef& def) {
         ImNodes::PopColorStyle();
     }
     SetDraggable(def.id, def.draggable);
-    ImGui::PushStyleColor(ImGuiCol_Text, theme.text);
+    ImGui::PushStyleColor(ImGuiCol_Text, theme.TitleText(header));
     BeginTitle();
     ImGui::TextUnformatted(def.title.c_str());
     if (def.error && !def.diagnostic.empty()) {
@@ -240,6 +266,8 @@ void NodeEditor::DrawNode(const NodeDef& def) {
     }
     float width = (std::max)(ImGui::GetItemRectSize().x, theme.minimumWidth * impl_->zoom);
     EndTitle();
+    ImGui::PopStyleColor();
+    ImGui::PushStyleColor(ImGuiCol_Text, theme.text);
     const auto drawPins = [&](PinDirection direction) {
         for (const auto& pin : def.pins) {
             if (pin.direction != direction) {
@@ -294,14 +322,7 @@ void NodeEditor::DrawNode(const NodeDef& def) {
     draw->AddRectFilled(rect.Min + offset, rect.Max + offset, theme.shadow, radius);
     draw->AddRectFilled(rect.Min, rect.Max, theme.surface, radius);
     const ImVec2 end(rect.Max.x, node.TitleBarContentRect.Max.y + node.LayoutStyle.Padding.y);
-    const int start = draw->VtxBuffer.Size;
     draw->AddRectFilled(rect.Min, end, header, radius, ImDrawFlags_RoundCornersTop);
-    const auto shade = ImGui::ColorConvertU32ToFloat4(header);
-    const auto tint = [&](float factor) {
-        return ImGui::ColorConvertFloat4ToU32({shade.x * factor, shade.y * factor, shade.z * factor, 1});
-    };
-    ImGui::ShadeVertsLinearColorGradientKeepAlpha(draw, start, draw->VtxBuffer.Size, rect.Min,
-        {rect.Min.x, end.y}, tint(.75f), tint(.32f));
     draw->ChannelsSetCurrent(foreground);
 }
 
@@ -311,7 +332,7 @@ void NodeEditor::DrawWire(const WireDef& wire) {
     const auto base = ImGui::ColorConvertU32ToFloat4(color);
     const auto highlight = ImGui::ColorConvertFloat4ToU32({.4f + .6f * base.x, .4f + .6f * base.y, .4f + .6f * base.z, 1});
     ImNodes::PushColorStyle(ImNodesCol_LinkHovered, highlight);
-    ImNodes::PushColorStyle(ImNodesCol_LinkSelected, highlight);
+    ImNodes::PushColorStyle(ImNodesCol_LinkSelected, theme.selection);
     Link(wire.id, wire.output, wire.input, color, wire.directed);
     ImNodes::PopColorStyle();
     ImNodes::PopColorStyle();
@@ -335,7 +356,8 @@ void NodeEditor::DrawWire(const WireDef& wire) {
     auto* draw = context.CanvasDrawList;
     const int channel = draw->_Splitter._Current;
     draw->ChannelsSetCurrent(0);
-    draw->AddBezierCubic(a, a + bend, b - bend, b, highlight, (theme.wire + theme.emphasis) * impl_->zoom);
+    draw->AddBezierCubic(a, a + bend, b - bend, b,
+        editor.SelectedLinkIndices.contains(index) ? theme.selection : highlight, (theme.wire + theme.emphasis) * impl_->zoom);
     draw->ChannelsSetCurrent(channel);
 }
 
@@ -358,47 +380,132 @@ void NodeEditor::ConnectionFeedback(const std::function<bool(int,int)>& accepts)
     }
 }
 
-int NodeEditor::Palette(const std::vector<PaletteEntry>& entries) {
+NodeEditor::NavigationActions NodeEditor::Navigation(float zoom, bool hasSelection, const LocalizationService& text) {
+    NavigationActions actions;
+    actions.requestedZoom = zoom;
+    // 各Documentが所有するzoomやnode位置に触れず、canvasの前で要求だけ返す。
+    ImGui::PushID(impl_->context);
+    const float fullWidth = (std::max)(1.f, ImGui::GetContentRegionAvail().x);
+    const auto button = [&](std::string_view key, const char* id, bool enabled, bool sameLine, bool selected = false) {
+        const auto label = text.Label(key, id);
+        const float width = (std::min)(fullWidth, ImGui::CalcTextSize(label.c_str(), nullptr, true).x +
+            ImGui::GetStyle().FramePadding.x * 2.f);
+        if (sameLine) {
+            UI::ContinueToolbarRow(width);
+        }
+        ImGui::BeginDisabled(!enabled);
+        if (selected) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+        }
+        const bool pressed = ImGui::Button(label.c_str(), {width, 0.f});
+        if (selected) {
+            UI::DrawSelectionIndicator(true);
+            ImGui::PopStyleColor();
+        }
+        ImGui::EndDisabled();
+        return pressed;
+    };
+    actions.frameAll = button("node.nav.fitAll", "NodeFitAll", true, false);
+    actions.frameSelection = button("node.nav.fitSelection", "NodeFitSelection", hasSelection, true);
+    if (button("node.nav.zoomOut", "NodeZoomOut", zoom > .25f, true)) {
+        actions.requestedZoom = std::clamp(zoom / 1.15f, .25f, 2.f);
+    }
+    if (button("node.nav.zoomIn", "NodeZoomIn", zoom < 2.f, true)) {
+        actions.requestedZoom = std::clamp(zoom * 1.15f, .25f, 2.f);
+    }
+    if (button("node.nav.reset", "NodeZoomReset", true, true)) {
+        actions.requestedZoom = 1.f;
+    }
+    if (button("node.nav.minimap", "NodeMiniMap", true, true, impl_->miniMap)) {
+        impl_->miniMap = !impl_->miniMap;
+    }
+    const auto percent = std::to_string(static_cast<int>(std::round(zoom * 100.f))) + "%";
+    UI::ContinueToolbarRow(ImGui::CalcTextSize(percent.c_str()).x);
+    ImGui::TextDisabled("%s", percent.c_str());
+    ImGui::PopID();
+    return actions;
+}
+
+int NodeEditor::Palette(const std::vector<PaletteEntry>& entries, const LocalizationService* text) {
     auto& search = impl_->search;
+    ImGui::PushID(impl_->context);
     if (ImGui::IsWindowAppearing()) {
-        search.Clear();
+        search.clear();
+        impl_->paletteSearchActive = false;
         ImGui::SetKeyboardFocusHere();
     }
-    search.Draw("##Search nodes", ImGui::GetFontSize() * 15);
-    std::map<std::string, std::vector<const PaletteEntry*>> categories;
-    for (const auto& item : entries) {
-        const auto label = item.name + " " + item.category + " " + item.aliases;
-        if (search.PassFilter(label.c_str())) {
-            categories[item.category].push_back(&item);
-        }
+    const float font = ImGui::GetFontSize();
+    const float width = (std::max)(font*6.f, (std::min)(font*23.f, ImGui::GetMainViewport()->WorkSize.x*.8f));
+    const auto translated = [&](std::string_view key, const char* fallback) {
+        return text ? text->Text(key) : std::string(fallback);
+    };
+    const auto hint = translated("node.palette.search", "Search nodes");
+    const bool wasSearchActive = impl_->paletteSearchActive;
+    UI::SearchBar("NodePaletteSearch", search, hint.c_str(), width);
+    const bool searchActive = ImGui::IsItemActive();
+    impl_->paletteSearchActive = searchActive;
+    const bool enter = ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+    // IME確定やInputTextのEnterがNode生成にならないよう検索欄の操作を分離する。
+    // Enterで入力が終了した場合は先頭結果へfocusを移すだけ。次の明示Enterで選択する。
+    bool focusFirst = enter && wasSearchActive && !searchActive;
+    const bool suppressEnter = enter && (wasSearchActive || searchActive);
+    const auto ranked = RankPaletteEntries(entries, search);
+    ImGui::TextDisabled("%s", (std::to_string(ranked.size()) + " / " + std::to_string(entries.size())).c_str());
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", translated("node.palette.keys", "Tab or arrows to navigate; Enter selects a result.").c_str());
     }
     int result = -1;
-    if (ImGui::BeginChild("Node palette", {ImGui::GetFontSize() * 16,
-        ImGui::GetTextLineHeightWithSpacing() * (std::min)(12.f, 2.f + static_cast<float>(entries.size()))})) {
-        for (const auto& [category, items] : categories) {
-            if (search.IsActive()) {
-                ImGui::SetNextItemOpen(true);
+    if (ImGui::BeginChild("Node palette", {width,
+        ImGui::GetFrameHeightWithSpacing() * (std::min)(12.f, 2.f + static_cast<float>(ranked.size()))},
+        ImGuiChildFlags_Borders)) {
+        const auto draw = [&](const PaletteEntry& item, bool showCategory) {
+            ImGui::PushID(item.key);
+            if (focusFirst) {
+                ImGui::SetKeyboardFocusHere();
+                focusFirst = false;
             }
-            if (ImGui::CollapsingHeader(category.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-                for (const auto* item : items) {
-                    ImGui::PushID(item->key);
-                    if (ImGui::Selectable(item->name.c_str())) {
-                        result = item->key;
+            const auto label = showCategory && !item.category.empty() ? item.name + "  (" + item.category + ")" : item.name;
+            if (ImGui::Selectable((label + "###PaletteItem").c_str()) && !suppressEnter) {
+                result = item.key;
+            }
+            if (ImGui::IsItemHovered() && !item.aliases.empty()) {
+                ImGui::SetTooltip("%s", item.aliases.c_str());
+            }
+            ImGui::PopID();
+        };
+        if (!search.empty()) {
+            // 検索中は全カテゴリ横断の順位を維持。カテゴリ名も併記して由来を見失わない。
+            for (const auto index : ranked) {
+                draw(entries[index], true);
+            }
+        } else {
+            std::map<std::string, std::vector<size_t>> categories;
+            for (const auto index : ranked) {
+                categories[entries[index].category].push_back(index);
+            }
+            for (const auto& [category, items] : categories) {
+                ImGui::PushID(category.c_str());
+                const auto label = category.empty() ? translated("node.palette.other", "Other") : category;
+                if (ImGui::CollapsingHeader((label + "###NodeCategory").c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                    for (const auto index : items) {
+                        draw(entries[index], false);
                     }
-                    ImGui::PopID();
                 }
+                ImGui::PopID();
             }
         }
-        if (categories.empty()) {
-            ImGui::TextDisabled("No matching nodes");
+        if (ranked.empty()) {
+            ImGui::TextDisabled("%s", translated("node.palette.empty", "No matching nodes").c_str());
         }
     }
     ImGui::EndChild();
+    ImGui::PopID();
     if (result >= 0) {
         ImGui::CloseCurrentPopup();
     }
     return result;
 }
+
 
 void NodeEditor::ClearGroups() {
     impl_->groups.clear();
@@ -411,33 +518,100 @@ void NodeEditor::Align(const std::vector<int>& nodes, Alignment alignment) {
 }
 
 void NodeEditor::AddComment(const std::vector<int>& nodes, std::string_view title) {
-    if (nodes.empty()) {
+    auto members = nodes;
+    std::ranges::sort(members);
+    members.erase(std::unique(members.begin(), members.end()), members.end());
+    // 空・同一選択の重複・極端に大きい集合は保存しない。一時コメントの上限を固定する。
+    if (members.empty() || members.size() > 4096 || impl_->groups.size() >= 128 ||
+        std::ranges::any_of(impl_->groups, [&](const auto& group) { return group.members == members; })) {
         return;
     }
     auto& group = impl_->groups.emplace_back();
-    group.members = nodes;
-    const auto length = (std::min)(title.size(), group.title.size() - 1);
+    group.id = impl_->nextGroupId++;
+    group.members = std::move(members);
+    if (title.find_first_not_of(" \t\r\n") == std::string_view::npos) {
+        title = "Comment";
+    }
+    auto length = (std::min)(title.size(), group.title.size() - 1);
+    while (length < title.size() && length > 0 && (static_cast<unsigned char>(title[length]) & 0xc0) == 0x80) {
+        --length;
+    }
     std::copy_n(title.begin(), length, group.title.begin());
     group.title[length] = 0;
 }
 
-void NodeEditor::GroupMenu(const std::vector<int>& nodes) {
-    if (ImGui::MenuItem("Align left", nullptr, false, nodes.size() > 1)) {
+void NodeEditor::PruneComments(const std::vector<int>& validNodes) {
+    // 永続Graphの責務には触れない。Documentが確定したID集合で欠落したmemberのみ落とす。
+    const std::set<int> valid(validNodes.begin(), validNodes.end());
+    for (auto& group : impl_->groups) {
+        std::erase_if(group.members, [&](int id) { return !valid.contains(id); });
+    }
+    std::set<std::vector<int>> seen;
+    std::erase_if(impl_->groups, [&](const auto& group) {
+        return group.members.empty() || !seen.insert(group.members).second;
+    });
+}
+
+size_t NodeEditor::CommentCount() const noexcept {
+    return impl_->groups.size();
+}
+
+bool NodeEditor::MiniMapVisible() const noexcept {
+    return impl_->miniMap;
+}
+
+void NodeEditor::GroupMenu(const std::vector<int>& nodes, const LocalizationService* text) {
+    const auto label = [&](std::string_view key, const char* fallback, const char* id) {
+        return text ? text->Label(key, id) : std::string(fallback) + "###" + id;
+    };
+    ImGui::PushID(impl_->context);
+    if (ImGui::MenuItem(label("node.group.alignLeft", "Align left", "AlignLeft").c_str(), nullptr, false, nodes.size() > 1)) {
         Align(nodes, Alignment::Left);
     }
-    if (ImGui::MenuItem("Align top", nullptr, false, nodes.size() > 1)) {
+    if (ImGui::MenuItem(label("node.group.alignTop", "Align top", "AlignTop").c_str(), nullptr, false, nodes.size() > 1)) {
         Align(nodes, Alignment::Top);
     }
-    if (ImGui::MenuItem("Comment selection", nullptr, false, !nodes.empty())) {
-        AddComment(nodes, "Comment");
+    const auto members = [&] {
+        auto sorted = nodes;
+        std::ranges::sort(sorted);
+        sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
+        return sorted;
+    }();
+    const bool canComment = !members.empty() && members.size() <= 4096 && impl_->groups.size() < 128 &&
+        !std::ranges::any_of(impl_->groups, [&](const auto& group) { return group.members == members; });
+    if (ImGui::MenuItem(label("node.group.create", "Comment selection (session only)", "AddComment").c_str(),
+        nullptr, false, canComment)) {
+        AddComment(members, text ? text->Text("node.group.default") : "Comment");
     }
-    if (!impl_->groups.empty() && ImGui::BeginMenu("Comments")) {
+    if (!impl_->groups.empty() && ImGui::BeginMenu(label("node.group.comments", "Comments (session only)", "Comments").c_str())) {
         for (size_t i = 0; i < impl_->groups.size(); ++i) {
             auto& group = impl_->groups[i];
-            ImGui::PushID(static_cast<int>(i));
-            ImGui::InputText("##Title", group.title.data(), group.title.size());
+            ImGui::PushID(static_cast<int>(group.id));
+            ImGui::SetNextItemWidth(ImGui::GetFontSize()*12.f);
+            ImGui::InputText("###CommentTitle", group.title.data(), group.title.size());
+            if (ImGui::IsItemDeactivatedAfterEdit() && std::string_view(group.title.data()).find_first_not_of(" \t\r\n") ==
+                std::string_view::npos) {
+                const auto fallback = text ? text->Text("node.group.default") : "Comment";
+                const auto count = (std::min)(fallback.size(), group.title.size()-1);
+                std::copy_n(fallback.begin(), count, group.title.begin());
+                group.title[count] = 0;
+            }
+            ImGui::TextDisabled("%zu", group.members.size());
             ImGui::SameLine();
-            const bool remove = ImGui::SmallButton("Remove");
+            if (ImGui::SmallButton(label("node.group.select", "Select members", "SelectMembers").c_str())) {
+                ClearSelection();
+                // 描画済みnodeのみ選択できる。削除/graph再読込の途中でもImNodesへの無効IDを防ぐ。
+                for (const int id : group.members) {
+                    const auto& pool = impl_->context->EditorCtx->Nodes;
+                    const int index = pool.IdMap.GetInt(static_cast<ImGuiID>(id), -1);
+                    if (index >= 0 && index < pool.InUse.Size && pool.InUse[index]) {
+                        SelectNode(id);
+                    }
+                }
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            const bool remove = ImGui::SmallButton(label("node.group.remove", "Remove", "RemoveComment").c_str());
             ImGui::PopID();
             if (remove) {
                 impl_->groups.erase(impl_->groups.begin() + i);
@@ -446,7 +620,9 @@ void NodeEditor::GroupMenu(const std::vector<int>& nodes) {
         }
         ImGui::EndMenu();
     }
+    ImGui::PopID();
 }
+
 
 void NodeEditor::BeginNode(int id, bool error) {
     ImNodes::BeginNode(id);
@@ -628,7 +804,16 @@ float NodeEditor::ZoomAt(float current, float requested, std::array<float, 2> an
     return zoom;
 }
 void NodeEditor::MiniMap(float fraction) {
-    ImNodes::MiniMap(fraction, ImNodesMiniMapLocation_BottomRight);
+    if (!impl_->miniMap || !impl_->canvas) {
+        return;
+    }
+    const auto rect = impl_->context->CanvasRectScreenSpace;
+    // Minimapが小さいcanvasの操作領域を覆わない。表示倍率は実画面のfont基準、zoomに依存させない。
+    if (rect.GetWidth() < impl_->baseFont * 15.f || rect.GetHeight() < impl_->baseFont * 10.f ||
+        !std::isfinite(fraction) || fraction <= 0.f) {
+        return;
+    }
+    ImNodes::MiniMap(std::clamp(fraction, .05f, .3f), ImNodesMiniMapLocation_BottomRight);
 }
 float NodeEditor::FrameAll(const std::vector<Layout>& nodes, std::array<float, 2> size, float zoom) {
     if(nodes.empty() || size[0] <= 0 || size[1] <= 0 || zoom <= 0) {

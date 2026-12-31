@@ -72,19 +72,19 @@ namespace NexusEngine {
         };
         const auto undo=[&] {
             if(undo_.empty()) return;
-            redo_.push_back(graph); graph=std::move(undo_.back()); undo_.pop_back(); positioned_.clear(); document_.Changed();
+            redo_.push_back(graph); graph=std::move(undo_.back()); undo_.pop_back(); editor_.ClearGroups(); positioned_.clear(); document_.Changed();
         };
         const auto redo=[&] {
             if(redo_.empty()) return;
-            undo_.push_back(graph); graph=std::move(redo_.back()); redo_.pop_back(); positioned_.clear(); document_.Changed();
+            undo_.push_back(graph); graph=std::move(redo_.back()); redo_.pop_back(); editor_.ClearGroups(); positioned_.clear(); document_.Changed();
         };
         if(ImGui::Button(text.Text("graph.add").c_str())) ImGui::OpenPopup("AddNode");
         if(ImGui::BeginPopup("AddNode")) {
-            for(auto kind : kinds) {
-                if(ImGui::MenuItem(text.Text(Name(kind)).c_str())) {
-                    const auto pan=editor_.Panning();
-                    addNode(kind,{(80-pan[0])/zoom_,(80-pan[1])/zoom_});
-                }
+            std::vector<UI::PaletteEntry> entries;
+            for(auto kind : kinds) entries.push_back({static_cast<int>(kind),text.Text(Name(kind)),"Pass",Name(kind)});
+            if(const int choice=editor_.Palette(entries,&text); choice>=0) {
+                const auto pan=editor_.Panning();
+                addNode(static_cast<PostProcessNodeKind>(choice),{(80-pan[0])/zoom_,(80-pan[1])/zoom_});
             }
             ImGui::EndPopup();
         }
@@ -107,9 +107,8 @@ namespace NexusEngine {
             redo();
         }
         ImGui::EndDisabled();
-        ImGui::SameLine(); if(ImGui::Button(text.Text("graph.frameAll").c_str())) frameAll=true;
-        ImGui::SameLine(); if(ImGui::Button("100%")) resetZoom=true;
-        ImGui::SameLine(); ImGui::Text("%.0f%%",zoom_*100);
+        const auto nav=editor_.Navigation(zoom_,!editor_.SelectedNodes().empty(),text);
+        frameAll=nav.frameAll;
         if(document_.IsDirty()) { ImGui::SameLine(); ImGui::TextUnformatted("*"); }
         ImGui::TextDisabled("%s",text.Text("graph.help").c_str());
         if(!document_.Status().empty()) {
@@ -271,7 +270,7 @@ namespace NexusEngine {
                     redo();
                 }
                 actions.Menu(!selectedNodes.empty(), !clipboard_.nodes.empty(), true, false);
-                editor_.GroupMenu(editor_.SelectedNodes());
+                editor_.GroupMenu(editor_.SelectedNodes(),&text);
             }
             std::vector<UI::PaletteEntry> entries;
             for (const auto kind : kinds) {
@@ -285,7 +284,7 @@ namespace NexusEngine {
                 }
                 entries.push_back({static_cast<int>(kind), text.Text(Name(kind)), "Pass", Name(kind)});
             }
-            const int choice = editor_.Palette(entries);
+            const int choice = editor_.Palette(entries,&text);
             if (choice >= 0) {
                 const auto count = graph.nodes.size();
                 addNode(static_cast<PostProcessNodeKind>(choice), contextPosition_);
@@ -364,8 +363,15 @@ namespace NexusEngine {
             const std::array<float,2> position{p[0]/drawZoom,p[1]/drawZoom};
             if(std::abs(node.position[0]-position[0])>0.01f || std::abs(node.position[1]-position[1])>0.01f) { node.position=position; document_.Changed(false); }
         }
-        if(frameAll) FrameAll();
-        else if(resetZoom) SetZoom(1,{canvasSize_[0]*0.5f,canvasSize_[1]*0.5f});
+        std::vector<int> validComments;
+        for(const auto& node : graph.nodes) validComments.push_back(node.id);
+        editor_.PruneComments(validComments);
+        if(nav.frameSelection) {
+            std::vector<UI::NodeEditor::Layout> selection;
+            for(const auto& node : graph.nodes) if(positioned_.contains(node.id) && editor_.NodeSelected(node.id)) selection.push_back({node.id,node.position});
+            if(!selection.empty()) { zoom_=editor_.FrameAll(selection,canvasSize_,zoom_); positioned_.clear(); }
+        } else if(frameAll) FrameAll();
+        else if(resetZoom || nav.requestedZoom != drawZoom) SetZoom(resetZoom?1.f:nav.requestedZoom,{canvasSize_[0]*0.5f,canvasSize_[1]*0.5f});
         else if (canvasHovered) {
             const auto result = editor_.ZoomFromWheel(drawZoom, canvasOrigin_);
             if (result != drawZoom) {

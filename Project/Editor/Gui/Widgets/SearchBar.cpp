@@ -12,11 +12,11 @@
 namespace NexusEngine::UI {
     namespace {
         constexpr float kHeight = 16.0f;
-        constexpr float kLeftPadding = 10.0f;
+        constexpr float kLeftPadding = 6.0f;
         constexpr float kIconSize = 14.0f;
-        constexpr float kIconGap = 8.0f;
+        constexpr float kIconGap = 5.0f;
         constexpr float kStroke = 1.5f;
-        constexpr float kRoundingRatio = 0.5f;
+
         constexpr float kCircleRadiusRatio = 0.32f;
         constexpr float kCircleCenterRatio = 0.36f;
         constexpr float kDiagonalRatio = 0.70710678f;
@@ -30,9 +30,9 @@ namespace NexusEngine::UI {
 
         /** @brief 一時的なスタイルをスコープ終了時に必ず復元する。 */
         struct StyleScope {
-            StyleScope(float paddingX, float paddingY, float height, const Theme* theme) {
+            StyleScope(float paddingX, float paddingY, float rounding, const Theme* theme) {
                 ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(paddingX, paddingY));
-                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, height * kRoundingRatio);
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, rounding);
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
                 const auto& style = ImGui::GetStyle();
                 ImGui::PushStyleColor(ImGuiCol_FrameBg, theme ? ToImGui(theme->surface) : style.Colors[ImGuiCol_FrameBg]);
@@ -74,11 +74,17 @@ namespace NexusEngine::UI {
             // InputTextExの長さはint。表現できない入力を切り詰めず、描画を拒否する。
             if(text.size() >= static_cast<std::size_t>(INT_MAX - 1)) return false;
 
-            const float scale = std::max(ImGui::GetWindowDpiScale() * ImGui::GetStyle().FontScaleMain, 0.01f);
+            // EditorStyleのFontScaleMainは既にUI倍率とDPIを含む。ここで
+            // WindowDpiScaleを重ねない。フォントの実寸からも高さを保障する。
+            const auto& baseStyle = ImGui::GetStyle();
+            const float scale = std::max(baseStyle.FontScaleMain, 0.01f);
             const float height = std::max(kHeight * scale, ImGui::GetFontSize() + 2.0f * scale);
-            const float iconSize = kIconSize * scale;
-            const float inputPadding = (kLeftPadding + kIconSize + kIconGap) * scale;
+            const float rounding = std::max(0.f, theme ? theme->controlRounding : baseStyle.FrameRounding);
+            const float iconSize = std::min(kIconSize * scale, height - 2.0f * scale);
             const float actualWidth = std::max(width > 0.0f ? width : ImGui::GetContentRegionAvail().x, 1.0f);
+            const float desiredPadding = (kLeftPadding + kIconGap) * scale + iconSize;
+            const bool showIcon = actualWidth >= desiredPadding * 2.f + ImGui::GetFontSize();
+            const float inputPadding = showIcon ? desiredPadding : std::min(baseStyle.FramePadding.x, actualWidth * .2f);
             const ImVec2 origin = ImGui::GetCursorScreenPos();
             const ImVec2 end(origin.x + actualWidth, origin.y + height);
 
@@ -94,7 +100,7 @@ namespace NexusEngine::UI {
             // 一時vectorを使用する。検索文字列の永続状態は保持しない。
             std::vector<char> buffer(std::max(text.size() + 1, kInitialBufferSize), '\0');
             std::memcpy(buffer.data(), text.data(), text.size());
-            StyleScope style(inputPadding, (height - ImGui::GetFontSize()) * 0.5f, height, theme);
+            StyleScope style(inputPadding, (height - ImGui::GetFontSize()) * 0.5f, rounding, theme);
             // FramePaddingは左右対称。右側にも同じ余白を確保することで、標準の
             // テキスト・選択・カーソルのクリップ処理をそのまま使用できる。
             ImGui::InputTextEx("##SearchInput", hint ? hint : "", buffer.data(),
@@ -110,13 +116,16 @@ namespace NexusEngine::UI {
                 drawList.PushClipRect(origin, end, true);
                 const ImU32 border = active
                     ? (theme ? ImGui::GetColorU32(ToImGui(theme->accent)) : ImGui::GetColorU32(ImGuiCol_CheckMark))
-                    : ImGui::GetColorU32(ImGuiCol_Border);
-                drawList.AddRect(origin, end, border, height * kRoundingRatio, 0, scale);
+                    : (theme ? ImGui::GetColorU32(ToImGui(theme->border)) : ImGui::GetColorU32(ImGuiCol_Border));
+                drawList.AddRect(origin, end, border, rounding, 0, scale);
                 const ImU32 iconColor = theme ? ImGui::GetColorU32(ToImGui(theme->textDisabled))
                                              : ImGui::GetColorU32(ImGuiCol_TextDisabled);
-                DrawMagnifier(drawList, ImVec2(origin.x + kLeftPadding * scale,
-                                              origin.y + (height - iconSize) * 0.5f),
-                              iconSize, iconColor, kStroke * scale);
+                // 狭いセルでは虫眼鏡より入力文字を優先する。InputTextのIDは同じ。
+                if (showIcon) {
+                    DrawMagnifier(drawList, ImVec2(origin.x + kLeftPadding * scale,
+                                                  origin.y + (height - iconSize) * 0.5f),
+                                  iconSize, iconColor, kStroke * scale);
+                }
                 drawList.PopClipRect();
             }
             ImGui::PopID();

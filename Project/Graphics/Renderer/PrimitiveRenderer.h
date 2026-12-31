@@ -23,6 +23,7 @@
 #include "Graphics/Descriptor/ShaderResourceRef.h"
 #include "Graphics/Resource/SamplerDesc.h"
 #include "Graphics/Material/PrimitiveDrawData.h"
+#include "Graphics/Material/MaterialPreviewGraphState.h"
 #include "GraphicsRenderer.h"
 #include "RenderScene.h"
 #include "RenderVisibility.h"
@@ -118,6 +119,15 @@ namespace NexusEngine {
 		[[nodiscard]] Result<void> SetOpticalMaterial(uint32_t slot, const OpticalMaterial& optics);
 		/** GPUの完了後に呼び、メッシュ交換による環境ベイク・描画系の再構築を避ける。 */
 		void ReuseViewResources(PrimitiveRenderer& previous) noexcept;
+        // Opt-in validation for the editor's single-submesh material sphere only,
+        // never the Main renderer or a multiple-material inspection scene.
+        void ValidateThumbnailGraph(uint64_t token, std::shared_ptr<const MaterialGraphProgram> program);
+        void ClearThumbnailGraphValidation() noexcept;
+        MaterialPreviewGraphResult ThumbnailGraphWarmup(uint64_t token) const noexcept;
+        bool ArmThumbnailGraphCapture(uint64_t token) noexcept;
+        MaterialPreviewGraphResult ThumbnailGraphCaptured(uint64_t token) const noexcept;
+        // Only call at an existing GPU-idle asset publication boundary.
+        void RetirePreviewGraphTexturesAfterIdle();
 
 
 		/** \brief Scene所有のCPUモデルと更新済み姿勢を接続する。初期化前に設定し、Shutdownまで保持すること */
@@ -186,6 +196,8 @@ namespace NexusEngine {
         Shader graphVertexShader_;
         GraphicsPipelineDesc graphPipelineDesc_;
         GraphPipelines* FindMaterialGraphPipeline(const MaterialGraphProgram& program, bool dynamicSwitches);
+        MaterialPreviewGraphState thumbnailGraphState_;
+        std::shared_ptr<const MaterialGraphProgram> thumbnailGraphProgram_;
         GraphicsPipeline transparentPipeline_; //< Forwardと同じShaderで深度書込みなしの合成を行う
 		GraphicsPipeline pipeline_; //< Primitive ShaderとPSOの所有者
         GridRenderer grid_;

@@ -21,7 +21,7 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
     for(const auto& state : controller.states) {
         names.push_back(state.name);
     }
-    if (names.size() < controllerGraph_.graphStateNames_.size()) {
+    if (names != controllerGraph_.graphStateNames_ && !controllerGraph_.graphStateNames_.empty()) {
         // 削除で配列由来のノードIDが詰まるため、別ステートへコメントを引き継がない。
         nodeEditor_.ClearGroups();
     }
@@ -29,16 +29,8 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
         nodeEditor_.ClearSelection();
         controllerGraph_.graphStateNames_ = std::move(names);
     }
-    bool frameAll = ImGui::Button("全ノードを表示");
-    ImGui::SameLine();
-    const bool resetZoom = ImGui::Button("100%");
-    ImGui::SameLine();
-    const bool zoomOut = ImGui::Button("-##GraphZoom");
-    ImGui::SameLine();
-    const bool zoomIn = ImGui::Button("+##GraphZoom");
-    ImGui::SameLine();
-    ImGui::Text("%.0f%%", nodeZoom_*100);
-    ImGui::SameLine();
+    const auto nav = nodeEditor_.Navigation(nodeZoom_, !nodeEditor_.SelectedNodes().empty(), context.text);
+    bool frameAll = nav.frameAll;
     if(ImGui::Button("Parameters")) {
         controllerDetailsOpen_ = parameterDetailsOpen_ = true;
         narrowDetailsActive_ = true;
@@ -436,7 +428,7 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
         } else {
             const bool quickAdd = !controllerGraph_.dragPin_ && ImGui::MenuItem("Add State", nullptr, false, controller.states.size() < 1024);
             const bool fromPalette = controller.states.size() < 1024 &&
-                nodeEditor_.Palette({{0, "State", "Animation", "clip transition motion ステート"}}) == 0;
+                nodeEditor_.Palette({{0, "State", "Animation", "clip transition motion ステート"}}, &context.text) == 0;
             if (quickAdd || fromPalette) {
                 AnimatorState state;
                 if(!controller.states.empty()) {
@@ -458,7 +450,7 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
         const auto selection = selectedStates();
         actions.copy |= ImGui::MenuItem("Copy", "Ctrl+C", false, !selection.empty());
         actions.paste |= ImGui::MenuItem("Paste", "Ctrl+V", false, !controllerGraph_.stateClipboard_.empty());
-        nodeEditor_.GroupMenu(selection);
+        nodeEditor_.GroupMenu(selection, &context.text);
         ImGui::EndPopup();
     }
     // 遷移の参照はステート名なので、複製した全ステートの名前を確定してから張り直す。
@@ -547,13 +539,14 @@ void AnimationStudioView::DrawControllerGraph(const EditorContext& context, Anim
     if(openTransition) {
         ImGui::OpenPopup("Transition Settings");
     }
-    if(frameAll) {
+    if(nav.frameSelection) {
+        std::vector<UI::NodeEditor::Layout> selection;
+        for(const auto& layout : layouts) if(nodeEditor_.NodeSelected(layout.id)) selection.push_back(layout);
+        if(!selection.empty()) nodeZoom_ = nodeEditor_.FrameAll(selection,size,drawZoom);
+    } else if(frameAll) {
         nodeZoom_ = nodeEditor_.FrameAll(layouts,size,drawZoom);
-    } else if(resetZoom) {
-        nodeZoom_ = nodeEditor_.ZoomAt(drawZoom,1,{size[0]*.5f,size[1]*.5f});
-    } else if(zoomIn || zoomOut) {
-        const float targetZoom = zoomIn ? drawZoom * 1.15f : drawZoom / 1.15f;
-        nodeZoom_ = nodeEditor_.ZoomAt(drawZoom, targetZoom, {size[0]*.5f,size[1]*.5f});
+    } else if(nav.requestedZoom != drawZoom) {
+        nodeZoom_ = nodeEditor_.ZoomAt(drawZoom, nav.requestedZoom, {size[0]*.5f,size[1]*.5f});
     } else if (hovered) {
         nodeZoom_ = nodeEditor_.ZoomFromWheel(drawZoom, {origin.x, origin.y});
     }

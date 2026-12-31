@@ -1,5 +1,6 @@
 #include "ManagedReloadCommands.h"
 #include "Editor/Core/EditorWorkspace.h"
+#include "Editor/Gui/Icons/EditorIcons.h"
 #include "Platform/Process/Process.h"
 #include "Platform/FileSystem/AtomicFile.h"
 #include "Runtime/Application/ApplicationPaths.h"
@@ -143,8 +144,25 @@ void RegisterManagedReloadCommands(EditorWorkspace& workspace, std::shared_ptr<c
         },
         [build] { return build->beforePlay && build->process.has_value(); }
     });
-    workspace.Menu().RegisterTool({"Reload C#", "project.reloadCSharp"});
-    workspace.Toolbar().RegisterButton("project.reloadCSharp", "Reload C#", "project.reloadCSharp", 130);
+    workspace.Menu().RegisterTool({"project.reloadCSharp", "project.reloadCSharp"});
+    // Reuse the native build/reload glyph and distinguish the languages using
+    // permanent text, while separating both from Play/Pause/Stop.
+    workspace.Toolbar().RegisterSection({"project.reloadCSharp", 130, 4.6f, [](const auto& text, const auto& commands) {
+        constexpr auto command = "project.reloadCSharp";
+        ImGui::BeginDisabled(!commands.CanExecute(command));
+        if(UI::IconTextButton(command, text.Label("project.reloadCSharpShort", "button").c_str())) {
+            commands.Execute(command);
+        }
+        ImGui::EndDisabled();
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::BeginTooltip();
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28);
+            ImGui::TextUnformatted(text.Text("project.reloadCSharp.hint").c_str());
+            if(*commands.Shortcut(command)) ImGui::TextDisabled("%s", commands.Shortcut(command));
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        }
+    }});
     workspace.SetReloadPoller([build, &workspace] { workspace.Report(build->Poll(workspace)); });
     workspace.Toolbar().RegisterSection({"project.managedCompile", 210, 7, [build](const auto&, const auto&) {
         ImGui::TextDisabled("Managed: %s", build->Text());

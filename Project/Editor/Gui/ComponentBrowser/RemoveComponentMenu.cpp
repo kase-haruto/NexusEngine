@@ -1,6 +1,7 @@
 #include "RemoveComponentMenu.h"
 #include "Editor/Gui/Panels/IEditorPanel.h"
 #include "Editor/Gui/Widgets/EditorIconButton.h"
+#include "Editor/Gui/Icons/EditorIcons.h"
 #include "Editor/Core/EditorSession.h"
 #include "Editor/Services/SceneEditService.h"
 #include "Editor/Services/LocalizationService.h"
@@ -9,11 +10,13 @@
 #include <optional>
 
 namespace NexusEngine {
-bool DrawRemoveComponentMenu(const EditorContext& context) {
+bool DrawRemoveComponentMenu(const EditorContext& context, bool compact) {
     std::string chosen;
     std::optional<size_t> occurrence;
     ImGui::BeginDisabled(context.session.IsPlaying());
-    if(ImGui::Button(context.text.Label("edit.removeComponent", "RemoveComponentButton").c_str())) {
+    const auto buttonLabel = context.text.Label("edit.removeComponent", "RemoveComponentButton");
+    const bool pressed = compact ? UI::IconButton("edit.delete", buttonLabel.c_str()) : ImGui::Button(buttonLabel.c_str());
+    if(pressed) {
         ImGui::OpenPopup("RemoveComponent");
     }
     if(ImGui::BeginPopup("RemoveComponent")) {
@@ -82,7 +85,7 @@ bool DrawRemoveComponentMenu(const EditorContext& context) {
     }
     // ImGui scopeを閉じてから、現在のRegistryでIDを再解決してWorldを交換する。
     const auto* type = context.types.Find(chosen);
-    if(type && context.sceneEdits.RemoveComponent(*type, occurrence)) {
+    if(type && context.sceneEdits.RemoveComponentFrom(*type, context.selection.All(), occurrence)) {
         return true;
     }
     NEXUS_LOG_WARNING("Details", context.text.Text("edit.rejected"));

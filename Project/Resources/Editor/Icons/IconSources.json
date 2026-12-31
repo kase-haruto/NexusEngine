@@ -168,22 +168,24 @@
     "color": "#B191DA"
   },
   {
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/category/materialsymbolsoutlined/category_24px.svg",
     "target": "asset_prefab.png",
-    "usage": "asset_prefab",
+    "usage": "Prefab asset / instance",
+    "symbol": "category",
+    "color": "#78ADE3",
     "width": 336,
     "height": 260,
-    "sha256": "ed19d44c9c663bc1b029f1601a074870a41ee786f0d4ee8d0566459ccc4b5277",
-    "monochrome": true,
     "variants": [
       24,
       72,
       256
     ],
-    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/deployed_code_update/default/24px.svg",
-    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/deployed_code_update/default/48px.svg",
-    "symbol": "deployed_code_update",
+    "sha256": "af3f377bb5366f2ee0cebb02b1eba56eddc8236a5eb5f7514f3944888120e6eb",
     "license": "Apache-2.0",
-    "color": "#78ADE3"
+    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
+    "monochrome": true,
+    "sourceFile": "MaterialSymbolsSource/category_24px.svg",
+    "sourceSvgSha256": "2467d4ed0b8f40de9d3c46b2eb0c5f703084885c030e5a71193904062c0b34b7"
   },
   {
     "target": "asset_shader.png",
@@ -1308,21 +1310,23 @@
     "color": "#78ADE3"
   },
   {
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/construction/materialsymbolsoutlined/construction_24px.svg",
     "target": "project.reloadCpp.png",
-    "usage": "C++ Reload",
+    "usage": "Compile/reload native C++ code",
+    "symbol": "construction",
+    "color": "#789DE5",
     "width": 76,
     "height": 104,
-    "sha256": "1148fd6548d7a79529c1d2b887a4233b500f1001aa004e9a106e443caf3e00ca",
-    "monochrome": true,
     "variants": [
       24,
       72
     ],
-    "source": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/refresh/default/24px.svg",
-    "largeSource": "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined/refresh/default/48px.svg",
-    "symbol": "refresh",
+    "sha256": "76b0c3f4bccc821273fe9c2a225aa9e5e697b2481078ddaeb0c235f0bcba9f23",
     "license": "Apache-2.0",
-    "color": "#789DE5"
+    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
+    "monochrome": true,
+    "sourceFile": "MaterialSymbolsSource/construction_24px.svg",
+    "sourceSvgSha256": "0e767ed70b73835986f715e33373b125a65816f66842756ba1bbc4fc36c2c5f6"
   },
   {
     "target": "references.png",
@@ -1971,5 +1975,176 @@
       256
     ],
     "sha256": "30787912f3321101c56c34ff2953ce33ae07cf617930b9a6b80dad405e6dcbfa"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/difference/materialsymbolsoutlined/difference_24px.svg",
+    "target": "runtime.changes.png",
+    "usage": "Review runtime property changes",
+    "symbol": "difference",
+    "color": "#78ADE3",
+    "width": 76,
+    "height": 104,
+    "variants": [
+      24,
+      72
+    ],
+    "sha256": "3cd02dd5d58da5f911b79b2901d45cd57850c9e951eac3368cde92d60c9dc687",
+    "license": "Apache-2.0",
+    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
+    "monochrome": true,
+    "sourceFile": "MaterialSymbolsSource/difference_24px.svg",
+    "sourceSvgSha256": "b80b212b9dd5418cdbcdf6792aea2d9f7c82425a900630b9c94eb09c7d3a06c7"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/settings_backup_restore/materialsymbolsoutlined/settings_backup_restore_24px.svg",
+    "target": "runtime.reset.png",
+    "usage": "Restore runtime property values",
+    "symbol": "settings_backup_restore",
+    "color": "#78ADE3",
+    "width": 76,
+    "height": 104,
+    "variants": [
+      24,
+      72
+    ],
+    "sha256": "1619110bd66fa79dc4460873ef7d0b6511d178372b20c5dcfd373c318711565a",
+    "license": "Apache-2.0",
+    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
+    "monochrome": true,
+    "sourceFile": "MaterialSymbolsSource/settings_backup_restore_24px.svg",
+    "sourceSvgSha256": "3fdba5bbe67a1de808c133e28689406cc09a050e888f08ca65d5d77c1e7485a2"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/keep/materialsymbolsoutlined/keep_24px.svg",
+    "target": "details.pin.png",
+    "usage": "Pin Details to current target",
+    "symbol": "keep",
+    "color": "#78ADE3",
+    "width": 76,
+    "height": 104,
+    "variants": [
+      24,
+      72
+    ],
+    "sha256": "5e512765966d5af154ace52df866890777c8beac1a6e1922a68497dcb07f415c",
+    "license": "Apache-2.0",
+    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
+    "monochrome": true,
+    "sourceFile": "MaterialSymbolsSource/keep_24px.svg",
+    "sourceSvgSha256": "caf56891bf0baa376b4d00d3622fd188829bd37d174c3cfc5d0776c94f7fefe7"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/keep_off/materialsymbolsoutlined/keep_off_24px.svg",
+    "target": "details.unpin.png",
+    "usage": "Unpin Details",
+    "symbol": "keep_off",
+    "color": "#78ADE3",
+    "width": 76,
+    "height": 104,
+    "variants": [
+      24,
+      72
+    ],
+    "sha256": "137d5658ed44d4925904bad34b66df4d57d2dae024ee3dc3bfc0674f6e8c8120",
+    "license": "Apache-2.0",
+    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
+    "monochrome": true,
+    "sourceFile": "MaterialSymbolsSource/keep_off_24px.svg",
+    "sourceSvgSha256": "a50853ee3ebbb3ec839cd32c49202296216d6efe586991e98c6bd304e44bcfdb"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/edit_note/materialsymbolsoutlined/edit_note_24px.svg",
+    "target": "asset.batchEdit.png",
+    "usage": "Edit multiple selected assets",
+    "symbol": "edit_note",
+    "color": "#78ADE3",
+    "width": 76,
+    "height": 104,
+    "variants": [
+      24,
+      72
+    ],
+    "sha256": "8119816bde853f402117be6efa104054c8fb3e82881019701bdeba929381d0c5",
+    "license": "Apache-2.0",
+    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
+    "monochrome": true,
+    "sourceFile": "MaterialSymbolsSource/edit_note_24px.svg",
+    "sourceSvgSha256": "251e013d6996774f8f878d957e50c22bbbf5dc13665a0035eff39258c9b49915"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/fact_check/materialsymbolsoutlined/fact_check_24px.svg",
+    "target": "asset.health.png",
+    "usage": "Inspect asset health",
+    "symbol": "fact_check",
+    "color": "#78ADE3",
+    "width": 76,
+    "height": 104,
+    "variants": [
+      24,
+      72
+    ],
+    "sha256": "bc0e6f1eff9592989254a846bb0259bd47eec11e6584eacb4fece6225cf4e33b",
+    "license": "Apache-2.0",
+    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
+    "monochrome": true,
+    "sourceFile": "MaterialSymbolsSource/fact_check_24px.svg",
+    "sourceSvgSha256": "5b869147b842c3cf1f7e5d0bb758fd2a218a6d68097147d744d13230200cb2af"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/circle/materialsymbolsoutlined/circle_24px.svg",
+    "target": "place.sphere.png",
+    "usage": "Place sphere",
+    "symbol": "circle",
+    "color": "#78ADE3",
+    "width": 76,
+    "height": 104,
+    "variants": [
+      24,
+      72
+    ],
+    "sha256": "3c82a38c1f0a8f6a89d3610863d58f0ff31768049653fef458920c5bb78f0be1",
+    "license": "Apache-2.0",
+    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
+    "monochrome": true,
+    "sourceFile": "MaterialSymbolsSource/circle_24px.svg",
+    "sourceSvgSha256": "adf550b8d06942c7a6d77e650b0279ccdb6cc888761dcb4d1e860105c623fcaf"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/crop_square/materialsymbolsoutlined/crop_square_24px.svg",
+    "target": "place.plane.png",
+    "usage": "Place plane / flat blockout slab",
+    "symbol": "crop_square",
+    "color": "#78ADE3",
+    "width": 76,
+    "height": 104,
+    "variants": [
+      24,
+      72
+    ],
+    "sha256": "09da92a09fb2e54420fa2743f57fda15d861bb4ce0cfdc0816889547bea99e9c",
+    "license": "Apache-2.0",
+    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
+    "monochrome": true,
+    "sourceFile": "MaterialSymbolsSource/crop_square_24px.svg",
+    "sourceSvgSha256": "e646fa0e75777633f7c4f00942aaf6350cd1378dc55f8ba08d3c3d2017e56e21"
+  },
+  {
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web/change_history/materialsymbolsoutlined/change_history_24px.svg",
+    "target": "place.cone.png",
+    "usage": "Place cone",
+    "symbol": "change_history",
+    "color": "#78ADE3",
+    "width": 76,
+    "height": 104,
+    "variants": [
+      24,
+      72
+    ],
+    "sha256": "3f8ef3c7d19f3c58720b0d27b29717fb2e970456032477312ada253914459969",
+    "license": "Apache-2.0",
+    "sourceCommit": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
+    "monochrome": true,
+    "sourceFile": "MaterialSymbolsSource/change_history_24px.svg",
+    "sourceSvgSha256": "ba240a6f9fb79e6a8622c526719ba848f9344df771ab1c628ca57dc7e926aa74"
   }
 ]

@@ -652,6 +652,7 @@ namespace NexusEngine {
 		// PipelineとBufferはいずれもDevice依存なので、GraphicsSystemがDeviceより先に呼び出す。
 
 		model_.Shutdown();
+        ClearThumbnailGraphValidation();
         graphCompileJobs_.clear();
         graphParameterBuffer_.Shutdown();
         graphTextures_.clear();
@@ -703,7 +704,60 @@ namespace NexusEngine {
         data.poseBuffer = *written;
         return data;
     }
+    void PrimitiveRenderer::ValidateThumbnailGraph(uint64_t token, std::shared_ptr<const MaterialGraphProgram> program) {
+        if (thumbnailGraphState_.Token() == token && thumbnailGraphProgram_ == program) {
+            return;
+        }
+        thumbnailGraphProgram_ = std::move(program);
+        if (thumbnailGraphProgram_) {
+            thumbnailGraphState_.Begin(token);
+        } else {
+            thumbnailGraphState_.Reset();
+        }
+    }
+
+    void PrimitiveRenderer::ClearThumbnailGraphValidation() noexcept {
+        thumbnailGraphProgram_.reset();
+        thumbnailGraphState_.Reset();
+    }
+
+    MaterialPreviewGraphResult PrimitiveRenderer::ThumbnailGraphWarmup(uint64_t token) const noexcept {
+        return thumbnailGraphState_.Warmup(token);
+    }
+
+    bool PrimitiveRenderer::ArmThumbnailGraphCapture(uint64_t token) noexcept {
+        return thumbnailGraphState_.ArmCapture(token);
+    }
+
+    MaterialPreviewGraphResult PrimitiveRenderer::ThumbnailGraphCaptured(uint64_t token) const noexcept {
+        return thumbnailGraphState_.Captured(token);
+    }
+
+    void PrimitiveRenderer::RetirePreviewGraphTexturesAfterIdle() {
+        // These are graph-only textures allocated under independent resource IDs.
+        // At the caller's existing idle boundary, any retained graph descriptor is safe to release.
+        std::erase_if(modelTextures_, [&](const auto& entry) {
+            return std::ranges::any_of(graphTextures_, [&](const auto& graph) {
+                return graph.second == entry.second;
+            });
+        });
+        graphTextures_.clear();
+    }
+
 	void PrimitiveRenderer::Render(GraphicsContext& context) {
+        auto* graphValidation = thumbnailGraphState_.Active() ? &thumbnailGraphState_ : nullptr;
+        // Every return path (including zero drawable geometry) reports the frame outcome.
+        struct GraphValidationFrame {
+            MaterialPreviewGraphState* state;
+            ~GraphValidationFrame() {
+                if (state) {
+                    state->EndFrame();
+                }
+            }
+        } graphValidationFrame{graphValidation};
+        if (graphValidation) {
+            graphValidation->BeginFrame();
+        }
         const auto cpuOptimization = cpuOptimizationSettings_;
         visibilityStatistics_ = {};
 		optics_.ClearFrameOutputs();
@@ -888,6 +942,9 @@ namespace NexusEngine {
                 if (resource) {
                     packedGraphParameters[first + binding.index][0] = std::bit_cast<float>(*resource);
                 } else {
+                    if (graphValidation && thumbnailGraphProgram_.get() == &program) {
+                        graphValidation->NoteFailure();
+                    }
                     NEXUS_LOG_ERROR("MaterialGraph", resource.error().GetMessageText());
                 }
             }
@@ -969,8 +1026,14 @@ namespace NexusEngine {
             const auto bytes = std::as_bytes(std::span(packedGraphParameters));
             const auto uploaded = graphParameterBuffer_.Write(*resources_, frameIndex,
                 {reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()});
-            if (uploaded) graphParameterIndex = *uploaded;
-            else NEXUS_LOG_ERROR("MaterialGraph", uploaded.error().GetMessageText());
+            if (uploaded) {
+                graphParameterIndex = *uploaded;
+            } else {
+                if (graphValidation && thumbnailGraphProgram_ && !thumbnailGraphProgram_->parameters.empty()) {
+                    graphValidation->NoteFailure();
+                }
+                NEXUS_LOG_ERROR("MaterialGraph", uploaded.error().GetMessageText());
+            }
         }
         const auto setGraphInputs = [&](PrimitiveDrawData& data, const PrimitiveRenderItem& object, uint32_t slot,
                                         const MaterialGraphProgram* partProgram = nullptr) {
@@ -1282,6 +1345,7 @@ namespace NexusEngine {
             float depth;
             GraphicsPipeline* pipeline;
             size_t objectIndex;
+            bool exactThumbnailGraph = false;
         };
         const auto countDraw = [&](size_t objectIndex, uint32_t indexCount, bool meshDispatch = false) {
             if (!objectNodes[objectIndex].submitted) {
@@ -1423,6 +1487,25 @@ namespace NexusEngine {
                             setGraphInputs(drawData_, object, submesh.materialSlot, part ? program : nullptr);
                             graph = frameGraphPipeline(*program, drawData_.graphParameters[3] != 0);
                         }
+                        bool exactThumbnailGraph = false;
+                        if (graphValidation && program && thumbnailGraphProgram_.get() == program) {
+                            // FindMaterialGraphPipeline may deliberately draw an older fallback PSO.
+                            // A gallery image is valid only with the exact current program.
+                            const bool dynamic = drawData_.graphParameters[3] != 0;
+                            const auto& source = dynamic ? program->dynamicSwitchSource : program->pixelSource;
+                            const bool cooked = !(dynamic ? program->cookedDynamicSwitch : program->cookedPixel).empty();
+                            const auto key = std::pair{cooked, source};
+                            const auto exact = materialGraphPipelines_.find(key);
+                            exactThumbnailGraph = graph && exact != materialGraphPipelines_.end() &&
+                                exact->second.get() == graph;
+                            if (!exactThumbnailGraph) {
+                                const auto failed = graphFailures_.find(key);
+                                if ((failed != graphFailures_.end() && failed->second > std::chrono::steady_clock::now()) ||
+                                    (!program->parameters.empty() && graphParameterIndex == 0)) {
+                                    graphValidation->NoteFailure();
+                                }
+                            }
+                        }
 
                         const auto        drawDataBytes = std::as_bytes(std::span(&drawData_, 1));
 						if(drawIndex == drawBuffers_.size()) {
@@ -1467,7 +1550,7 @@ namespace NexusEngine {
                             // 深度書込みは不透明パスで完了させ、透明DrawはView空間の奥から合成する。
                             const auto view = Multiply(world, renderScene_->camera->viewMatrix);
                             transparentDraws.push_back({mesh, &drawBuffer, submesh, view.At(3, 2),
-                                graph ? &graph->blend : &transparentPipeline_, objectIndex});
+                                graph ? &graph->blend : &transparentPipeline_, objectIndex, exactThumbnailGraph});
                             continue;
                         }
 						////////////////////////////////////////////////////////////////////////////////
@@ -1502,6 +1585,9 @@ namespace NexusEngine {
 						context.DrawIndexed(
 							submesh.indexCount, 1, submesh.firstIndex, submesh.vertexOffset, 0);
                         countDraw(objectIndex, submesh.indexCount);
+                        if (exactThumbnailGraph) {
+                            graphValidation->NoteExactDraw();
+                        }
                         }
 
 					}
@@ -1532,6 +1618,9 @@ namespace NexusEngine {
                 }
                 context.DrawIndexed(draw.submesh.indexCount, 1, draw.submesh.firstIndex, draw.submesh.vertexOffset, 0);
                 countDraw(draw.objectIndex, draw.submesh.indexCount);
+                if (draw.exactThumbnailGraph && graphValidation) {
+                    graphValidation->NoteExactDraw();
+                }
             }
         }
         auto outlined = selectionOutline_.Render(context, selectionDraws_);

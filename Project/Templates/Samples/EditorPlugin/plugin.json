@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "id": "counterexample",
+  "name": "Counter Example",
+  "library": "bin/CounterExample.dll"
+}

@@ -1,3 +1,4 @@
+#include "Editor/Gui/EditorChrome.h"
 namespace {
 void ViewportPreviewTests() {
     Fixture f;
@@ -84,150 +85,188 @@ void ViewportPreviewOverlayTests() {
     ImGui::CreateContext();
     auto& io = ImGui::GetIO(); io.DisplaySize = {1200,850}; io.DeltaTime = 1.0f/60; io.IniFilename = nullptr;
     unsigned char* pixels; int w,h; io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h); io.Fonts->SetTexID(1);
+    EditorToolbarRegistry toolbar;
+    bool sceneToolbar = true;
+    tools.RegisterToolbar(toolbar, [&] { return sceneToolbar; });
     const auto frame = [&](ImVec2 mouse, bool down, float windowWidth = 1050, float fontScale = 1) {
-        io.AddMousePosEvent(mouse.x,mouse.y); io.AddMouseButtonEvent(0,down);
-        ImGui::NewFrame(); ImGui::SetNextWindowPos({0,0}); ImGui::SetNextWindowSize({windowWidth,750});
-        ImGui::Begin("PreviewTest"); ImGui::SetWindowFontScale(fontScale); panel.Draw(context); ImGui::End(); ImGui::Render();
+        io.AddMousePosEvent(mouse.x, mouse.y);
+        io.AddMouseButtonEvent(0, down);
+        io.DisplaySize.x = windowWidth;
+        ImGui::GetStyle().FontScaleMain = fontScale;
+        ImGui::NewFrame();
+        DrawEditorToolbar(text, commands, "Preview test", false, f.session.IsPlaying(), false, toolbar);
+        ImGui::SetNextWindowPos({0, toolbar.Height() + 4});
+        ImGui::SetNextWindowSize({windowWidth, 750});
+        ImGui::Begin("PreviewTest");
+        panel.Draw(context);
+        ImGui::End();
+        ImGui::Render();
     };
-    frame({-100,-100}, false); frame({-100,-100}, false);
-    frame({-100,-100}, false);
-    ImGuiWindow* shelf = nullptr;
-    ImGuiWindow* headerWindow = nullptr;
-    for(auto* window : ImGui::GetCurrentContext()->Windows) {
-        if(std::strstr(window->Name,"/ViewportToolShelf_")) shelf = window;
-        if(std::strstr(window->Name,"/ViewportHeader_")) headerWindow = window;
+    for (int i = 0; i < 3; ++i) {
+        frame({-100, -100}, false);
     }
-    assert(shelf && shelf->Active && headerWindow && headerWindow->Active);
-    assert(shelf->Size.x < 50 && headerWindow->Size.x < 180);
-    // 端数DPIでも十分なViewport幅があるときはHeaderの4組が一列に収まる。
-    for(float scale : {1.f, 1.25f, 1.5f, 1.75f, 2.f}) {
-        for(int index = 0; index < 3; ++index) {
-            frame({-100,-100}, false, 1050, scale);
-        }
-        const auto style = UI::CurrentEditorTheme().viewportTools;
-        const float rowHeight = (style.button + style.padding * 2) * headerWindow->WindowPadding.x / style.padding;
-        assert(headerWindow->Size.y <= std::ceil(rowHeight) + 3);
-        assert(!headerWindow->ScrollbarX && !headerWindow->ScrollbarY);
-    }
-    frame({-100,-100}, false); frame({-100,-100}, false); frame({-100,-100}, false);
+    auto* toolbarWindow = ImGui::FindWindowByName("###EditorToolbar");
     auto* sceneWindow = ImGui::FindWindowByName("PreviewTest");
+    assert(toolbarWindow && toolbarWindow->Active && sceneWindow && sceneWindow->Active);
+    const auto oldOverlaysAbsent = [&] {
+        for (auto* window : ImGui::GetCurrentContext()->Windows) {
+            if (std::strstr(window->Name, "/ViewportToolShelf_") || std::strstr(window->Name, "/ViewportHeader_")) {
+                assert(!window->Active);
+            }
+        }
+    };
+    oldOverlaysAbsent();
+    // Every font scale still uses the one global toolbar; no second overlay or clipped sidebar.
+    for (float scale : {1.f, 1.25f, 1.5f, 1.75f, 2.f}) {
+        for (int i = 0; i < 3; ++i) {
+            frame({-100, -100}, false, 1050, scale);
+        }
+        assert(toolbarWindow->Size.y > 0.f && !toolbarWindow->ScrollbarX && !toolbarWindow->ScrollbarY);
+        assert(sceneWindow->Pos.y >= toolbarWindow->Pos.y + toolbarWindow->Size.y);
+        oldOverlaysAbsent();
+    }
+    for (int i = 0; i < 3; ++i) {
+        frame({-100, -100}, false);
+    }
     const auto sceneExtent = sceneWindow->WorkRect.GetSize();
-    const auto renderExtent = std::pair{renderWidth,renderHeight};
-    assert(shelf->Pos.x >= sceneWindow->WorkRect.Min.x && headerWindow->Pos.x+headerWindow->Size.x <= sceneWindow->WorkRect.Max.x);
+    const auto renderExtent = std::pair{renderWidth, renderHeight};
+    const auto normalToolbarHeight = toolbar.Height();
+    const auto toolId = [&](const char* id) {
+        return ImHashStr("##Tool", 0, ImHashStr(id, 0, ImHashStr("viewport.tools", 0, toolbarWindow->ID)));
+    };
     const auto chooseTool = [&](const char* id, int mode) {
-        ImGui::FocusWindow(shelf);
-        ImGui::ActivateItemByID(ImHashStr("##Tool",0,ImHashStr(id,0,shelf->ID)));
-        frame({-100,-100},false); frame({-100,-100},false);
+        ImGui::FocusWindow(toolbarWindow);
+        ImGui::ActivateItemByID(toolId(id));
+        frame({-100, -100}, false);
+        frame({-100, -100}, false);
         assert(std::get<int64_t>(tools.CaptureForReinstancing().At("mode").data) == mode);
         assert(tools.ToolRegistry().Commands().IsChecked(id));
         assert(f.session.GetSelection() == other && !tools.IsManipulating());
     };
-    chooseTool("viewport.select",-1); chooseTool("viewport.translate",0);
-    chooseTool("viewport.rotate",1); chooseTool("viewport.scale",2);
-    // アイコンの通常・有効・無効画像は、Controllerの実際の選択状態へ追従する。
-    UI::SetEditorIcon("viewport.translate",ImTextureRef(static_cast<ImTextureID>(71)));
-    UI::SetEditorIcon("viewport.translate.active",ImTextureRef(static_cast<ImTextureID>(72)));
-    const auto shelfHasTexture = [&](ImTextureID id) {
-        for(const auto& command : shelf->DrawList->CmdBuffer) if(command.GetTexID() == id && command.ElemCount) return true;
+    chooseTool("viewport.select", -1);
+    chooseTool("viewport.translate", 0);
+    chooseTool("viewport.rotate", 1);
+    chooseTool("viewport.scale", 2);
+    UI::SetEditorIcon("viewport.translate", ImTextureRef(static_cast<ImTextureID>(71)));
+    UI::SetEditorIcon("viewport.translate.active", ImTextureRef(static_cast<ImTextureID>(72)));
+    const auto toolbarHasTexture = [&](ImTextureID id) {
+        for (const auto& command : toolbarWindow->DrawList->CmdBuffer) {
+            if (command.GetTexID() == id && command.ElemCount) {
+                return true;
+            }
+        }
         return false;
     };
-    chooseTool("viewport.translate",0); assert(shelfHasTexture(72) && !shelfHasTexture(71));
-    chooseTool("viewport.rotate",1); assert(shelfHasTexture(71) && !shelfHasTexture(72));
-    UI::SetEditorIcon("viewport.translate.inactive",ImTextureRef(static_cast<ImTextureID>(73)));
-    frame({-100,-100},false); assert(shelfHasTexture(73) && !shelfHasTexture(71));
+    chooseTool("viewport.translate", 0);
+    assert(toolbarHasTexture(72) && !toolbarHasTexture(71));
+    chooseTool("viewport.rotate", 1);
+    assert(toolbarHasTexture(71) && !toolbarHasTexture(72));
+    UI::SetEditorIcon("viewport.translate.inactive", ImTextureRef(static_cast<ImTextureID>(73)));
+    frame({-100, -100}, false);
+    assert(toolbarHasTexture(73) && !toolbarHasTexture(71));
     UI::ClearEditorIcons();
-    // Shelfへのマウス操作は背後の選択を変更しない。表示を展開してもSceneの画像領域は不変。
-    const ImVec2 toggle{shelf->WorkRect.Min.x+8,shelf->WorkRect.Min.y+5};
-    frame(toggle,false); frame(toggle,true); frame(toggle,false); frame({-100,-100},false);
-    assert(shelf->Size.x > 80 && f.session.GetSelection() == other);
-    assert(sceneWindow->WorkRect.GetSize().x == sceneExtent.x && sceneWindow->WorkRect.GetSize().y == sceneExtent.y);
-    assert((std::pair{renderWidth,renderHeight} == renderExtent));
-    ImGui::FocusWindow(shelf); ImGui::ActivateItemByID(shelf->GetID("###ExpandShelf"));
-    frame({-100,-100},false); frame({-100,-100},false);
-    assert(shelf->Size.x < 50);
-    // DescriptorとCommandの登録だけで新ToolがShelfへ現れる。
+    assert(sceneWindow->WorkRect.GetSize().x == sceneExtent.x);
+    assert(sceneWindow->WorkRect.GetSize().y == sceneExtent.y);
+    assert((std::pair{renderWidth, renderHeight} == renderExtent));
+
+    // A dynamically registered tool remains reachable through the same registry.
     int extensionRuns = 0;
-    assert(tools.RegisterTool({"viewport.measure","viewport.measure","viewport.measure","debug",ViewportToolGlyph::Other,0,"",{}},[&] { ++extensionRuns; }));
+    assert(tools.RegisterTool({"viewport.measure","viewport.measure","viewport.measure","debug",ViewportToolGlyph::Other,0,"",{}}, [&] { ++extensionRuns; }));
     assert(!tools.RegisterTool({"viewport.measure","viewport.measure","viewport.measure","debug",ViewportToolGlyph::Other,0,"",{}}));
     assert(!tools.RegisterTool({"viewport.conflict","viewport.measure","viewport.measure","debug",ViewportToolGlyph::Other,ImGuiKey_W,"W",{}}));
-    frame({-100,-100},false); frame({-100,-100},false);
-    chooseTool("viewport.measure",-1); assert(extensionRuns == 1);
-    assert(!tools.ToolRegistry().Commands().IsChecked("viewport.scale"));
-    chooseTool("viewport.translate",0);
-    // 既存のW/E/RをShelfでToolを選択した後も使える。Popup入力中にはDispatchしない。
-    for(const auto& [key,mode] : {std::pair{ImGuiKey_E,1},{ImGuiKey_R,2},{ImGuiKey_W,0}}) {
-        io.AddKeyEvent(key,true); frame({-100,-100},false); frame({-100,-100},false);
-        assert(std::get<int64_t>(tools.CaptureForReinstancing().At("mode").data) == mode);
-        io.AddKeyEvent(key,false); frame({-100,-100},false);
+    frame({-100, -100}, false);
+    frame({-100, -100}, false);
+    chooseTool("viewport.measure", -1);
+    assert(extensionRuns == 1 && !tools.ToolRegistry().Commands().IsChecked("viewport.scale"));
+    chooseTool("viewport.translate", 0);
+
+    // Toolbar focus replaces the old shelf-child focus; viewport shortcuts still work.
+    for (auto* focus : {toolbarWindow, sceneWindow}) {
+        ImGui::FocusWindow(focus);
+        for (const auto& [key, mode] : {std::pair{ImGuiKey_E,1},{ImGuiKey_R,2},{ImGuiKey_W,0}}) {
+            io.AddKeyEvent(key, true);
+            frame({-100, -100}, false);
+            frame({-100, -100}, false);
+            assert(std::get<int64_t>(tools.CaptureForReinstancing().At("mode").data) == mode);
+            io.AddKeyEvent(key, false);
+            frame({-100, -100}, false);
+        }
     }
-    const auto headerAction = [&](int scope,const char* item) {
-        ImGui::FocusWindow(headerWindow);
-        ImGui::ActivateItemByID(ImHashStr(item,0,ImHashData(&scope,sizeof(scope),headerWindow->ID)));
-        frame({-100,-100},false); frame({-100,-100},false);
+    // Workspace visibility is independent of layout and current tool state.
+    sceneToolbar = false;
+    frame({-100, -100}, false);
+    frame({-100, -100}, false);
+    ImGui::FocusWindow(toolbarWindow);
+    ImGui::ActivateItemByID(toolId("viewport.measure"));
+    frame({-100, -100}, false);
+    frame({-100, -100}, false);
+    assert(extensionRuns == 1 && tools.ToolRegistry().Commands().IsChecked("viewport.translate"));
+    sceneToolbar = true;
+    frame({-100, -100}, false);
+    frame({-100, -100}, false);
+
+    const auto settingAction = [&](const char* section, const char* item) {
+        ImGui::FocusWindow(toolbarWindow);
+        ImGui::ActivateItemByID(ImHashStr(item, 0, ImHashStr(section, 0, toolbarWindow->ID)));
+        frame({-100, -100}, false);
+        frame({-100, -100}, false);
     };
-    const float expandedHeaderWidth = headerWindow->Size.x;
-    ImGui::FocusWindow(headerWindow); ImGui::ActivateItemByID(headerWindow->GetID("###CollapseOverlay"));
-    frame({-100,-100},false); frame({-100,-100},false); frame({-100,-100},false);
-    assert(headerWindow->Size.x < expandedHeaderWidth*.5f);
-    assert((std::pair{renderWidth,renderHeight} == renderExtent));
-    ImGui::FocusWindow(headerWindow); ImGui::ActivateItemByID(headerWindow->GetID("###CollapseOverlay"));
-    frame({-100,-100},false); frame({-100,-100},false); frame({-100,-100},false);
-    assert(std::abs(headerWindow->Size.x-expandedHeaderWidth) < 1);
-    headerAction(3,"##Space");
+    settingAction("viewport.submesh", "##Submesh");
+    assert(tools.SubmeshMode());
+    settingAction("viewport.submesh", "##Submesh");
+    assert(!tools.SubmeshMode());
+    settingAction("viewport.space", "##Space");
     assert(!std::get<bool>(tools.CaptureForReinstancing().At("localSpace").data));
-    headerAction(3,"##Space");
+    settingAction("viewport.space", "##Space");
     assert(std::get<bool>(tools.CaptureForReinstancing().At("localSpace").data));
-    headerAction(4,"##Snap");
+    settingAction("viewport.snap", "##Snap");
     assert(std::get<bool>(tools.CaptureForReinstancing().At("snapping").data));
     assert(ImGui::GetCurrentContext()->OpenPopupStack.empty());
-    headerAction(4,"##Snap");
+    settingAction("viewport.snap", "##Snap");
     assert(!std::get<bool>(tools.CaptureForReinstancing().At("snapping").data));
-    headerAction(5,"##View");
+    settingAction("viewport.camera", "##View");
     assert(ImGui::GetCurrentContext()->OpenPopupStack.empty());
-    headerAction(6,"##Display");
+    settingAction("viewport.display", "##Display");
     assert(!std::get<bool>(tools.CaptureForReinstancing().At("gizmo").data));
-    assert(ImGui::GetCurrentContext()->OpenPopupStack.empty());
-    headerAction(6,"##Display");
-    const int snapScope = 4;
-    ImGui::FocusWindow(headerWindow);
-    ImGui::ActivateItemByID(ImHashStr("##SnapDetails",0,ImHashData(&snapScope,sizeof(snapScope),headerWindow->ID)));
-    frame({-100,-100},false); frame({-100,-100},false);
-    assert(!ImGui::GetCurrentContext()->OpenPopupStack.empty());
-    assert(f.session.GetSelection() == other && !tools.IsManipulating());
-    auto* settingsPopup = ImGui::GetCurrentContext()->OpenPopupStack.back().Window;
+    settingAction("viewport.display", "##Display");
+    assert(std::get<bool>(tools.CaptureForReinstancing().At("gizmo").data));
+
     const auto verifyDetailPosition = [&] {
+        assert(!ImGui::GetCurrentContext()->OpenPopupStack.empty());
         auto* popup = ImGui::GetCurrentContext()->OpenPopupStack.back().Window;
-        const float gap = UI::CurrentEditorTheme().viewportTools.detailPopupGap*ImGui::GetFontSize()/18;
-        assert(popup && popup->Pos.y >= headerWindow->Pos.y+headerWindow->Size.y+gap-1);
+        const float gap = UI::CurrentEditorTheme().viewportTools.detailPopupGap * ImGui::GetFontSize() / 18.f;
+        assert(popup && popup->Pos.y >= toolbarWindow->Pos.y + toolbarWindow->Size.y + gap - 1);
+        assert(popup->Pos.x >= -1 && popup->Pos.x + popup->Size.x <= io.DisplaySize.x + 1);
+        return popup;
     };
-    verifyDetailPosition();
+    settingAction("viewport.submesh", "##SubmeshDetails");
+    static_cast<void>(verifyDetailPosition());
+    ImGui::ClosePopupToLevel(0, true);
+    frame({-100, -100}, false);
+    settingAction("viewport.snap", "##SnapDetails");
+    auto* settingsPopup = verifyDetailPosition();
+    assert(f.session.GetSelection() == other && !tools.IsManipulating());
     ImGui::ActivateItemByID(settingsPopup->GetID(text.Text("viewport.snapEnabled").c_str()));
-    frame({-100,-100},false);
+    frame({-100, -100}, false);
     assert(std::get<bool>(tools.CaptureForReinstancing().At("snapping").data));
-    io.AddKeyEvent(ImGuiKey_E,true); frame({-100,-100},false);
+    io.AddKeyEvent(ImGuiKey_E, true);
+    frame({-100, -100}, false);
     assert(std::get<int64_t>(tools.CaptureForReinstancing().At("mode").data) == 0);
-    io.AddKeyEvent(ImGuiKey_E,false); frame({-100,-100},false);
-    ImGui::ClosePopupToLevel(0,true); frame({-100,-100},false);
-    headerAction(5,"##ViewDetails");
-    assert(!ImGui::GetCurrentContext()->OpenPopupStack.empty());
-    verifyDetailPosition();
-    // Popup表示中も同じ矢印をマウスでクリックして閉じられる。
-    const auto chromeStyle = UI::CurrentEditorTheme().viewportTools;
-    const float chromeScale = ImGui::GetFontSize()/18;
-    const float pairWidth = (chromeStyle.button+chromeStyle.detailArrowWidth)*chromeScale;
-    const ImVec2 viewArrow{headerWindow->WorkRect.Min.x+(chromeStyle.detailArrowWidth+chromeStyle.spacing)*chromeScale+
-        2*(pairWidth+chromeStyle.spacing*chromeScale)+(chromeStyle.button+chromeStyle.detailArrowWidth*.5f)*chromeScale,
-        headerWindow->WorkRect.Min.y+chromeStyle.button*chromeScale*.5f};
-    frame(viewArrow,false); frame(viewArrow,true); frame(viewArrow,false);
-    assert(ImGui::GetCurrentContext()->OpenPopupStack.empty());
-    headerAction(6,"##DisplayDetails");
-    assert(!ImGui::GetCurrentContext()->OpenPopupStack.empty());
-    verifyDetailPosition();
-    settingsPopup = ImGui::GetCurrentContext()->OpenPopupStack.back().Window;
+    io.AddKeyEvent(ImGuiKey_E, false);
+    frame({-100, -100}, false);
+    ImGui::ClosePopupToLevel(0, true);
+    frame({-100, -100}, false);
+    settingAction("viewport.camera", "##ViewDetails");
+    static_cast<void>(verifyDetailPosition());
+    ImGui::ClosePopupToLevel(0, true);
+    frame({-100, -100}, false);
+    settingAction("viewport.display", "##DisplayDetails");
+    settingsPopup = verifyDetailPosition();
     ImGui::ActivateItemByID(settingsPopup->GetID(text.Text("viewport.guides").c_str()));
-    frame({-100,-100},false);
+    frame({-100, -100}, false);
     assert(!std::get<bool>(tools.CaptureForReinstancing().At("guides").data));
-    ImGui::ClosePopupToLevel(0,true); frame({-100,-100},false);
+    ImGui::ClosePopupToLevel(0, true);
+    frame({-100, -100}, false);
     ImGuiWindow* preview = nullptr;
     for(auto* window : ImGui::GetCurrentContext()->Windows)
         if(std::strstr(window->Name,"/CameraPreview_")) preview = window;
@@ -282,9 +321,42 @@ void ViewportPreviewOverlayTests() {
     frame({-100,-100},false);
     assert(!f.session.GetCameraPreview().IsValid());
     assert(!viewport.IsCameraPreviewVisible());
-    frame({-100,-100}, false, 260); frame({-100,-100}, false, 260); frame({-100,-100}, false, 260);
-    assert(shelf->Active && headerWindow->Active);
-    assert(headerWindow->Pos.x >= shelf->Pos.x+shelf->Size.x && headerWindow->Pos.x+headerWindow->Size.x <= 260);
+    for (int i = 0; i < 4; ++i) {
+        frame({-100, -100}, false, 260, 1.5f);
+    }
+    oldOverlaysAbsent();
+    assert(toolbar.Height() > normalToolbarHeight);
+    assert(toolbarWindow->Size.x <= 260 && !toolbarWindow->ScrollbarX);
+    // All controls are still reachable when the global toolbar wraps.
+    ImGui::FocusWindow(toolbarWindow);
+    ImGui::ActivateItemByID(toolId("viewport.measure"));
+    frame({-100, -100}, false, 260, 1.5f);
+    frame({-100, -100}, false, 260, 1.5f);
+    assert(extensionRuns == 2);
+    ImGui::FocusWindow(toolbarWindow);
+    ImGui::ActivateItemByID(ImHashStr("##Snap", 0, ImHashStr("viewport.snap", 0, toolbarWindow->ID)));
+    frame({-100, -100}, false, 260, 1.5f);
+    frame({-100, -100}, false, 260, 1.5f);
+    assert(!std::get<bool>(tools.CaptureForReinstancing().At("snapping").data));
+    for (int i = 0; i < 3; ++i) {
+        frame({-100, -100}, false);
+    }
+    chooseTool("viewport.translate", 0);
+    assert(f.session.StartPlay());
+    tools.Prepare(scene, 16.f / 9.f);
+    frame({-100, -100}, false);
+    frame({-100, -100}, false);
+    assert(!tools.ToolRegistry().Commands().CanExecute("viewport.rotate"));
+    ImGui::FocusWindow(toolbarWindow);
+    ImGui::ActivateItemByID(toolId("viewport.rotate"));
+    frame({-100, -100}, false);
+    frame({-100, -100}, false);
+    assert(tools.ToolRegistry().Commands().IsChecked("viewport.translate"));
+    settingAction("viewport.camera", "##View");
+    assert(tools.IsObservingPlay());
+    settingAction("viewport.camera", "##View");
+    assert(!tools.IsObservingPlay());
+    f.session.StopPlay();
     ImGui::DestroyContext();
     std::cout << "PASS: pinned camera preview lifecycle, input isolation, close control, severity colours and log expiry\n";
 }

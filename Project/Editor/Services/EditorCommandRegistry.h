@@ -26,6 +26,8 @@ public:
     }
     /** \brief Workspace終了・パッチ前に所有callbackを解除する。子Compile processの所有も解放する */
     void Clear() noexcept { commands_.clear(); }
+    /** Remove one extension command before its code is unloaded. */
+    bool Unregister(std::string_view id) noexcept;
     /** \brief 同じ割当の競合を拒否してShortcutを接続する */
     bool Bind(std::string_view id, int key, bool ctrl, bool shift, bool alt, std::string label) {
         auto it = commands_.find(id);

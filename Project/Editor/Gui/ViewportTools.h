@@ -11,6 +11,7 @@
 #include <optional>
 
 namespace NexusEngine {
+    class EditorToolbarRegistry;
 	/*-----------------------------------------------------------------------------------------
 	 * ViewportTools
 	 * - 編集専用Camera、CPU picking、ImGuizmoによるLocal操作を提供する
@@ -39,7 +40,7 @@ namespace NexusEngine {
             SubmeshKey part; //< GPU統合前のモデル内番号
 
         };
-        std::optional<SurfaceHit> QuerySurface(float x, float y) const;
+        std::optional<SurfaceHit> QuerySurface(float x, float y, bool selectableOnly = false) const;
         void SetSubmeshMode(bool enabled);
         bool SubmeshMode() const;
         void DrawDebugText(float x, float y, float width, float height, const LocalizationService& text) const;
@@ -65,7 +66,8 @@ namespace NexusEngine {
 		/** \brief 独自Toolを登録する。選択確定・ギズモ停止はControllerが行い、その後activateを呼ぶ */
 		bool RegisterTool(ViewportToolDescriptor tool, std::function<void()> activate = {});
 		/** \brief 座標系・Snap・視点・表示だけをHeaderへ描画する */
-		void DrawHeader(const LocalizationService& text);
+        void RegisterToolbar(EditorToolbarRegistry& toolbar, std::function<bool()> visible = {});
+        void UpdateDiagnostics(const LocalizationService& text);
 		/** Viewport画像の後に、入力処理・ガイド・ギズモを描画する。 */
 		void DrawOverlay(float x, float y, float width, float height, bool inputBlocked = false);
 		int	 PreviewSize() const noexcept { return previewSize_; }
@@ -95,6 +97,9 @@ namespace NexusEngine {
         std::vector<DebugDrawLine> colliderLines_; //< ImGuiへ投影する値snapshot。Scene/Joltを借用しない。
         std::string colliderLimitText_ = "Collider preview: line limit reached";
         std::string colliderSkippedText_ = "Collider preview: invalid shape or missing collision mesh";
+        void DrawToolbarTools(const LocalizationService& text);
+        void DrawSubmeshSetting(const LocalizationService& text);
+        void DispatchToolShortcuts();
 		void DrawSetting(const LocalizationService& text, int item);
 		void ActivateTool(const std::string& id, int transformMode);
 		ViewportToolRegistry toolRegistry_;

@@ -24,5 +24,9 @@ namespace NexusEngine {
 	public:
 		/** \brief encoded画像を密配置RGBA8 pixelへdecodeする */
 		[[nodiscard]] Result<DecodedImage> Decode(std::span<const uint8_t> encodedData) const;
+        /** Thumbnail decode: bound source dimensions before scaling or allocating RGBA pixels. */
+        [[nodiscard]] Result<DecodedImage> DecodePreview(std::span<const uint8_t> encodedData) const;
+    private:
+        [[nodiscard]] Result<DecodedImage> DecodeImpl(std::span<const uint8_t> encodedData, bool preview) const;
 	};
 } // namespace NexusEngine

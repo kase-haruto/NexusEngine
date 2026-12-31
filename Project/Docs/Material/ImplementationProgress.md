@@ -115,3 +115,30 @@ material.Dispose();
 - 再生中の値は保存値から分離し、停止で解除する。同じパラメータへスクリプトが書き込んだ場合はスクリプトを優先する。Game の Time はゲーム時計、Studio プレビューの Time はプレビュー時刻を使う。
 - 公開パラメータの型・既定値、表示名・参照名、グループ・表示順、推奨編集範囲・単位・説明、Parameters／Instance／スクリプトへの公開設定を追加。旧 ID は引き続き API で使える。Instance に残る互換性のない上書きを描画へ適用しない。
 - Debug x64、Editor 全体テスト、テクスチャキーの依存を含むローカルパッケージテストが成功。実行テストではテクスチャアップロードと Cook 済み PSO の適用を確認し、GPU 8 フレームで正常終了した。
+
+
+### 2026-12-31 Custom HLSL 外部ソースを開く
+
+1. Content Browserで編集可能なMaterialを開く。Graphが無い場合は `Add Empty Graph` または `Convert Parameters to Graph`。
+2. Graphキャンバス空白を右クリックし、検索パレットの Functions / `CustomHlsl` を追加する。Pinから空白へドラッグした場合は接続可能な候補が出る。
+3. `Function Body` → `External HLSL` を有効にし、`Content Reference` をContent相対の実ファイル（例 `MaterialSamples/CustomMaterial.hlsl`）へ設定する。明示的な `project://` / `engine://`・登録済みAsset IDも、Compilerと同じルート解決で利用できる。
+4. `HLSLを開く / Open HLSL` で保存先の実ファイルを既存外部エディタ起動機能から開く。DXR用の参照は `DXR HLSLを開く / Open DXR HLSL`。未設定、存在しない file、Content外、非.hlslの参照は無効化され理由をTooltipで表示する。Shaderの起動はGraph編集・Undo操作ではない。
+5. A/B の名前と型、Output Type、Fallbackを設定し、OutputをBase Color、Emissive、Roughness等の対応する入力へ接続する。外部HLSLは生成するPixel関数へ挿入する本体（例 `return color * 2.0;`、Input A Name = color、A Type / Output Type = float3）。完全なShader entry/Root Signatureを置き換える機能ではない。Compilerは従来どおり本文非空/16KiB以内/各構文の制約を確認する。DXR専用参照・インライン本文と既存Fallbackはそのまま利用可能。
+
+SourceCodeEditorはWindowsの関連付け、無い場合はWindowsのテキストエディタへの既存導線を使う。参照の解決はCompilerと共有し、Node表示中は500ms間隔、クリック時には再解決する。Graph保存形式・Material Function・Live Preview/Compileのしくみを変更しない。
+
+### 2026-12-31 Custom HLSL 名前付き数値ポート（Material Graph）
+
+従来のA/B入力を保持しながら、新規Custom HLSLノードおよび入力一覧を明示編集した既存ノードに、最大32個の名前付き数値入力を追加。入力一覧で名前、float/float2/float3/float4、↑↓で順序、追加・削除を変更する。名前変更はHLSL本文/外部ファイルを自動書換えしない。名前は予約語/組込み引数との衝突を防ぎ、無接続はゼロ。既存リンクは名前/順番ではなく永続IDに対応、削除操作のみそのポートとリンクを除去する。
+
+```json
+"customInputs": [
+  {"id": 1, "name": "gain", "type": "float", "node": 10},
+  {"id": 2, "name": "tint", "type": "float3", "node": 20},
+  {"id": 3, "name": "offset", "type": "float2"}
+]
+```
+
+例：Texture Sampleのサンプル結果RGBA（float4）はtint（float3）の先頭XYZとして渡せる。scalarを広い数値型へ拡張できる。狭いvectorから広いvectorへは明示的な変換を要求し、Texture2D/Sampler自体・Boolean・Attributesは数値入力ではない。旧A/Bでのみ通っていた拡張がある場合は既存グラフを自動変換せず、明示修正を求める。旧A/B形式を保存済みのマテリアルは入力一覧を編集するまでそのまま。新形式の引数順は配列順、永続idは一意の正整数であり、リンクはnode参照を持つ。混在した旧キー/新配列は拒否する。
+
+RasterとDXRの既存生成経路で同じ署名・順序・型を使用。式/Function Body/External HLSL/rayBody/raySourceに対応。CPU評価は既存fallback。型不一致/重複名/予約語/循環/欠損リンク/上限は検証で拒否される。グラフの保存互換、Undo/Redo、複製、削除、Function抽出時のリンク走査に新配列を含める。コメント枠は共通NodeEditorのセッション中だけの表示補助で、Material Assetや生成HLSLに混ぜない。

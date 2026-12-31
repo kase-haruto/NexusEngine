@@ -3,9 +3,19 @@
 #include "Editor/Services/LocalizationService.h"
 #include "Editor/Core/EditorSession.h"
 #include "Editor/Gui/Widgets/EditorIconButton.h"
+#include "Editor/Gui/Icons/EditorIcons.h"
+#include "Editor/Gui/Widgets/InspectorPinState.h"
 #include <algorithm>
 
 namespace NexusEngine {
+namespace {
+std::string CategoryIconKey(const std::string& id) {
+    if(id == "CurveBinding") return "asset_curve";
+    if(id == "KeyframeAnimation") return "details.Animation";
+    if(id == "SkeletalAnimation") return "asset_animation";
+    return "details." + id;
+}
+}
 ////////////////////////////////////////////////////////////////////////////////////////////
 // Entityの生ポインタを保存せず、毎frameカテゴリの可用性と主選択IDを解決する。
 ////////////////////////////////////////////////////////////////////////////////////////////
@@ -20,9 +30,9 @@ void PropertyCategoryView::Draw(const EditorContext& context) {
     const auto id = context.selection.Primary();
     const auto scope = std::to_string(context.session.Generation()) + ":" + std::to_string(id.high) + ":" + std::to_string(id.low);
     ImGui::PushID(scope.c_str());
-    const float side = ImGui::GetFrameHeight() * 1.25f;
-    if(ImGui::BeginTable("PropertiesLayout", 2, ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Navigation", ImGuiTableColumnFlags_WidthFixed, side + ImGui::GetStyle().ItemSpacing.x);
+    const float side = ImGui::GetFrameHeight() * 1.15f;
+    if(ImGui::BeginTable("PropertiesLayout", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV)) {
+        ImGui::TableSetupColumn("Navigation", ImGuiTableColumnFlags_WidthFixed, side + ImGui::GetStyle().CellPadding.x);
         ImGui::TableSetupColumn("Page", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0);
         if(ImGui::BeginChild("CategoryNavigation", {0, 0})) {
@@ -30,12 +40,17 @@ void PropertyCategoryView::Draw(const EditorContext& context) {
                 ImGui::PushID(category->id.c_str());
                 const bool selected = category->id == activeCategoryId_;
                 const auto origin = ImGui::GetCursorScreenPos();
-                if(selected) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+                ImGui::PushStyleColor(ImGuiCol_Button, selected ?
+                    ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive) : ImVec4(0, 0, 0, 0));
                 if(ImGui::Button("##category", {side, side})) {
-                    context.DetailsProperties().Commit(); activeCategoryId_ = category->id;
+                    context.DetailsProperties().Commit();
+                    activeCategoryId_ = category->id;
                 }
-                if(selected) ImGui::PopStyleColor();
-                if(const auto* texture = UI::FindEditorIcon("details." + category->id)) {
+                ImGui::PopStyleColor();
+                if (selected) {
+                    UI::DrawSelectionIndicator();
+                }
+                if(const auto* texture = UI::FindEditorIcon(CategoryIconKey(category->id))) {
                     const float inset = side * .2f;
                     const auto region = UI::ResolveEditorIconRegion(*texture, side - 2 * inset);
                     ImGui::GetWindowDrawList()->AddImage(*texture,
@@ -53,8 +68,19 @@ void PropertyCategoryView::Draw(const EditorContext& context) {
         if(ImGui::BeginChild(pageId.c_str(), {0, 0})) {
             for(const auto* category : available) if(category->id == activeCategoryId_) {
                 ImGui::PushID(category->id.c_str());
-                ImGui::TextUnformatted(context.text.Text(category->labelKey).c_str()); ImGui::Separator();
-                category->drawPage(context);
+                const auto icon = CategoryIconKey(category->id);
+                UI::IconSectionHeading(UI::FindEditorIcon(icon) ? std::string_view(icon) : std::string_view{},
+                    context.text.Text(category->labelKey));
+                // 外部登録ページの独自命令がWorkspace選択を使う場合も、誤対象へ送らない。
+                // 組み込みページは固定Selectionへ対応済み。未監査の拡張は選択一致時だけ描画する。
+                constexpr std::string_view known[] = {"Object", "Rendering", "Material", "Camera", "Light", "Sky", "Fog",
+                    "SkyAtmosphere", "SkyLight", "ExponentialHeightFog", "Other", "CurveBinding", "KeyframeAnimation", "SkeletalAnimation"};
+                if (InspectorMatchesWorkspaceSelection(context) ||
+                    std::ranges::find(known, category->id) != std::ranges::end(known)) {
+                    category->drawPage(context);
+                } else {
+                    ImGui::TextWrapped("%s", context.text.Text("details.pinnedCommand").c_str());
+                }
                 ImGui::PopID(); break;
             }
         }

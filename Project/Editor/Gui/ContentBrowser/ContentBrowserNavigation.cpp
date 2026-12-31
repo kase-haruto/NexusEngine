@@ -1,6 +1,7 @@
 #include "ContentBrowserPanel.h"
 #include "Editor/Gui/Icons/EditorIcons.h"
 #include "Editor/Gui/Widgets/SearchBar.h"
+#include "Editor/Gui/Widgets/AssetItemWidget.h"
 #include "Editor/Gui/Widgets/AssetPropertyWidget.h"
 #include "Editor/Services/LocalizationService.h"
 #include "Editor/Services/EditorCommandRegistry.h"
@@ -12,9 +13,12 @@
 
 namespace NexusEngine {
 void ContentBrowserPanel::DrawToolbar(const EditorContext &context) {
-    auto &catalog = *roots_[rootIndex_].catalog;
-    const auto button = [&](const char *icon, const char *key, bool enabled = true, bool selected = false) {
-        const auto label = context.text.Label(key, icon);
+    const float iconWidth = ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.x * 2.f;
+    const auto nextIcon = [iconWidth] {
+        UI::ContinueToolbarRow(iconWidth);
+    };
+    const auto button = [&](const char *icon, const char *key, bool enabled = true, bool selected = false, const char* stableId = nullptr) {
+        const auto label = context.text.Label(key, stableId ? stableId : icon);
         return UI::IconButton(icon, label.c_str(), enabled, selected);
     };
     if (button("back", "cb.back", state_.history.CanBack())) {
@@ -22,17 +26,17 @@ void ContentBrowserPanel::DrawToolbar(const EditorContext &context) {
             Navigate(location->root, location->path, false);
         }
     }
-    ImGui::SameLine();
+    nextIcon();
     if (button("forward", "cb.forward", state_.history.CanForward())) {
         if (auto location = state_.history.Forward()) {
             Navigate(location->root, location->path, false);
         }
     }
-    ImGui::SameLine();
-    if (button("folder_up", "asset.up", roots_[rootIndex_].current != catalog.Root())) {
+    nextIcon();
+    if (button("folder_up", "asset.up", roots_[rootIndex_].current != roots_[rootIndex_].catalog->Root())) {
         Navigate(rootIndex_, roots_[rootIndex_].current.parent_path());
     }
-    ImGui::SameLine();
+    nextIcon();
     if (button("add", "browser.create", !context.session.IsPlaying() && !roots_[rootIndex_].readOnly)) {
         ImGui::OpenPopup("ContentAdd");
     }
@@ -44,23 +48,23 @@ void ContentBrowserPanel::DrawToolbar(const EditorContext &context) {
         }
         ImGui::EndPopup();
     }
-    ImGui::SameLine();
+    nextIcon();
     if (button("import", "cb.import",
                !context.session.IsPlaying() && !roots_[rootIndex_].readOnly && !roots_[rootIndex_].source)) {
         RequestImport();
     }
-    ImGui::SameLine();
+    nextIcon();
     if (button("save", "cb.saveLevel", context.commands.CanExecute("file.save"))) {
         context.commands.Execute("file.save");
     }
-    ImGui::SameLine();
+    nextIcon();
     if (button("save_all", "cb.saveAll", services_->documents.AnyDirty() && !context.session.IsPlaying())) {
         const auto result = services_->documents.SaveAll();
         if (!result) {
             error_ = result.error().GetMessageText();
         }
     }
-    ImGui::SameLine();
+    nextIcon();
     if (button("refresh", "asset.refresh")) {
         for (const auto &root : roots_) {
             root.catalog->Refresh();
@@ -73,44 +77,35 @@ void ContentBrowserPanel::DrawToolbar(const EditorContext &context) {
             context.assets->RefreshPreviews();
         }
     }
-    ImGui::SameLine();
+    nextIcon();
     if (button("copy_path", "cb.editPath")) {
         ImGui::OpenPopup("ContentPathInput");
     }
+    nextIcon();
+    if (button("folder", "cb.sources", true, state_.showSources)) {
+        state_.showSources = !state_.showSources;
+        Persist();
+    }
+    nextIcon();
+    if (button("asset.batchEdit", "cb.batch.title", !context.session.IsPlaying() && state_.selection.size() > 1 &&
+        state_.selection.size() <= 256 && !mutation_.Busy() && !import_.Busy() && !mutationRequested_ && !importRequested_, false, "rename")) {
+        batchEdit_.Open(state_.selection, context.session.Generation());
+    }
+    nextIcon();
+    if (button("asset.health", "cb.health.title", true, false, "info")) {
+        healthRequested_ = true;
+    }
     if (context.session.IsDirty()) {
-        ImGui::SameLine();
+        UI::ContinueToolbarRow(ImGui::GetFontSize());
         UI::EditorIcon("dirty");
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", context.text.Text("cb.dirtyLevel").c_str());
         }
     }
-    // Breadcrumbは現在root内の値だけを分割する。描画のたびにfilesystemを問い合わせない。
-    ImGui::SameLine();
     const auto &active = roots_[rootIndex_];
-    if (ImGui::SmallButton(context.text.Text(active.label).c_str())) {
-        pendingNavigate_ = ContentLocation{rootIndex_, active.catalog->Root()};
-    }
-    FolderDrop(context, active.catalog->Root());
-    auto path = active.catalog->Root();
-    for (const auto &part : active.current.lexically_relative(path)) {
-        if (part == "." || part.empty()) {
-            continue;
-        }
-        path /= part;
-        if (ImGui::GetContentRegionAvail().x > ImGui::CalcTextSize(AssetCatalog::Utf8(part).c_str()).x + 80) {
-            ImGui::SameLine();
-        }
-        ImGui::TextUnformatted(">");
-        ImGui::SameLine();
-        ImGui::PushID(AssetCatalog::Utf8(path).c_str());
-        if (ImGui::SmallButton(AssetCatalog::Utf8(part).c_str())) {
-            pendingNavigate_ = ContentLocation{rootIndex_, path};
-        }
-        FolderDrop(context, path);
-        ImGui::PopID();
-    }
+    auto &catalog = *active.catalog;
     if (ImGui::BeginPopup("ContentPathInput")) {
-        ImGui::SetNextItemWidth(420);
+        ImGui::SetNextItemWidth(std::min(420.f * ImGui::GetStyle().FontScaleMain, ImGui::GetIO().DisplaySize.x * .8f));
         if (ImGui::InputTextWithHint("##ContentDirectPath", context.text.Text("cb.pathHint").c_str(),
                                      directPath_.data(), directPath_.size(), ImGuiInputTextFlags_EnterReturnsTrue)) {
             const std::filesystem::path requested{ConvertString(std::string(directPath_.data()))};
@@ -119,6 +114,85 @@ void ContentBrowserPanel::DrawToolbar(const EditorContext &context) {
         }
         ImGui::EndPopup();
     }
+
+    // 表示中のスコープを独立した場所行に示し、virtual/複数folderで古いpathを
+    // 現在地として見せない。従来の書き込み先はTooltipで明示する。
+    if (!virtualView_.empty() || folders_.size() != 1) {
+        std::string location = context.text.Text("cb.multiFolders") + " (" + std::to_string(folders_.size()) + ")";
+        if (virtualView_ == "Recent") {
+            location = context.text.Text("cb.recentOpened");
+        } else if (virtualView_ == "Modified") {
+            location = context.text.Text("cb.recentModified");
+        } else if (virtualView_ == "Collection") {
+            location = context.text.Text("cb.collections");
+            if (const auto* collection = services_->library.Find(collectionId_)) {
+                location += " / " + collection->name;
+            }
+        }
+        // Sourcesを閉じても仮想一覧から通常のfolderへ戻れる。既存Navigateを使う。
+        if (UI::IconButton("folder_up", context.text.Label("cb.returnFolder", "ReturnContentFolder").c_str())) {
+            pendingNavigate_ = ContentLocation{rootIndex_, active.current};
+        }
+        UI::ContinueToolbarRow(ImGui::GetFontSize() * 5.f);
+        UI::IconSectionHeading(virtualView_ == "Collection" ? "collection" : "folder_open", location);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s: %s", context.text.Text("cb.commandFolder").c_str(),
+                AssetCatalog::Utf8(active.current).c_str());
+        }
+    } else {
+        const auto& location = folders_.front();
+        const auto& scope = roots_[location.root];
+        const auto rootPath = scope.catalog->Root();
+        auto path = rootPath;
+        const float maxWidth = std::max(1.f, ImGui::GetContentRegionAvail().x);
+        const auto crumb = [&](const std::string& name, const std::filesystem::path& folder, bool first) {
+            const float width = std::min(maxWidth, ImGui::CalcTextSize(name.c_str(), nullptr, true).x +
+                ImGui::GetStyle().FramePadding.x * 2.f);
+            if (!first) {
+                // 矢印も含めて実際の行幅に収まる時だけ続ける。折返しは単独buttonから。
+                const float separator = ImGui::CalcTextSize(">").x;
+                const float spacing = ImGui::GetStyle().ItemSpacing.x;
+                const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+                if (ImGui::GetItemRectMax().x + spacing * 2.f + separator + width <= right) {
+                    ImGui::SameLine();
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextDisabled(">");
+                    ImGui::SameLine();
+                }
+            }
+            const bool current = folder == location.path;
+            if (current) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_Header));
+            }
+            if (ImGui::Button(name.c_str(), {width, 0.f})) {
+                pendingNavigate_ = ContentLocation{location.root, folder};
+            }
+            if (current) {
+                UI::DrawSelectionIndicator(true);
+                ImGui::PopStyleColor();
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+                if (location.root != rootIndex_ || location.path != active.current) {
+                    ImGui::SetTooltip("%s%s%s: %s", AssetCatalog::Utf8(folder).c_str(), "\n",
+                        context.text.Text("cb.commandFolder").c_str(), AssetCatalog::Utf8(active.current).c_str());
+                } else {
+                    ImGui::SetTooltip("%s", AssetCatalog::Utf8(folder).c_str());
+                }
+            }
+            FolderDrop(context, folder);
+        };
+        crumb(context.text.Text(scope.label), rootPath, true);
+        for (const auto &part : location.path.lexically_relative(rootPath)) {
+            if (part == "." || part.empty()) {
+                continue;
+            }
+            path /= part;
+            ImGui::PushID(AssetCatalog::Utf8(path).c_str());
+            crumb(AssetCatalog::Utf8(part), path, false);
+            ImGui::PopID();
+        }
+    }
+    ImGui::Separator();
     if (button("filter", "cb.filters", true, !state_.filters.empty())) {
         ImGui::OpenPopup("ContentFilters");
     }
@@ -141,51 +215,64 @@ void ContentBrowserPanel::DrawToolbar(const EditorContext &context) {
         }
         ImGui::EndPopup();
     }
-    ImGui::SameLine();
-    UI::EditorIcon("search");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(std::max(100.f, ImGui::GetContentRegionAvail().x - 220));
-    UI::SearchBar(
-        "ContentBrowserSearch", state_.search, context.text.Text("cb.searchHint").c_str(),
-        std::max(80.f, ImGui::GetContentRegionAvail().x - (ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.x * 2 +
-                                                           ImGui::GetStyle().ItemSpacing.x) *
-                                                              5));
+    const auto clearLabel = context.text.Label("cb.clearQuery", "ClearContentQuery");
+    const float clearWidth = ImGui::CalcTextSize(clearLabel.c_str(), nullptr, true).x +
+        ImGui::GetStyle().FramePadding.x * 2.f;
+    UI::ContinueToolbarRow(ImGui::GetFontSize() * 6.f);
+    const float available = ImGui::GetContentRegionAvail().x;
+    const float controlsWidth = clearWidth + iconWidth * 5.f + ImGui::GetStyle().ItemSpacing.x * 6.f;
+    const float searchWidth = available >= controlsWidth + ImGui::GetFontSize() * 8.f
+        ? available - controlsWidth : available;
+    UI::SearchBar("ContentBrowserSearch", state_.search, context.text.Text("cb.searchHint").c_str(), searchWidth);
+    UI::ContinueToolbarRow(clearWidth);
+    ImGui::BeginDisabled(state_.search.empty() && state_.filters.empty());
+    if (ImGui::Button(clearLabel.c_str(), {clearWidth, 0.f})) {
+        state_.search.clear();
+        state_.filters.clear();
+        Persist();
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", context.text.Text("cb.clearQueryHelp").c_str());
+    }
+    ImGui::EndDisabled();
     const auto query = ContentSearchParser::Parse(state_.search);
     searchError_ = query.error;
-    ImGui::SameLine();
+    nextIcon();
     if (button("view_grid", "cb.grid", true, state_.view == ContentViewMode::Grid)) {
         state_.view = ContentViewMode::Grid;
         Persist();
     }
-    ImGui::SameLine();
+    nextIcon();
     if (button("view_list", "cb.list", true, state_.view == ContentViewMode::List)) {
         state_.view = ContentViewMode::List;
         Persist();
     }
-    ImGui::SameLine();
+    nextIcon();
     if (button("view_details", "cb.details", true, state_.view == ContentViewMode::Details)) {
         state_.view = ContentViewMode::Details;
         Persist();
     }
-    ImGui::SameLine();
+    nextIcon();
     if (button(state_.descending ? "sort_descending" : "sort_ascending", "cb.reverseSort")) {
         state_.descending = !state_.descending;
         Persist();
     }
-    ImGui::SameLine();
+    nextIcon();
     if (button("settings", "cb.settings")) {
         ImGui::OpenPopup("ContentSettings");
     }
     if (ImGui::BeginPopup("ContentSettings")) {
         bool changed = false;
         int sort = static_cast<int>(state_.sort);
-        const char *sorts[] = {"Name", "Type", "Size", "Modified"};
+        const std::array sortLabels{context.text.Text("cb.name"), context.text.Text("cb.type"),
+            context.text.Text("cb.size"), context.text.Text("cb.modified")};
+        const char* sorts[] = {sortLabels[0].c_str(), sortLabels[1].c_str(), sortLabels[2].c_str(), sortLabels[3].c_str()};
         if (ImGui::Combo(context.text.Text("cb.sort").c_str(), &sort, sorts, 4)) {
             state_.sort = static_cast<ContentSort>(sort);
             changed = true;
         }
         changed |= ImGui::Checkbox(context.text.Text("cb.showProjectContent").c_str(), &showProject_);
-        changed |= ImGui::Checkbox("Developer Content", &showDeveloper_);
+        changed |= ImGui::Checkbox(context.text.Text("cb.developerContent").c_str(), &showDeveloper_);
         changed |= ImGui::Checkbox(context.text.Text("cb.engineContent").c_str(), &showEngine_);
         changed |= ImGui::Checkbox(context.text.Text("cb.showEditorContent").c_str(), &showEditor_);
         changed |= ImGui::Checkbox(context.text.Text("cb.pluginContent").c_str(), &showPlugins_);
@@ -240,7 +327,7 @@ void ContentBrowserPanel::DrawToolbar(const EditorContext &context) {
     }
     if (!error_.empty()) {
         UI::EditorIcon("warning");
-        ImGui::SameLine();
+        nextIcon();
         ImGui::TextWrapped("%s", error_.c_str());
         if (ImGui::SmallButton(context.text.Text("cb.dismiss").c_str())) {
             error_.clear();
@@ -248,9 +335,10 @@ void ContentBrowserPanel::DrawToolbar(const EditorContext &context) {
     }
 }
 void ContentBrowserPanel::DrawSources(const EditorContext &context) {
-    UI::EditorIcon("favorite");
-    ImGui::SameLine();
-    ImGui::TextUnformatted(context.text.Text("cb.favorites").c_str());
+    UI::IconSectionHeading("favorite", context.text.Text("cb.favorites"));
+    if (state_.favorites.empty()) {
+        ImGui::TextDisabled("%s", context.text.Text("cb.noFavorites").c_str());
+    }
     for (const auto &path : state_.favorites) {
         ImGui::PushID(AssetCatalog::Utf8(path).c_str());
         UI::EditorIcon("favorite");
@@ -286,10 +374,7 @@ void ContentBrowserPanel::DrawSources(const EditorContext &context) {
         favoriteRemoval_.reset();
         Persist();
     }
-    ImGui::Separator();
-    UI::EditorIcon("project");
-    ImGui::SameLine();
-    ImGui::TextUnformatted(context.text.Text("cb.project").c_str());
+    UI::IconSectionHeading("project", context.text.Text("cb.project"));
     UI::SearchBar("ContentFolderSearch", state_.folderSearch, context.text.Text("cb.folderSearch").c_str());
     std::function<void(size_t, const std::filesystem::path &, size_t)> tree;
     tree = [&](size_t root, const std::filesystem::path &path, size_t depth) {
@@ -300,11 +385,17 @@ void ContentBrowserPanel::DrawSources(const EditorContext &context) {
         const bool top = path == catalog.Root();
         const auto name = top ? context.text.Text(roots_[root].label) : AssetCatalog::Utf8(path.filename());
         // 検索しても未展開の全treeを走査しない。既に表示した子の名前を絞り込む。
-        const auto flags =
-            ImGuiTreeNodeFlags_OpenOnArrow | (top ? ImGuiTreeNodeFlags_DefaultOpen : 0) |
-            (std::ranges::find(folders_, ContentLocation{root, path}) != folders_.end() ? ImGuiTreeNodeFlags_Selected
-                                                                                        : 0);
-        const bool open = ImGui::TreeNodeEx("folder", flags, "    %s", name.c_str());
+        const bool selected = std::ranges::find(folders_, ContentLocation{root, path}) != folders_.end();
+        const auto flags = ImGuiTreeNodeFlags_OpenOnArrow | (top ? ImGuiTreeNodeFlags_DefaultOpen : 0) |
+                           (selected ? ImGuiTreeNodeFlags_Selected : 0);
+        bool open = false;
+        {
+            const UI::SelectedItemStyleScope selectionStyle(selected);
+            open = ImGui::TreeNodeEx("folder", flags, "    %s", name.c_str());
+        }
+        if (selected) {
+            UI::DrawSelectionIndicator();
+        }
         const auto start = ImGui::GetItemRectMin();
         UI::DrawEditorIcon(open ? "folder_open" : "folder", {start.x + ImGui::GetTreeNodeToLabelSpacing(), start.y + 1},
                            ImGui::GetFontSize());

@@ -139,6 +139,14 @@ void ViewportSceneGuidesTests() {
     assert(tools.Pick(lp.x,lp.y,false) && f.session.GetSelection()==Id(light));
     assert(tools.Pick(cp.x,cp.y,true) && f.session.Selection().All().size()==2);
     assert(tools.Pick(cp.x,cp.y,true) && !f.session.Selection().Contains(Id(camera)));
+    auto& restriction = f.session.ViewportRestrictions();
+    restriction.Set(camera.GetId(), SceneViewRestriction::Locked, true);
+    assert(!tools.Pick(cp.x, cp.y, false));
+    restriction.Clear(SceneViewRestriction::Locked);
+    restriction.Set(camera.GetId(), SceneViewRestriction::Hidden, true);
+    assert(!tools.Pick(cp.x, cp.y, false));
+    restriction.Clear(SceneViewRestriction::Hidden);
+    assert(tools.Pick(cp.x, cp.y, false));
     assert(!tools.Pick(.5f,.5f,false) && f.session.Selection().All().empty()); // Behind-eye icon is excluded.
     // A nearer overlapping icon wins; disabled cameras remain editable.
     hidden.GetComponent<TransformComponent>()->translation={-1.6f,0,8};

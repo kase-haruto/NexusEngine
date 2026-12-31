@@ -25,6 +25,7 @@
     <ClCompile Include="..\Editor\Services\ContentBrowserServices.cpp" />
     <ClCompile Include="..\Editor\Services\ContentDependencyGraph.cpp" />
     <ClCompile Include="..\Editor\Services\SelectionService.cpp" />
+    <ClCompile Include="..\Editor\Services\SceneViewRestrictions.cpp" />
     <ClCompile Include="..\Graphics\Shader\ShaderCompiler.cpp" />
     <ClCompile Include="ContentBrowserExtendedTests.cpp" />
     <ClCompile Include="EditorServicesTests.cpp" />
@@ -122,6 +123,12 @@
     <ClCompile Include="..\Editor\Gui\ContentBrowser\ContentBrowserPanel.cpp" />
     <ClCompile Include="..\Editor\Gui\ContentBrowser\ContentBrowserSourceCreation.cpp" />
     <ClCompile Include="..\Editor\Gui\Icons\EditorIcons.cpp" />
+    <ClCompile Include="..\Editor\Gui\Widgets\AssetItemWidget.cpp" />
+    <ClCompile Include="..\Editor\Gui\Widgets\EntityAssetReveal.cpp" />
+    <ClCompile Include="..\Editor\Services\AssetBatchEditService.cpp" />
+    <ClCompile Include="..\Editor\Gui\ContentBrowser\AssetBatchEditDialog.cpp" />
+    <ClCompile Include="..\Editor\Services\ContentHealthCheck.cpp" />
+    <ClCompile Include="..\Editor\Gui\ContentBrowser\ContentHealthCheckPanel.cpp" />
     <ClCompile Include="..\Editor\Services\ContentBrowserActions.cpp" />
     <ClCompile Include="..\Editor\Services\ContentBrowserState.cpp" />
     <ClCompile Include="..\Editor\Services\ContentFileTransaction.cpp" />
@@ -137,10 +144,15 @@
     <ClCompile Include="..\Editor\Gui\Core\GuiContext.cpp" />
     <ClCompile Include="..\Editor\Gui\Panels\OutlinerPanel.cpp" />
     <ClCompile Include="..\Editor\Gui\Panels\DetailsPanel.cpp" />
+    <ClCompile Include="..\Editor\Gui\Widgets\InspectorPinState.cpp" />
     <ClCompile Include="..\Editor\Gui\ComponentBrowser\ComponentBrowserModel.cpp" />
     <ClCompile Include="..\Editor\Gui\ComponentBrowser\AddComponentWindow.cpp" />
     <ClCompile Include="..\Editor\Gui\ComponentBrowser\RemoveComponentMenu.cpp" />
     <ClCompile Include="..\Editor\Gui\Panels\UtilityPanels.cpp" />
+    <ClCompile Include="..\Editor\Gui\Panels\WidgetGalleryPanel.cpp" />
+    <ClCompile Include="..\Editor\Services\EditorPluginLoader.cpp" />
+    <ClCompile Include="..\Editor\Services\EditorPluginService.cpp" />
+    <ClCompile Include="..\Editor\Services\EditorCommandRegistry.cpp" />
     <ClCompile Include="..\ThirdParty\libvterm\src\encoding.c"><CompileAs>CompileAsC</CompileAs><LanguageStandard_C>stdc17</LanguageStandard_C><WarningLevel>TurnOffAllWarnings</WarningLevel><TreatWarningAsError>false</TreatWarningAsError><AdditionalIncludeDirectories>..\ThirdParty\libvterm\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
     <ClCompile Include="..\ThirdParty\libvterm\src\keyboard.c"><CompileAs>CompileAsC</CompileAs><LanguageStandard_C>stdc17</LanguageStandard_C><WarningLevel>TurnOffAllWarnings</WarningLevel><TreatWarningAsError>false</TreatWarningAsError><AdditionalIncludeDirectories>..\ThirdParty\libvterm\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
     <ClCompile Include="..\ThirdParty\libvterm\src\mouse.c"><CompileAs>CompileAsC</CompileAs><LanguageStandard_C>stdc17</LanguageStandard_C><WarningLevel>TurnOffAllWarnings</WarningLevel><TreatWarningAsError>false</TreatWarningAsError><AdditionalIncludeDirectories>..\ThirdParty\libvterm\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
@@ -168,6 +180,7 @@
 <ItemGroup>
 <ClCompile Include="..\Graphics\Model\ModelAssetLibrary.cpp" />
     <ClCompile Include="..\Graphics\Material\MaterialAsset.cpp" />
+    <ClCompile Include="..\Graphics\Material\MaterialPreviewGraphState.cpp" />
 <ClCompile Include="..\Graphics\Model\PrimitiveMeshBuilder.cpp" />
 <ClCompile Include="..\Graphics\Model\ModelThumbnail.cpp" />
 <ClCompile Include="..\Graphics\Model\ModelLoader.cpp" />

@@ -3,6 +3,7 @@
 #include "IEditorPanel.h"
 #include "Editor/Services/OutlinerFolders.h"
 #include "Editor/Gui/ComponentBrowser/AddComponentWindow.h"
+#include "Editor/Gui/Widgets/FlatTreeLines.h"
 #include <string>
 #include <vector>
 #include "Runtime/Scene/EntityId.h"
@@ -11,6 +12,12 @@
 namespace NexusEngine {
 	class Level;
 	class Scene;
+    class Entity;
+    // コンポーネントから得る表示用分類。複数分類のEntityも保持する。
+    enum OutlinerType : uint32_t { OutlinerModel = 1, OutlinerLight = 2, OutlinerCamera = 4,
+        OutlinerPhysics = 8, OutlinerPrefab = 16, OutlinerOther = 32 };
+    uint32_t ClassifyOutlinerEntity(Entity entity);
+    bool MatchesOutlinerFilter(uint32_t types, uint32_t filter, std::string_view name, std::string_view search);
 
 	/*-----------------------------------------------------------------------------------------
 	 * OutlinerPanel
@@ -37,6 +44,8 @@ namespace NexusEngine {
 		// 				private methods
 		//==================================================================*/
 		std::string searchText_; //< 共通SearchBarのUTF-8検索入力
+        uint32_t typeFilter_ = 0; //< 0は全種類、複数指定はOR、名前検索とはAND
+        PersistentId jumpTarget_; //< 選択へ移動する際の一時的な対象
 		struct Row {
 			PersistentId id; //< 選択・編集用ID
 			EntityId local, parent; //< 現在World内の階層
@@ -48,6 +57,7 @@ namespace NexusEngine {
 			};
 			std::vector<Component> components;
             bool prefab = false; //< Prefab instance所属を示す
+            uint32_t typeMask = 0;
 		};
 		struct Visible { size_t row, depth; bool folder = false; };
         OutlinerFolders folders_;
@@ -61,6 +71,7 @@ namespace NexusEngine {
 		std::vector<Row> rows_; //< 変更時だけ再構築する階層snapshot
 		std::vector<size_t> roots_; //< root行
 		std::vector<Visible> visible_; //< 展開・検索後のclip対象
+        std::vector<UI::FlatTreeLineRow> treeLineRows_; //< visible全体から親と後続兄弟をキャッシュ
 		const Scene* scene_ = nullptr; //< cache識別用。dereferenceしない
 		size_t revision_ = 0, generation_ = 0, count_ = 0; //< 無効化条件
 		bool visibleDirty_ = true; //< 展開・検索の変更

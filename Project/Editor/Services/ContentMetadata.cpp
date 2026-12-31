@@ -207,6 +207,22 @@ Result<ContentMetadata> ContentMetadataProvider::Read(const std::filesystem::pat
             try {
                 const auto json = Json::parse(*contents);
                 metadata.guid = json.value("id", json.value("uuid", std::string{}));
+                // EditorタグはGUID sidecarに同居する。通常のAsset bytesは触らず、表示用Metadataだけに公開。
+                if (json.contains("editorTags") && json.at("editorTags").is_array()) {
+                    std::string tags;
+                    for (const auto& tag : json.at("editorTags")) {
+                        if (!tag.is_string() || tag.get_ref<const std::string&>().size() > 128) {
+                            continue;
+                        }
+                        if (!tags.empty()) {
+                            tags += ", ";
+                        }
+                        tags += tag.get_ref<const std::string&>();
+                    }
+                    if (!tags.empty()) {
+                        metadata.fields["Tags"] = std::move(tags);
+                    }
+                }
             } catch (...) {
             }
         }

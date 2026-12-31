@@ -57,6 +57,7 @@ public:
     bool AddComponents(std::span<const TypeDescriptor *const> types, std::span<const PersistentId> targets);
     /** \brief 同じ型でも新しい保存instanceを選択Entityへ追加し、既存Undoへ記録する */
     bool AddScriptInstance(const TypeDescriptor& type);
+    bool AddScriptInstance(const TypeDescriptor& type, std::span<const PersistentId> targets);
     bool AttachGeneratedScript(std::string_view type, std::span<const PersistentId> targets);
     /** \brief drop先Entityへ追加する。選択を変更せず、一括変更・Undoを既存transactionへ通す */
     bool AddComponent(const TypeDescriptor& type, std::span<const PersistentId> targets);
@@ -64,10 +65,14 @@ public:
     bool RemoveValueComponent(const TypeDescriptor& type);
     /** rief 選択集合から登録済みの解除関数で外す。occurrenceは同型instanceの順序番号 */
     bool RemoveComponent(const TypeDescriptor& type, std::optional<size_t> occurrence = std::nullopt);
+    bool RemoveComponentFrom(const TypeDescriptor& type, std::span<const PersistentId> targets,
+        std::optional<size_t> occurrence = std::nullopt);
     /** \brief 選択EntityのScript関連付けを共通transactionで解除する。Undoで型と公開値を復元する */
     bool DetachScripts();
+    bool DetachScriptsFrom(std::span<const PersistentId> targets);
     /** \brief 指定TypeのScriptだけを共通transactionで解除し、別Scriptの保存値を維持する */
     bool DetachScript(const TypeDescriptor& type, PersistentId instance = {});
+    bool DetachScriptFrom(const TypeDescriptor& type, std::span<const PersistentId> targets, PersistentId instance = {});
 private:
     bool Execute(std::string label, const std::function<bool(Level&)>& apply,
         std::function<bool(bool undo)> restoreAsset = {});
